@@ -1,3 +1,4 @@
+import { projects } from './projects'
 import express from 'express'
 import { resolve } from 'node:path'
 import { configure, doctor, run } from './harness/registry'
@@ -41,6 +42,7 @@ app.post('/api/system/probe', async (_, res) => {
   res.json(result)
 })
 app.get('/api/projects/:id/events', (req, res) => stream(req.params.id, req, res))
+app.use('/api/projects', projects)
 app.use('/api', (_, res) => {
   res.status(404).json({ error: '接口不存在' })
 })
@@ -55,6 +57,7 @@ else {
     server: {
       middlewareMode: true,
       hmr: false,
+      ws: false,
       fs: { strict: true, allow: [resolve('web'), resolve('shared'), resolve('node_modules')] },
     },
   })

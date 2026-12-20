@@ -58,6 +58,8 @@ export class Cli implements HarnessAdapter {
             'stream-json',
             '--disable-slash-commands',
             '--sandbox',
+            '--effort',
+            'low',
             '--json-schema',
             schema,
             '--add-dir',

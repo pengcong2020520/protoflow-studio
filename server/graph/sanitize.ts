@@ -1,0 +1,17 @@
+import sanitize from 'sanitize-html'
+export function clean(html: string) {
+  return sanitize(html, {
+    allowedTags:
+      'div section aside header footer main article span nav h1 h2 h3 h4 h5 p b small i strong em ul li ol button br label time hr table thead tr th td tbody progress mark'.split(
+        ' ',
+      ),
+    allowedAttributes: { '*': ['style', 'data-action', 'class', 'aria-label', 'value', 'max'] },
+    transformTags: {
+      '*': (tagName, attribs) => {
+        const css = attribs.style
+        if (css && /url\s*\(|@import|expression|image-set|\\|\/\*/i.test(css)) delete attribs.style
+        return { tagName, attribs }
+      },
+    },
+  })
+}

@@ -1,0 +1,57 @@
+import type { Graph, Output, Variant } from './contracts'
+export type Round = {
+  id: string
+  parent: string
+  depth: number
+  kind: string
+  nodeId: string
+  version: number
+  cards: Variant[]
+  complete: boolean
+}
+export type Rule = { id: string; label: string; enabled: boolean }
+export type Job = {
+  id: string
+  type: string
+  status: 'queued' | 'running' | 'waiting' | 'done' | 'error'
+  steps: string[]
+}
+export type Proposal = Output<'ripple-proposal'> & {
+  version: number
+  replacement: import('./contracts').PageNode
+}
+export type Project = {
+  id: string
+  name: string
+  createdAt: string
+  rules: Rule[]
+  messages: { from: 'me' | 'agent'; text: string; target?: string; suggestions?: string[] }[]
+  refs: { id: string; file: string; target: string; summary: string }[]
+  rounds: Round[]
+  selected: string
+  job?: Job
+  graph?: Graph
+  proposal?: Proposal
+  versions: number[]
+}
+export const initialRules: Rule[] = [
+  { id: 'no-emoji', label: '禁止 Emoji', enabled: true },
+  { id: 'unique-entry', label: '唯一入口', enabled: true },
+  { id: 'zero-orphan-actions', label: '零孤立按钮', enabled: true },
+]
+export function findCard(p: Project, id: string) {
+  const [round, key] = id.split(':')
+  return p.rounds.find((r) => r.id === round)?.cards.find((c) => c.variantKey === key)
+}
+export function branch(p: Project, id: string) {
+  const path: Variant[] = []
+  while (id) {
+    const r = p.rounds.find((r) => id.startsWith(r.id + ':')),
+      v = findCard(p, id)
+    if (!r || !v || path.length > p.rounds.length) break
+    path.unshift(v)
+    id = r.parent
+  }
+  return path
+}
+export const busy = (p: Project) => ['queued', 'running'].includes(p.job?.status || '')
