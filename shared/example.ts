@@ -70,7 +70,7 @@ function exampleHtml(i: number) {
               '16;border-radius:13px;color:' +
               col +
               ';font-size:23px',
-            ['↗', '▤', '◒', '☾'][idx],
+            ['↳', '▤', '◒', '≋'][idx],
           ),
           '<div><b style="font-size:16px">' +
             name +

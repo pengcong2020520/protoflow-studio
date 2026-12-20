@@ -552,3 +552,82 @@ textarea {
 .branch small {
   margin: 4px 0;
 }
+.board {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+}
+.boardbar {
+  padding: 10px 24px 10px 52px;
+  background: white;
+  border-bottom: 1px solid var(--hair);
+  overflow: auto;
+  min-height: 60px;
+}
+.boardbar > * {
+  flex-shrink: 0;
+}
+.stage {
+  overflow: auto;
+  flex: 1;
+  padding: 12px;
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+.stage:active {
+  cursor: grabbing;
+}
+.sheet {
+  position: relative;
+  transform-origin: top left;
+}
+.lane {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  border: 1px solid var(--hair);
+  background: white;
+  display: flex;
+  align-items: flex-start;
+  border-radius: 20px;
+  padding: 20px 34px;
+  font-size: 21px;
+  font-weight: bold;
+  line-height: 32px;
+}
+.lane span {
+  color: var(--mint);
+  margin-right: 14px;
+}
+.lane button {
+  font-size: 17px;
+  padding: 0 12px;
+}
+button.page-node {
+  position: absolute;
+  padding: 0;
+  border: 0;
+  border-radius: 16px;
+  box-shadow:
+    0 0 0 1px #dae0e5,
+    0 6px 16px #13202c12;
+}
+.page-node b {
+  position: absolute;
+  top: -28px;
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  left: 0;
+  font-size: 16px;
+}
+.page-node .preview {
+  border-radius: 16px;
+}
+button.page-node:hover,
+button.page-node.highlight {
+  box-shadow: 0 0 0 4px var(--mint);
+}

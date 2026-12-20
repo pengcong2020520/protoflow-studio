@@ -1,6 +1,6 @@
 import { chromium } from 'playwright'
 import { chromePath } from '../server/harness/registry'
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, readFileSync } from 'node:fs'
 mkdirSync('.local', { recursive: true })
 import assert from 'node:assert/strict'
 const base = process.env.BASE || 'http://127.0.0.1:4318'
@@ -78,8 +78,70 @@ try {
           return (e as HTMLImageElement).naturalWidth > 0
         }),
     )
+    await page.waitForTimeout(300)
     await shot('m2')
     console.log('探索四轮与刷新通过')
+  }
+
+  if (stage === 'm3' || stage === 'all' || stage === 'resume') {
+    if (stage === 'resume') {
+      await page.locator('.project').click()
+      await page
+        .getByRole('button', { name: /习惯全景验收/ })
+        .first()
+        .click()
+    } else {
+      if (stage === 'm3') {
+        await click('新建我的项目')
+        await page.getByLabel('项目名称').fill('习惯全景验收')
+        await page
+          .getByLabel('设计需求')
+          .fill(
+            '习惯打卡工具。两条链路，分别是早晨阅读和夜间散步，每条只需列表和打卡结果两个页面，每页一个操作，HTML 极简。',
+          )
+        await click('先添加参考图')
+        await page.getByText('从三个首屏方向开始').waitFor()
+      }
+      await click('立即生成全景图')
+    }
+    await page.locator('.board,.progress.error').first().waitFor()
+    if (!(await page.locator('.board').count())) throw Error(await page.locator('p.error').innerText())
+    assert.ok((await page.locator('.lane').count()) >= 2)
+    await page
+      .frameLocator('.page-node iframe')
+      .first()
+      .locator('body div')
+      .first()
+      .waitFor({ timeout: 6000 })
+    await page.waitForTimeout(500)
+    await shot('m3-board')
+    await click('锁定链路')
+    await page.getByText('已锁定', { exact: true }).first().waitFor()
+    await click('已锁定')
+    await page.locator('.boardbar select').getByText('版本 v3').waitFor({ state: 'attached' })
+    await click('导出 PNG / HTML')
+    for (const [name, ext] of [
+      ['高清 PNG · 2×', 'png'],
+      ['离线 HTML', 'html'],
+    ]) {
+      const download = page.waitForEvent('download', { timeout: 90000 })
+      await click(name)
+      const file = await download
+      const path = '.local/m3.' + ext
+      await file.saveAs(path)
+      const content = readFileSync(path)
+      if (ext === 'png') {
+        console.log('PNG', content.readUInt32BE(16), content.readUInt32BE(20))
+        assert.ok(content.readUInt32BE(20) > 3000)
+      } else {
+        const preview = await browser.newPage()
+        await preview.goto('file://' + process.cwd() + '/' + path)
+        await preview.frameLocator('iframe').first().locator('body div').first().waitFor({ timeout: 6000 })
+        await preview.close()
+      }
+    }
+    await click('关闭')
+    console.log('全景、锁定和两种导出通过')
   }
 } finally {
   await browser.close()

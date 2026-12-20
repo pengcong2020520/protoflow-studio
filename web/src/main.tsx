@@ -1,3 +1,4 @@
+import { Board, ExportDialog } from './Board'
 import { createRoot } from 'react-dom/client'
 import { useEffect, useRef, useState } from 'react'
 import {
@@ -31,6 +32,7 @@ function App() {
     [sidebar, toggle] = useState(window.innerWidth > 960),
     [error, fail] = useState(''),
     [mode, view] = useState('explore')
+  const [selected, focus] = useState('')
   const [name, title] = useState(''),
     [brief, write] = useState(''),
     [text, say] = useState(''),
@@ -43,7 +45,8 @@ function App() {
   function select(project: Project) {
     set(project)
     open('')
-    view('explore')
+    focus('')
+    view(project.graph ? 'board' : 'explore')
     say('')
     fail('')
     localStorage.setItem('current', project.id)
@@ -71,7 +74,7 @@ function App() {
             state.graph &&
             state.job?.type === '全景编排' &&
             state.job.status === 'done' &&
-            JSON.parse(e.data).type !== 'connected'
+            JSON.parse(e.data).type === 'job.done'
           )
             view('board')
         }
@@ -170,10 +173,20 @@ function App() {
         </nav>
         <div className="grow" />
         <Engines info={info} update={update} />
-        <button className="primary" disabled={loading} onClick={() => open('panorama')}>
-          <ScanLine />
-          立即生成全景图
-        </button>
+        {mode === 'explore' ? (
+          <button
+            className="primary"
+            disabled={loading}
+            onClick={() => (p.graph ? open('panorama') : send('panorama/generate'))}
+          >
+            <ScanLine />
+            立即生成全景图
+          </button>
+        ) : (
+          <button className="primary" onClick={() => open('export')}>
+            导出 PNG / HTML
+          </button>
+        )}
       </header>
       <main className="work">
         {sidebar ? (
@@ -316,8 +329,32 @@ function App() {
             <PanelLeft />
           </button>
         )}
-        <section className="canvas">{mode === 'explore' && <Explore p={p} key={p.id} send={send} />}</section>
+        <section className="canvas">
+          {mode === 'explore' && <Explore p={p} key={p.id} send={send} />}
+          {mode === 'board' && p.graph && <Board p={p} send={send} selected={selected} focus={focus} />}
+        </section>
       </main>
+      {menu === 'panorama' && (
+        <Modal title="生成全景画板" close={() => open('')}>
+          <p>
+            {p.graph
+              ? '保留已锁定链路，重新生成其余页面。当前版本可从快照恢复。'
+              : '根据当前需求与已选方案展开全部链路。'}
+          </p>
+          <button
+            disabled={loading}
+            className="primary mt-4"
+            onClick={async () => {
+              open('')
+              focus('')
+              await send('panorama/generate')
+            }}
+          >
+            生成全景图
+          </button>
+        </Modal>
+      )}
+      {menu === 'export' && p.graph && <ExportDialog p={p} close={() => open('')} />}
       {menu === 'new' && (
         <Modal close={() => open('')} title="新建项目">
           <label>

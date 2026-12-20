@@ -1,3 +1,4 @@
+import { board } from './board'
 import { projects } from './projects'
 import express from 'express'
 import { resolve } from 'node:path'
@@ -42,7 +43,7 @@ app.post('/api/system/probe', async (_, res) => {
   res.json(result)
 })
 app.get('/api/projects/:id/events', (req, res) => stream(req.params.id, req, res))
-app.use('/api/projects', projects)
+app.use('/api/projects', projects, board)
 app.use('/api', (_, res) => {
   res.status(404).json({ error: '接口不存在' })
 })
