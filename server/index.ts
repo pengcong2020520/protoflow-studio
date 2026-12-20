@@ -1,0 +1,63 @@
+import express from 'express'
+import { resolve } from 'node:path'
+import { configure, doctor, run } from './harness/registry'
+import { login } from './harness/pi-oauth-manager'
+import { reload, check } from './config/loader'
+import { stream } from './workflow/sse-bus'
+const port = Number(process.env.PORT || 4318)
+const app = express()
+app.use((req, res, next) => {
+  const hosts = ['127.0.0.1:' + port, 'localhost:' + port]
+  if (
+    !hosts.includes(req.headers.host || '') ||
+    (req.headers.origin && !hosts.map((h) => 'http://' + h).includes(req.headers.origin))
+  )
+    return void res.sendStatus(403)
+  if (req.path.startsWith('/api/')) {
+    res.set('Cache-Control', 'no-store')
+    if (req.method !== 'GET' && !req.is('application/json') && !req.is('multipart/form-data'))
+      return void res.sendStatus(415)
+  }
+  next()
+})
+app.use(express.json({ limit: '256kb' }))
+app.get('/api/system/doctor', async (_, res) => {
+  res.json(await doctor())
+})
+app.patch('/api/system/harness', (req, res) => {
+  configure(req.body)
+  res.json({ ok: true })
+})
+app.post('/api/system/reload', (_, res) => {
+  reload()
+  res.json({ ok: true })
+})
+app.post('/api/system/pi/oauth/openai-codex/start', async (_, res) => {
+  res.json({ url: await login() })
+})
+app.post('/api/system/probe', async (_, res) => {
+  const result = await run('intake-analyst', 'probe', '只返回 status 字段，其值必须为 ready。')
+  check(result.status === 'ready', '连通测试未收到 ready')
+  res.json(result)
+})
+app.get('/api/projects/:id/events', (req, res) => stream(req.params.id, req, res))
+app.use('/api', (_, res) => {
+  res.status(404).json({ error: '接口不存在' })
+})
+app.use(((err, req, res, next) => {
+  res.status(400).json({ error: err.message?.slice(0, 320) || '请求失败' })
+}) as express.ErrorRequestHandler)
+if (process.argv.includes('--production')) app.use(express.static(resolve('dist')))
+else {
+  const { createServer } = await import('vite')
+  const vite = await createServer({
+    configFile: resolve('vite.config.ts'),
+    server: {
+      middlewareMode: true,
+      hmr: false,
+      fs: { strict: true, allow: [resolve('web'), resolve('shared'), resolve('node_modules')] },
+    },
+  })
+  app.use(vite.middlewares)
+}
+app.listen(port, '127.0.0.1', () => console.log('ProtoFlow Studio http://127.0.0.1:' + port))

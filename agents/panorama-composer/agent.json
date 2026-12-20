@@ -1,0 +1,9 @@
+{
+  "id": "panorama-composer",
+  "title": "全景编排",
+  "version": "1.0.0",
+  "skills": [
+    "build-panorama-graph",
+    "mobile-ui-html-spec"
+  ]
+}

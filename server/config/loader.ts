@@ -1,0 +1,66 @@
+import { readFileSync, readdirSync, writeFileSync, mkdirSync, renameSync, existsSync } from 'node:fs'
+import { resolve, dirname } from 'node:path'
+import { createHash, randomUUID } from 'node:crypto'
+import { Ajv } from 'ajv'
+import { schemas, type Schema, type Output, type AgentInfo } from '../../shared/contracts'
+export const dataRoot = resolve(process.env.PROTOFLOW_DATA || '.')
+export const local = resolve(dataRoot, '.local')
+export function save(path: string, value: unknown) {
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
+  const tmp = path + '.' + randomUUID()
+  writeFileSync(tmp, JSON.stringify(value, null, 2), { mode: 0o600 })
+  renameSync(tmp, path)
+}
+export const read = <T>(path: string, initial: T): T =>
+  existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : initial
+export function check(value: unknown, msg: string): asserts value {
+  if (!value) throw Error(msg)
+}
+const hash = (v: string) => createHash('sha256').update(v).digest('hex')
+const ajv = new Ajv()
+export const schemaPath = (key: Schema) => resolve('schemas', key + '.schema.json')
+const validators = new Map(
+  Object.keys(schemas).map((k) => {
+    const key = k as Schema,
+      s = read(schemaPath(key), null)
+    check(JSON.stringify(s) === JSON.stringify(schemas[key]), '契约文件不同步，请运行 npm run schemas')
+    return [key, ajv.compile(s!)]
+  }),
+)
+export function validate<K extends Schema>(key: K, value: unknown): Output<K> {
+  const fn = validators.get(key)!
+  check(fn(value), key + ' 结构不符 ' + ajv.errorsText(fn.errors))
+  return value as Output<K>
+}
+const safe = (id: string) => {
+  check(/^[a-z0-9-]+$/.test(id), '无效的配置名')
+  return id
+}
+function load() {
+  return readdirSync('agents', { withFileTypes: true })
+    .filter((d) => d.isDirectory())
+    .map((d) => {
+      const dir = 'agents/' + safe(d.name),
+        src = readFileSync(dir + '/agent.json', 'utf8'),
+        def = validate('agent-definition', JSON.parse(src))
+      check(def.id === d.name, '角色目录与 id 不匹配')
+      const texts = def.skills.map((k) => readFileSync('skills/' + safe(k) + '/SKILL.md', 'utf8'))
+      const prompt = [readFileSync(dir + '/role.md', 'utf8'), ...texts].join('\n')
+      const info: AgentInfo = {
+        ...def,
+        hash: hash(src + prompt),
+        skillHashes: Object.fromEntries(def.skills.map((k, i) => [k, hash(texts[i])])),
+      }
+      return { info, prompt }
+    })
+}
+let loaded = load()
+export const reload = () => {
+  loaded = load()
+}
+export const agents = () => loaded.map((a) => a.info)
+export function definition(id: string) {
+  const a = loaded.find((a) => a.info.id === id)
+  check(a, '未知角色')
+  return a
+}

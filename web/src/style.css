@@ -1,0 +1,125 @@
+@import 'tailwindcss';
+:root {
+  font:
+    14px/1.55 -apple-system,
+    BlinkMacSystemFont,
+    'PingFang SC',
+    'Microsoft Yahei',
+    sans-serif;
+  color: #222837;
+  --mint: #087b65;
+  --hair: #e3e6eb;
+  --muted: #6d7687;
+}
+button,
+select,
+input,
+textarea {
+  font: inherit;
+  border: 1px solid var(--hair);
+  border-radius: 8px;
+  background: white;
+  padding: 8px 12px;
+  min-width: 0;
+}
+button,
+.row,
+.engine {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+button {
+  cursor: pointer;
+  justify-content: center;
+  white-space: nowrap;
+  font-weight: 500;
+  transition: 0.15s;
+}
+button:hover:not(:disabled),
+button.active {
+  background: #eff8f5;
+  color: var(--mint);
+  border-color: #a6d9cd;
+}
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+button.primary {
+  color: white;
+  background: var(--mint);
+  border-color: transparent;
+}
+button.primary:hover:not(:disabled) {
+  background: #056450;
+  color: white;
+}
+button.icon {
+  background: transparent;
+  padding: 6px;
+  border-color: transparent;
+}
+svg.lucide {
+  width: 17px;
+  height: 17px;
+  flex-shrink: 0;
+  stroke-width: 1.8;
+}
+h2 {
+  font-size: 18px;
+  font-weight: 650;
+}
+small,
+.muted {
+  color: var(--muted);
+}
+small {
+  display: block;
+  font-size: 12px;
+}
+a {
+  color: var(--mint);
+  text-decoration: underline;
+}
+summary {
+  cursor: pointer;
+}
+.veil {
+  position: fixed;
+  inset: 0;
+  background: #10192950;
+  z-index: 90;
+  display: grid;
+  place-items: center;
+}
+.modal {
+  background: white;
+  border-radius: 16px;
+  padding: 24px;
+  width: min(530px, 94vw);
+  max-height: 92dvh;
+  overflow: auto;
+  box-shadow: 0 12px 60px #13203b1f;
+}
+.modal header {
+  margin-bottom: 20px;
+}
+.choice {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  text-align: left;
+  white-space: normal;
+}
+.choice small {
+  grid-column: 1/-1;
+}
+.engine i {
+  width: 7px;
+  height: 7px;
+  background: #d8aa4d;
+  border-radius: 100%;
+}
+.engine i.online {
+  background: #13ad86;
+}

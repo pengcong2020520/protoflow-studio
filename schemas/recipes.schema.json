@@ -1,0 +1,65 @@
+{
+  "additionalProperties": false,
+  "type": "object",
+  "required": [
+    "recipes"
+  ],
+  "properties": {
+    "recipes": {
+      "minItems": 3,
+      "maxItems": 3,
+      "type": "array",
+      "items": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "variantKey",
+          "title",
+          "recipe",
+          "designRationale"
+        ],
+        "properties": {
+          "variantKey": {
+            "type": "string",
+            "enum": [
+              "A",
+              "B",
+              "C"
+            ]
+          },
+          "title": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "recipe": {
+            "additionalProperties": false,
+            "type": "object",
+            "required": [
+              "layoutSkeleton",
+              "infoDimension",
+              "interactionModel"
+            ],
+            "properties": {
+              "layoutSkeleton": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "infoDimension": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "interactionModel": {
+                "minLength": 1,
+                "type": "string"
+              }
+            }
+          },
+          "designRationale": {
+            "minLength": 1,
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,91 @@
+import { Type as t, type Static, type TProperties } from '@sinclair/typebox'
+const obj = <P extends TProperties>(fields: P) => t.Object(fields, { additionalProperties: false })
+const str = t.String(),
+  name = t.String({ minLength: 1 }),
+  bool = t.Boolean()
+const choices = <T extends string>(...x: T[]) => t.Unsafe<T>({ type: 'string', enum: x })
+const triple = <T extends ReturnType<typeof t.Object>>(item: T) => t.Array(item, { minItems: 3, maxItems: 3 })
+const recipe = obj({ layoutSkeleton: name, infoDimension: name, interactionModel: name })
+const key = choices('A', 'B', 'C')
+const plan = { variantKey: key, title: name, recipe, designRationale: name }
+const action = {
+  actionId: name,
+  label: name,
+  kind: choices('navigate', 'drawer', 'inline-state'),
+  stateDesc: str,
+}
+const variant = obj({
+  ...plan,
+  htmlFragment: name,
+  actions: t.Array(obj({ ...action, suggestedTargetTitle: str })),
+})
+const node = obj({
+  id: name,
+  code: name,
+  laneId: name,
+  level: name,
+  title: name,
+  parentNodeId: t.Union([name, t.Null()]),
+  placement: choices('main-row', 'sub-row'),
+  recipe,
+  htmlFragment: name,
+  actions: t.Array(obj({ ...action, targetNodeId: str, anchorYRatio: t.Number({ minimum: 0, maximum: 1 }) })),
+})
+const lane = obj({ id: name, code: name, order: t.Integer(), title: name, locked: bool })
+const edge = obj({ id: name, fromNodeId: name, fromActionId: name, toNodeId: name, label: name, color: str })
+const graph = obj({
+  version: t.Integer(),
+  lanes: t.Array(lane, { minItems: 1 }),
+  nodes: t.Array(node, { minItems: 1 }),
+  edges: t.Array(edge),
+})
+const impact = obj({
+  impactId: name,
+  scope: choices('upstream', 'downstream', 'cross-lane'),
+  affectedNodeId: name,
+  laneLocked: bool,
+  changeType: choices('update-edge-and-copy', 'add-node', 'archive-orphan-node', 'warning-locked-lane'),
+  reason: name,
+  autoSelected: bool,
+  patchedNode: t.Union([node, t.Null()]),
+})
+export const schemas = {
+  'agent-definition': obj({ id: name, title: name, skills: t.Array(name), version: name }),
+  'intake-context': obj({ summary: name, suggestedRules: t.Array(name), targetNodeId: str }),
+  recipes: obj({ recipes: triple(obj(plan)) }),
+  variant: variant,
+  'three-variants': obj({ stepId: name, excludedRecipesApplied: t.Array(str), variants: triple(variant) }),
+  'panorama-graph': graph,
+  'ripple-proposal': obj({
+    proposalId: name,
+    targetNodeId: name,
+    chosenVariantKey: key,
+    summary: name,
+    impacts: t.Array(impact),
+  }),
+  probe: obj({ status: name }),
+}
+export type Schema = keyof typeof schemas
+export type Output<K extends Schema> = Static<(typeof schemas)[K]>
+export type Graph = Output<'panorama-graph'>
+export type PageNode = Graph['nodes'][number]
+export type Variant = Output<'variant'>
+export type Impact = Output<'ripple-proposal'>['impacts'][number]
+export type Adapter = 'agy-cli' | 'pi-sdk' | 'codex-cli' | 'mock'
+export type Settings = {
+  defaultAdapter: Adapter
+  piProvider: string
+  piModel: string
+  agentOverrides: Record<string, Adapter>
+  fallback: Adapter | ''
+}
+export type AgentInfo = Output<'agent-definition'> & { hash: string; skillHashes: Record<string, string> }
+export type Status = { available: boolean; authenticated: boolean; detail: string }
+export type Doctor = {
+  agents: AgentInfo[]
+  engines: Record<Adapter, Status>
+  chrome: boolean
+  settings: Settings
+  catalog: Record<string, string[]>
+  oauth: string
+}

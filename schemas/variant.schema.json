@@ -1,0 +1,95 @@
+{
+  "additionalProperties": false,
+  "type": "object",
+  "required": [
+    "variantKey",
+    "title",
+    "recipe",
+    "designRationale",
+    "htmlFragment",
+    "actions"
+  ],
+  "properties": {
+    "variantKey": {
+      "type": "string",
+      "enum": [
+        "A",
+        "B",
+        "C"
+      ]
+    },
+    "title": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "recipe": {
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "layoutSkeleton",
+        "infoDimension",
+        "interactionModel"
+      ],
+      "properties": {
+        "layoutSkeleton": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "infoDimension": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "interactionModel": {
+          "minLength": 1,
+          "type": "string"
+        }
+      }
+    },
+    "designRationale": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "htmlFragment": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "actions": {
+      "type": "array",
+      "items": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "actionId",
+          "label",
+          "kind",
+          "stateDesc",
+          "suggestedTargetTitle"
+        ],
+        "properties": {
+          "actionId": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "label": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "navigate",
+              "drawer",
+              "inline-state"
+            ]
+          },
+          "stateDesc": {
+            "type": "string"
+          },
+          "suggestedTargetTitle": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}
