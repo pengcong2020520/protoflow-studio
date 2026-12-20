@@ -30,6 +30,7 @@ export type Project = {
   rounds: Round[]
   selected: string
   job?: Job
+  queued?: number
   graph?: Graph
   proposal?: Proposal
   versions: number[]

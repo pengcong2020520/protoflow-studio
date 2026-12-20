@@ -1,3 +1,4 @@
+import { createServer as httpServer } from 'node:http'
 import { board } from './board'
 import { projects } from './projects'
 import express from 'express'
@@ -8,6 +9,7 @@ import { reload, check } from './config/loader'
 import { stream } from './workflow/sse-bus'
 const port = Number(process.env.PORT || 4318)
 const app = express()
+const server = httpServer(app)
 app.use((req, res, next) => {
   const hosts = ['127.0.0.1:' + port, 'localhost:' + port]
   if (
@@ -57,11 +59,11 @@ else {
     configFile: resolve('vite.config.ts'),
     server: {
       middlewareMode: true,
-      hmr: false,
-      ws: false,
+      hmr: { server },
+      watch: { ignored: ['**/.local/**', '**/projects/**'] },
       fs: { strict: true, allow: [resolve('web'), resolve('shared'), resolve('node_modules')] },
     },
   })
   app.use(vite.middlewares)
 }
-app.listen(port, '127.0.0.1', () => console.log('ProtoFlow Studio http://127.0.0.1:' + port))
+server.listen(port, '127.0.0.1', () => console.log('ProtoFlow Studio http://127.0.0.1:' + port))

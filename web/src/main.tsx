@@ -70,6 +70,8 @@ function App() {
       live = true
     const stream = new EventSource('/api/projects/' + p.id + '/events')
     stream.onmessage = async (e) => {
+      const event = JSON.parse(e.data)
+      if (event.type === 'graph.updated' && event.detail && live) view('board')
       const n = ++seq
       try {
         const state = await api<Project>('projects/' + p.id)
@@ -121,17 +123,13 @@ function App() {
   }
   async function upload(file?: File, target = '') {
     if (!file) return
-    if (loading) {
-      fail('请等待当前任务完成后上传')
-      return
-    }
     const data = new FormData()
     data.append('file', file)
     data.append('target', target)
     await send('references', data)
   }
   async function submit() {
-    if (!loading && text.trim() && (await send('chat', { text }))) say('')
+    if (text.trim() && (await send('chat', { text }))) say('')
   }
   return (
     <div
@@ -293,6 +291,7 @@ function App() {
                 ))}
               </details>
             )}
+            {!!p.queued && <small>已排队 {p.queued} 条补充，将用于后续生成</small>}
             {loading && <small className="truncate">{p.job?.steps.at(-1)}</small>}
             {p.job?.status === 'error' && <p className="error">{p.job.steps.at(-1)}</p>}
             {example && (
@@ -324,17 +323,12 @@ function App() {
                     e.target.value = ''
                   }}
                 />
-                <button className="icon" disabled={loading} onClick={() => input.current?.click()}>
+                <button className="icon" onClick={() => input.current?.click()}>
                   <ImagePlus />
                   参考图
                 </button>
                 <span className="grow" />
-                <button
-                  aria-label="发送"
-                  className="primary"
-                  disabled={loading || !text.trim()}
-                  onClick={submit}
-                >
+                <button aria-label="发送" className="primary" disabled={!text.trim()} onClick={submit}>
                   <ArrowUp />
                 </button>
               </div>

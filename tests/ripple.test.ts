@@ -28,7 +28,10 @@ function setup(g: Graph, v: Variant) {
   return { p, plan, before: structuredClone(graph) }
 }
 test('仅采纳人工勾选项，拒绝重放，恢复图谱不复用版本号', () => {
-  const { p, plan, before } = setup(sampleGraph(), examples[1])
+  const g = sampleGraph()
+  const v = structuredClone(examples[1])
+  v.actions[0].suggestedTargetTitle = g.nodes[1].title
+  const { p, plan, before } = setup(g, v)
   assert.equal(plan.targetNodeId, 'home')
   assert.notEqual(plan.proposalId, raw.proposalId)
   assert.deepEqual(p.graph, before)
@@ -52,8 +55,8 @@ test('跨泳道冲突不能靠伪造勾选或旧确认单放行', () => {
 })
 test('新跳转必须补建目标，所选清理与新增一次提交', () => {
   const v = structuredClone(examples[1])
-  v.actions[0].actionId = 'new'
-  v.htmlFragment = v.htmlFragment.replace('data-action="go"', 'data-action="new"')
+  // Same button ID, but the variant names a new destination.
+  assert.equal(v.actions[0].actionId, sampleGraph().nodes[0].actions[0].actionId)
   const { p, plan, before } = setup(sampleGraph(), v)
   assert.throws(() => confirm(p, plan.proposalId, []), /失去目标/)
   assert.deepEqual(p.graph, before)

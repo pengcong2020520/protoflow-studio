@@ -16,3 +16,6 @@ jobs:
       - run: npm run schemas && git diff --exit-code -- schemas
       - run: npm run build
       - run: npm test
+      - run: npm run smoke
+        env:
+          CHROME_PATH: /usr/bin/google-chrome

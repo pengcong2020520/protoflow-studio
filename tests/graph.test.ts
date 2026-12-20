@@ -43,3 +43,22 @@ test('导出转义标题，禁止脚本与网络访问', () => {
   assert.ok(html.includes('sandbox=""'))
   assert.equal(html.match(/<iframe /g)?.length, g.nodes.length)
 })
+test('一个入口下三个分支按按钮顺序排列，无相交线段', () => {
+  const g = sampleGraph()
+  const parent = g.nodes[0]
+  for (let i = 0; i < 2; i++) {
+    const id = 'extra' + i
+    g.nodes.push({ ...g.nodes[2], id })
+    parent.actions.push({ ...parent.actions[1], actionId: id, targetNodeId: id, anchorYRatio: 0.2 + i * 0.2 })
+  }
+  const { routes } = layout(normalize(g))
+  const lines = routes.flatMap((r) =>
+    r.points.slice(1).map(([x, y], i) => {
+      const [a, b] = r.points[i]
+      return { x1: Math.min(x, a), x2: Math.max(x, a), y1: Math.min(y, b), y2: Math.max(y, b) }
+    }),
+  )
+  for (const a of lines.filter((l) => l.x1 === l.x2))
+    for (const b of lines.filter((l) => l.y1 === l.y2))
+      assert.ok(!(a.x1 > b.x1 && a.x1 < b.x2 && a.y1 < b.y1 && a.y2 > b.y1), '折线交叉')
+})

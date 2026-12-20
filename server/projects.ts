@@ -34,7 +34,6 @@ projects.get('/:id', (req, res) => {
 projects.post('/:id/chat', (req, res) => {
   const p = get(req.params.id),
     s = text(req.body.text)
-  free(p)
   p.messages.push({ from: 'me', text: s })
   res.json(intake(p, s))
 })
@@ -54,7 +53,6 @@ projects.post('/:id/references', upload.single('file'), (req, res) => {
   const p = get(String(req.params.id)),
     buf = req.file?.buffer,
     target = req.body.target || ''
-  free(p)
   check(buf, '请选择图片')
   check(!target || p.graph?.nodes.some((n) => n.id === target), '目标页面无效')
   const type =

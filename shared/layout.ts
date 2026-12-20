@@ -24,7 +24,9 @@ export function layout(g: Graph) {
     main.forEach((n, i) => place(n, i, 0))
     const subs = nodes.filter((n) => n.placement === 'sub-row')
     const parent = (n: PageNode) => boxes.get(n.parentNodeId || '')
-    subs.sort((a, b) => (parent(a)?.x || 0) - (parent(b)?.x || 0))
+    const anchor = (n: PageNode) =>
+      parent(n)?.n.actions.find((a) => a.targetNodeId === n.id)?.anchorYRatio ?? 0.5
+    subs.sort((a, b) => (parent(a)?.x || 0) - (parent(b)?.x || 0) || anchor(a) - anchor(b))
     let next = 0
     for (const n of subs) {
       const col = Math.max(next, Math.round(((parent(n)?.x || 60) - 60) / (W + GAP)))
@@ -62,11 +64,16 @@ export function layout(g: Graph) {
         [b.x - 8, y],
       ]
     } else if (a.n.laneId === b.n.laneId && a.y < b.y) {
-      const corridor = b.y - TAG - 38 - offset,
+      // Route siblings from the outside inward so each successive branch can
+      // run above the last one without traversing its final vertical segment.
+      const siblings = [...boxes.values()]
+        .filter((v) => v.n.parentNodeId === a.n.id && v.y === b.y)
+        .sort((a, b) => a.x - b.x)
+      const index = Math.max(0, siblings.indexOf(b))
+      const corridor = b.y - TAG - 26 - Math.min(index, 3) * 24,
         tx = b.x + W / 2
-      const left = b.x <= a.x,
-        start = left ? a.x : x,
-        turn = start + (left ? -1 : 1) * (32 + offset / 2)
+      const start = a.x,
+        turn = start - 50 + Math.min(index, 3) * 12
       pts = [
         [start, y],
         [turn, y],

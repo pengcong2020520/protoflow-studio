@@ -12,7 +12,8 @@
     "build": "tsc --noEmit && vite build",
     "test": "node --import tsx --test tests/*.test.ts",
     "test:browser": "node --import tsx tests/browser.ts",
-    "schemas": "node --import tsx scripts/schemas.ts"
+    "schemas": "node --import tsx scripts/schemas.ts",
+    "smoke": "node --import tsx scripts/smoke.ts"
   },
   "dependencies": {
     "@earendil-works/pi-agent-core": "^1.10.0",

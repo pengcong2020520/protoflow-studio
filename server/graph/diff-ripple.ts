@@ -20,7 +20,8 @@ export function replacement(g: Graph, old: PageNode, v: Variant) {
     let target = ''
     if (a.kind !== 'inline-state') {
       const known = g.nodes.find((n) => n.id !== old.id && n.title === title)
-      target = known?.id || previous?.targetNodeId || ''
+      // A reused button id is insufficient if the designer explicitly asked for a different destination.
+      target = known?.id || (!title ? previous?.targetNodeId : '') || ''
       if (!g.nodes.some((t) => t.id === target)) {
         target = 'child_' + randomUUID().slice(0, 8)
         needed.set(target, title || a.label)

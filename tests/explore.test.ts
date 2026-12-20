@@ -36,3 +36,19 @@ test('不信任原型中的脚本、远程资源及事件属性', () => {
     '<button data-action="go">前进</button>',
   )
 })
+test('生成期间的对话按提交顺序排队，已发起任务不被覆盖', async () => {
+  const { intake } = await import('../server/workflow/engine')
+  configure({ ...settings, defaultAdapter: 'mock' })
+  const p = create('习惯打卡', '阅读和散步')
+  const first = explore(p)
+  const a = intake(p, '第一条'),
+    b = intake(p, '第二条')
+  assert.equal(p.job?.id, first.id)
+  assert.equal(p.queued, 2)
+  while (busy(p)) await wait(5)
+  assert.equal(first.status, 'waiting')
+  assert.equal(a.status, 'done')
+  assert.equal(b.status, 'done')
+  assert.equal(p.job?.id, b.id)
+  assert.equal(p.queued, 0)
+})

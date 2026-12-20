@@ -20,6 +20,7 @@ for (const id of readdirSync(root).filter((v) => /^[a-f0-9-]{36}$/.test(v))) {
   const p = read<Project | null>(dir(id) + '/project.json', null)
   if (!p || id !== p.id) continue
   if (p.job && ['queued', 'running'].includes(p.job.status)) {
+    p.queued = 0
     p.job.status = 'error'
     p.job.steps.push('服务已重启，请重新发起任务')
     persist(p)
