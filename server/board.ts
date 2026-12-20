@@ -42,3 +42,15 @@ board.post('/:id/export', async (req, res) => {
   const content = format === 'html' ? grid.html : await png(grid)
   res.attachment('protoflow-v' + g.version + '.' + format).send(content)
 })
+import { explore } from './workflow/explore'
+import { propose, confirm } from './graph/diff-ripple'
+board.post('/:id/nodes/:node/reshape', (req, res) => {
+  const p = get(req.params.id)
+  res.json(explore(p, { nodeId: req.params.node, prompt: req.body.prompt, repair: !!req.body.repair }))
+})
+board.post('/:id/nodes/:node/propose-ripple', (req, res) => {
+  res.json(propose(get(req.params.id), req.params.node, req.body.variantId))
+})
+board.post('/:id/proposals/:proposal/confirm', (req, res) => {
+  res.json(confirm(get(req.params.id), req.params.proposal, req.body.selectedImpactIds))
+})

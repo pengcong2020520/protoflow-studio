@@ -143,6 +143,52 @@ try {
     await click('关闭')
     console.log('全景、锁定和两种导出通过')
   }
+  if (stage === 'm4' || stage === 'all') {
+    if (stage === 'm4') {
+      await page.locator('.project').click()
+      await page
+        .getByRole('button', { name: /习惯全景验收/ })
+        .first()
+        .click()
+    }
+    const target = page.locator('.page-node').first()
+    await target.click()
+    const getGraph = async () =>
+      page.evaluate(
+        async () => (await (await fetch('/api/projects/' + localStorage.getItem('current'))).json()).graph,
+      )
+    const before = await getGraph()
+    await page
+      .locator('.drawer textarea')
+      .fill('请把原有跳转改为点击即原地完成，极简中文界面，只需一个 inline-state 按钮，不增加其他跳转。')
+    await click('针对此页再出 3 版')
+    await page.locator('.reshape-card,.progress.error').first().waitFor()
+    if (await page.locator('.progress.error').count())
+      throw Error(await page.locator('p.error').first().innerText())
+    await click('选择 B 并分析联动')
+    await page.locator('.drawer [role=dialog],.progress.error').first().waitFor()
+    if (await page.locator('.progress.error').count())
+      throw Error(await page.locator('p.error').first().innerText())
+    await shot('m4')
+    assert.deepEqual(await getGraph(), before)
+    await click('确认替换并同步联动')
+    await page.waitForFunction(
+      (v) => (document.querySelector('.boardbar select') as HTMLSelectElement)?.value === String(v),
+      before.version + 1,
+      { timeout: 10000 },
+    )
+    const after = await getGraph()
+    assert.notDeepEqual(before.nodes, after.nodes)
+    await page.getByTitle('撤回上一版本').click()
+    await click('恢复快照')
+    await page.waitForFunction(
+      (v) => (document.querySelector('.boardbar select') as HTMLSelectElement)?.value === String(v),
+      before.version + 2,
+      { timeout: 10000 },
+    )
+    assert.deepEqual(await getGraph(), { ...before, version: before.version + 2 })
+    console.log('审批前无写入、确认同步、撤回比对通过', before.nodes.length, after.nodes.length)
+  }
 } finally {
   await browser.close()
 }

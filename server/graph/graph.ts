@@ -1,3 +1,4 @@
+import { anchors } from './anchors'
 import { check, save, read, validate } from '../config/loader'
 import { dir, persist } from './store'
 import { publish } from '../workflow/sse-bus'
@@ -106,6 +107,7 @@ export function panorama(p: Project) {
     g.lanes = g.lanes.filter((l) => g.nodes.some((n) => n.laneId === l.id))
     check(g.lanes.length >= 2, '未生成两条有效泳道，请重试')
     step('校验页面、连线与规则')
+    await anchors(g.nodes.filter((n) => !locked(g, n)))
     commit(p, g)
     return 'done'
   })

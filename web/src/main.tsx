@@ -1,3 +1,4 @@
+import { Reshape } from './Reshape'
 import { Board, ExportDialog } from './Board'
 import { createRoot } from 'react-dom/client'
 import { useEffect, useRef, useState } from 'react'
@@ -45,7 +46,11 @@ function App() {
   function select(project: Project) {
     set(project)
     open('')
-    focus('')
+    focus(
+      project.proposal?.targetNodeId ||
+        project.rounds.filter((r) => r.nodeId && r.version === project.graph?.version).at(-1)?.nodeId ||
+        '',
+    )
     view(project.graph ? 'board' : 'explore')
     say('')
     fail('')
@@ -230,6 +235,17 @@ function App() {
                     </div>
                   )}
                   <p>{m.text}</p>
+                  {m.target && p.graph?.nodes.some((n) => n.id === m.target) && (
+                    <button
+                      className="mt-2"
+                      onClick={() => {
+                        view('board')
+                        focus(m.target!)
+                      }}
+                    >
+                      打开相关页面
+                    </button>
+                  )}
                   {m.suggestions
                     ?.filter((s) => !p.rules.some((r) => r.label === s))
                     .map((s, i) => (
@@ -333,6 +349,9 @@ function App() {
           {mode === 'explore' && <Explore p={p} key={p.id} send={send} />}
           {mode === 'board' && p.graph && <Board p={p} send={send} selected={selected} focus={focus} />}
         </section>
+        {mode === 'board' && selected && p.graph?.nodes.some((n) => n.id === selected) && (
+          <Reshape key={selected} id={selected} p={p} send={send} upload={upload} close={() => focus('')} />
+        )}
       </main>
       {menu === 'panorama' && (
         <Modal title="生成全景画板" close={() => open('')}>

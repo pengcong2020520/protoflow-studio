@@ -30,6 +30,14 @@ function fixture(req: import('./types').Request) {
   if (req.schema === 'variant')
     return { ...examples.find((c) => c.variantKey === data.plan.variantKey), ...data.plan }
   if (req.schema === 'panorama-graph') return sampleGraph(data.path[0])
+  if (req.schema === 'ripple-proposal')
+    return {
+      proposalId: 'sample',
+      targetNodeId: data.old.id,
+      chosenVariantKey: data.chosenVariantKey,
+      summary: '替换为' + data.next.title + '，同步检查入口与下游状态页。',
+      impacts: [],
+    }
   throw Error('未知测试任务')
 }
 import type { Graph, PageNode, Variant } from '../../shared/contracts'
