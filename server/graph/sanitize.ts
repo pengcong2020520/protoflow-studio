@@ -5,7 +5,10 @@ export function clean(html: string) {
       'div section aside header footer main article span nav h1 h2 h3 h4 h5 p b small i strong em ul li ol button br label time hr table thead tr th td tbody progress mark'.split(
         ' ',
       ),
-    allowedAttributes: { '*': ['style', 'data-action', 'class', 'aria-label', 'value', 'max'] },
+    allowedAttributes: {
+      i: ['data-icon'],
+      '*': ['style', 'data-action', 'class', 'aria-label', 'value', 'max'],
+    },
     transformTags: {
       '*': (tagName, attribs) => {
         const css = attribs.style

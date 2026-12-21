@@ -51,13 +51,33 @@ try {
     await click('换一换')
     await page.locator('.tools select option').nth(1).waitFor({ state: 'attached' })
     await complete(2)
+    await click('换一换')
+    await page.locator('.tools select option').nth(2).waitFor({ state: 'attached' })
+    await complete(3)
+    await click('对比 9 版')
+    const gallery = page.locator('.gallery-card')
+    assert.equal(await gallery.count(), 9)
+    assert.equal(new Set(await gallery.locator('strong').allTextContents()).size, 9)
+    assert.equal(
+      new Set((await gallery.locator('small').allTextContents()).map((s) => s.split('/')[0])).size,
+      9,
+    )
+    await gallery.nth(1).click()
+    await click('关闭')
+    assert.equal(
+      await page.locator('.tools select').evaluate((el) => (el as HTMLSelectElement).selectedIndex),
+      0,
+    )
     await page.getByRole('checkbox').nth(0).click()
     await page.getByRole('checkbox').nth(1).click()
     await page.getByRole('button', { name: /融合已选/ }).click()
+    const pinned = await page.locator('.card h3').nth(1).innerText()
+    await page.locator('.visual-picker button').nth(1).click()
     await page.getByRole('dialog').locator('textarea').fill('保留 A 的布局和 B 的操作')
     await click('融合生成 3 版')
-    await page.locator('.tools select option').nth(2).waitFor({ state: 'attached' })
-    await complete(3)
+    await page.locator('.tools select option').nth(3).waitFor({ state: 'attached' })
+    await complete(4)
+    assert.equal(await page.locator('.tools .visual-info span.truncate').innerText(), pinned)
     await click('选定并展开下层')
     await page
       .locator('.level')
@@ -65,7 +85,7 @@ try {
       .or(page.locator('.level').filter({ hasText: 'L2' }))
       .first()
       .waitFor()
-    await complete(4)
+    await complete(5)
     await page.reload()
     await page.locator('.level').filter({ hasText: 'L2' }).waitFor()
     await page.frameLocator('.card iframe').first().locator('body div').first().waitFor({ timeout: 5000 })
@@ -79,8 +99,9 @@ try {
         }),
     )
     await page.waitForTimeout(300)
+    assert.equal(await page.locator('.project-visual span.truncate').innerText(), pinned)
     await shot('m2')
-    console.log('探索四轮与刷新通过')
+    console.log('连续换两次、九版对比、指定融合视觉、展开和刷新通过')
   }
 
   if (stage === 'm3' || stage === 'all' || stage === 'resume') {

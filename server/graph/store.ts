@@ -39,11 +39,12 @@ export function get(id: string) {
   check(p, '找不到该项目')
   return p
 }
-export function create(name: string, brief: string, rules = initialRules) {
+export function create(name: string, brief: string, rules = initialRules, brand = false) {
   const p: Project = {
     id: randomUUID(),
     name,
     createdAt: new Date().toISOString(),
+    brand,
     rules: structuredClone(rules),
     messages: [{ from: 'me', text: brief }],
     rounds: [],

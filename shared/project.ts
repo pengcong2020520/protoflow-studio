@@ -1,4 +1,6 @@
-import type { Graph, Output, Variant } from './contracts'
+import type { Graph, Output, Variant, Visual } from './contracts'
+// Rendered element kind, left, top, width, height in mobile pixels.
+export type FrameLayout = number[][]
 export type Round = {
   id: string
   parent: string
@@ -6,6 +8,15 @@ export type Round = {
   kind: string
   nodeId: string
   version: number
+  visualMode?: 'compare' | 'shared'
+  geometry?: Partial<Record<Variant['variantKey'], FrameLayout>>
+  directions?: Partial<
+    Record<
+      Variant['variantKey'],
+      { key: string; layout: string; style: string; brief: string; display: string }
+    >
+  >
+  visuals?: Partial<Record<Variant['variantKey'], Visual>>
   cards: Variant[]
   complete: boolean
 }
@@ -28,6 +39,9 @@ export type Project = {
   messages: { from: 'me' | 'agent'; text: string; target?: string; suggestions?: string[] }[]
   refs: { id: string; file: string; target: string; summary: string }[]
   rounds: Round[]
+  brand?: boolean
+  visualSource?: string
+  graphVisuals?: Record<number, Visual | null>
   selected: string
   job?: Job
   queued?: number

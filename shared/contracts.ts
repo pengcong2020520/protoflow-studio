@@ -8,6 +8,20 @@ const triple = <T extends ReturnType<typeof t.Object>>(item: T) => t.Array(item,
 const recipe = obj({ layoutSkeleton: name, infoDimension: name, interactionModel: name })
 const key = choices('A', 'B', 'C')
 const plan = { variantKey: key, title: name, recipe, designRationale: name }
+const color = t.String({ pattern: '^#[0-9A-Fa-f]{6}$' })
+const visual = obj({
+  name: t.String({ minLength: 1, maxLength: 14 }),
+  canvas: color,
+  ink: color,
+  surface: color,
+  primary: color,
+  onPrimary: color,
+  accent: color,
+  display: choices('serif', 'sans', 'mono', 'rounded'),
+  corners: choices('square', 'small', 'large', 'pill'),
+  motif: name,
+  treatment: name,
+})
 const action = {
   actionId: name,
   label: name,
@@ -53,6 +67,7 @@ export const schemas = {
   'agent-definition': obj({ id: name, title: name, skills: t.Array(name), version: name }),
   'intake-context': obj({ summary: name, suggestedRules: t.Array(name), targetNodeId: str }),
   recipes: obj({ recipes: triple(obj(plan)) }),
+  'visual-recipes': obj({ recipes: triple(obj({ ...plan, visual })) }),
   variant: variant,
   'three-variants': obj({ stepId: name, excludedRecipesApplied: t.Array(str), variants: triple(variant) }),
   'panorama-graph': graph,
@@ -69,6 +84,7 @@ export type Schema = keyof typeof schemas
 export type Output<K extends Schema> = Static<(typeof schemas)[K]>
 export type Graph = Output<'panorama-graph'>
 export type PageNode = Graph['nodes'][number]
+export type Visual = Static<typeof visual>
 export type Variant = Output<'variant'>
 export type Impact = Output<'ripple-proposal'>['impacts'][number]
 export type Adapter = 'agy-cli' | 'pi-sdk' | 'codex-cli' | 'mock'

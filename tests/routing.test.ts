@@ -123,3 +123,27 @@ test('底栏遮挡时收紧内容并重新采集按钮坐标', { skip: !chromePa
   await anchors([node])
   assert.deepEqual(node, fitted)
 })
+test('叠卡标签只占露出的空间，按钮锚点随可见区域居中', { skip: !chromePath }, async () => {
+  const node = sampleGraph().nodes[0],
+    button = node.actions[0]
+  node.htmlFragment =
+    '<div style="width:375px;height:706px;position:relative"><button data-action="' +
+    button.actionId +
+    '" style="position:absolute;top:80px;width:300px;height:58px"><i data-icon="calendar"></i>查看排程</button><div style="position:absolute;top:120px;width:330px;height:240px;background:black">前景卡</div></div>'
+  const [layout] = await anchors([node])
+  assert.equal(button.anchorYRatio * H, 100)
+  assert.ok(layout.some(([type, , y, , h]) => type === 2 && y === 80 && h === 40))
+  assert.match(node.htmlFragment, /data-icon="calendar"/)
+  assert.doesNotMatch(node.htmlFragment, /<svg/)
+  const fitted = structuredClone(node)
+  await anchors([node])
+  assert.deepEqual(node, fitted)
+})
+test('窄按钮留出单行短标签的位置', { skip: !chromePath }, async () => {
+  const node = sampleGraph().nodes[0]
+  node.htmlFragment =
+    '<div style="width:375px;height:706px"><button data-action="go" style="width:94px;height:38px;display:flex;align-items:center;font:14px monospace;gap:4px;padding:0 12px;border:2.5px solid"><span>ABC DEF</span><i data-icon="next"></i></button></div>'
+  const [layout] = await anchors([node])
+  assert.match(node.htmlFragment, /white-space:nowrap/)
+  assert.ok(layout.some(([type, , , w, h]) => type === 2 && w === 94 && h === 38))
+})

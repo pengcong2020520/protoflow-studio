@@ -1,3 +1,4 @@
+import { icons } from '../../shared/icons'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { Diagram } from '../../shared/Diagram'
@@ -26,7 +27,7 @@ export function render(g: Graph, title: string, print = false) {
   const pages = grid.boxes
     .map(({ x, y, n }) => {
       const content = print
-        ? '<div class="paper">' + n.htmlFragment + '</div>'
+        ? '<div class="paper">' + icons(n.htmlFragment) + '</div>'
         : `<iframe title="${esc(n.title)}" width="${W}" height="${H}" sandbox="" srcdoc="${esc(frameDoc(n.htmlFragment))}"></iframe>`
       return `<article id="${anchor(n.id)}" style="left:${x}px;top:${y}px"><b class="frame-tag"><span>${esc(n.code)}</span>　${esc(n.title)}</b>${content}</article>`
     })

@@ -1,3 +1,5 @@
+import { StartingPoint, VisualInfo } from './Visual'
+import { activeVisual, boardVisual } from '../../shared/visual'
 import { Reshape } from './Reshape'
 import { Board, ExportDialog } from './Board'
 import { createRoot } from 'react-dom/client'
@@ -36,12 +38,14 @@ function App() {
   const [selected, focus] = useState('')
   const [name, title] = useState(''),
     [brief, write] = useState(''),
+    [brand, setBrand] = useState(false),
     [text, say] = useState(''),
     [rule, add] = useState('')
   const input = useRef<HTMLInputElement>(null),
     chat = useRef<HTMLDivElement>(null)
   const example = p.id === 'demo',
     loading = busy(p)
+  const visual = mode === 'board' ? boardVisual(p) : activeVisual(p)
   const refresh = async () => all(await api('projects'))
   function select(project: Project) {
     set(project)
@@ -51,11 +55,12 @@ function App() {
         project.rounds.filter((r) => r.nodeId && r.version === project.graph?.version).at(-1)?.nodeId ||
         '',
     )
-    view(project.graph ? 'board' : 'explore')
+    const url = new URL(location.href)
+    if (url.searchParams.get('project') !== project.id) url.searchParams.delete('view')
+    view(project.graph && url.searchParams.get('view') !== 'directions' ? 'board' : 'explore')
     say('')
     fail('')
     localStorage.setItem('current', project.id)
-    const url = new URL(location.href)
     if (url.searchParams.has('project')) {
       url.searchParams.set('project', project.id)
       history.replaceState(null, '', url)
@@ -108,11 +113,13 @@ function App() {
       name: example ? demo.name : name,
       brief: example ? demo.messages[0].text : brief,
       example,
+      brand: !example && brand,
     })
     select(created)
     refresh()
     title('')
     write('')
+    setBrand(false)
     if (generate) await api('projects/' + created.id + '/explore/generate', {})
     return created
   }
@@ -207,6 +214,12 @@ function App() {
                 <PanelLeft />
               </button>
             </div>
+            {visual && (
+              <div className="project-visual">
+                <small>{mode === 'board' ? '画板风格' : '已选风格'}</small>
+                <VisualInfo compact visual={visual} />
+              </div>
+            )}
             <section className="rules">
               <div className="row">
                 <ShieldCheck />
@@ -391,9 +404,14 @@ function App() {
             <textarea
               value={brief}
               onChange={(e) => write(e.target.value)}
-              placeholder="谁在什么场景下，需要完成什么任务？"
+              placeholder={
+                brand
+                  ? '说明已有品牌、视觉规范和业务需求。也可以在创建后提供参考图。'
+                  : '谁在什么场景下，需要完成什么任务？'
+              }
             />
           </label>
+          <StartingPoint brand={brand} onChange={setBrand} />
           <div className="row justify-end">
             {[false, true].map((g) => (
               <button

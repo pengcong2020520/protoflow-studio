@@ -7,6 +7,8 @@ import { current, locked, commit } from './graph'
 import { persist } from './store'
 import { clean } from './sanitize'
 import { esc } from './html-renderer'
+import { boardVisual } from '../../shared/visual'
+import { carryTask, painted } from '../workflow/visual'
 import { anchors } from './anchors'
 function page(g: Graph, id: string) {
   const n = g.nodes.find((t) => t.id === id)
@@ -183,12 +185,15 @@ export function propose(p: Project, id: string, variantId: string) {
         .filter((e) => e.fromNodeId === id || e.toNodeId === id)
         .flatMap((e) => [e.fromNodeId, e.toNodeId]),
     )
+    const visual = boardVisual(p)
     const raw = await call(
       'ripple-coordinator',
       'ripple-proposal',
-      '生成联动确认单。保留受影响页的 id 和 laneId；needed 中每个新目标按给定 id 提供一个完整 add-node 状态页，不增加新的跳转。只在有实质变化时提出相邻页补丁。',
+      '生成联动确认单。保留受影响页的 id 和 laneId；needed 中每个新目标按给定 id 提供一个完整 add-node 状态页，不增加新的跳转。只在有实质变化时提出相邻页补丁。' +
+        (visual ? carryTask : ''),
       {
         rules: context(p).rules,
+        visual,
         old,
         next: change.next,
         needed: Object.fromEntries(change.needed),
@@ -199,6 +204,9 @@ export function propose(p: Project, id: string, variantId: string) {
       id,
       false,
     )
+    if (visual)
+      for (const { patchedNode } of raw.impacts)
+        if (patchedNode) patchedNode.htmlFragment = painted(patchedNode.htmlFragment, visual)
     const proposal = analyze(g, old, v, change, raw)
     step('核对依赖、按钮和锁定范围')
     await anchors([

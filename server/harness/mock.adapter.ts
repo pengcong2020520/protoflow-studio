@@ -9,7 +9,8 @@ export const mock: HarnessAdapter = {
     return fixture(req)
   },
 }
-import { examples } from '../../shared/example'
+import { sampleLook, offlineLayout } from './mock-directions'
+import { exampleHtml, examples } from '../../shared/example'
 function fixture(req: import('./types').Request) {
   const data = JSON.parse(req.prompt.split('素材 JSON\n')[1])
   if (req.schema === 'intake-context')
@@ -18,18 +19,36 @@ function fixture(req: import('./types').Request) {
       suggestedRules: [],
       targetNodeId: '',
     }
-  if (req.schema === 'recipes')
+  if (req.schema === 'recipes' || req.schema === 'visual-recipes')
     return {
-      recipes: examples.map(({ variantKey, title, recipe, designRationale }) => ({
+      recipes: examples.map(({ variantKey, title, recipe, designRationale }, i) => ({
+        ...(req.schema === 'visual-recipes'
+          ? { visual: sampleLook(i, data.directionGroups?.[0]?.[variantKey]) }
+          : {}),
         variantKey,
         title,
-        recipe: { ...recipe, infoDimension: recipe.infoDimension + data.excludedRecipes.length },
+        recipe: {
+          ...recipe,
+          layoutSkeleton: data.directionGroups?.[0]?.[variantKey]?.key ?? recipe.layoutSkeleton,
+          infoDimension: recipe.infoDimension + data.excludedRecipes.length,
+        },
         designRationale,
       })),
     }
-  if (req.schema === 'variant')
-    return { ...examples.find((c) => c.variantKey === data.plan.variantKey), ...data.plan }
-  if (req.schema === 'panorama-graph') return sampleGraph(data.path[0])
+  if (req.schema === 'variant') {
+    const i = examples.findIndex((c) => c.variantKey === data.plan.variantKey)
+    return { ...examples[i], ...data.plan, htmlFragment: offlineLayout(i, data.visual, data.direction?.key) }
+  }
+  if (req.schema === 'panorama-graph') {
+    const graph = sampleGraph(data.path[0])
+    if (data.visual)
+      for (const n of graph.nodes.slice(1))
+        n.htmlFragment = exampleHtml(
+          examples.findIndex((c) => c.title === n.title),
+          data.visual,
+        )
+    return graph
+  }
   if (req.schema === 'ripple-proposal')
     return {
       proposalId: 'sample',

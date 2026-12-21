@@ -13,9 +13,16 @@
 
 项目以 `projects/<id>/project.json` 为准。`refs` 保存本地文件索引，`rules` 保存开关，`messages` 保存会话，`rounds` 保存探索和单页候选。`graph.json` 是全景副本，`snapshots/<版本>.json` 保存各次提交的图谱。
 
-`POST /api/projects` 接受 name、brief 和可选的 globalRules 字符串数组。创建后通过 `GET /api/projects/:id` 读取状态，订阅同一项目下的 `/events` 获取变更通知。任务状态为 queued、running、waiting、done 或 error。一次只运行一个写入流程，对话和参考图可排队追加。前端断开不会取消生成。
+`POST /api/projects` 接受 name、brief 和可选的 globalRules 字符串数组。brand 为 true 时从品牌说明或参考图提取统一风格。创建后通过 `GET /api/projects/:id` 读取状态，订阅同一项目下的 `/events` 获取变更通知。任务状态为 queued、running、waiting、done 或 error。一次只运行一个写入流程，对话和参考图可排队追加。前端断开不会取消生成。
 
-探索候选 ID 由轮次 UUID、冒号和 A/B/C 组成。选定时传 variantId 和 expand。强制区分三个配方维度并排除历史配方签名。文字近义、视觉相似等情况仍需人工比较。离线示例只演示流程。
+## 视觉探索
+
+界面与预览的设计原则见[探索工作台的视觉规范](DESIGN.md)。
+
+- 轮次通过 `visualMode` 区分自由探索和统一风格。`visual-recipes` 契约包含配色、字体、控件形状和图形描述。首屏在可用的四组构图中按需求选一组，已完成的组从候选中移除。用完预设后，在线引擎可继续提出构图。离线引擎使用固定样例。
+- 规划阶段分别检查布局骨架、信息层级、操作方式和视觉规范。自由探索会排除已有骨架、主色、名称和近似色板。渲染后校验实际用色，并将可见文字、控件与容器的类型、位置和尺寸与本轮及历史首屏比对。缺少 Chromium 时退回 HTML 结构比对。过于接近时自动重试一次，仍不合格就提示失败。最终可通过跨轮对比判断审美差异。
+- 候选 ID 由轮次 UUID、冒号和 A/B/C 组成。选择时传 `variantId`，可用 `expand` 展开下层，或用 `styleOnly` 仅保留视觉。融合时的 `visualFrom` 必须属于选中的首屏。生成首屏时传 `fresh` 可以重新探索视觉。
+- `visuals` 随轮次保留，`graphVisuals` 按全景版本记录，恢复快照会取回对应风格。旧项目缺少这些字段时仍可读取原页面。
 
 ## 图谱与导出
 

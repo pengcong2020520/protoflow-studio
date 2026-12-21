@@ -1,3 +1,4 @@
+import type { FrameLayout } from '../../shared/project'
 import { chromium } from 'playwright'
 import { chromePath } from '../harness/registry'
 import type { PageNode, Variant } from '../../shared/contracts'
@@ -18,12 +19,42 @@ function measureFrame() {
         return (
           r.bottom > innerHeight + 1 ||
           r.right > innerWidth + 1 ||
-          !b.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
+          r.top < -1 ||
+          r.left < -1 ||
+          [0.1, 0.5, 0.9].some(
+            (t) => !b.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height * t)),
+          )
         )
       }).length
     },
   }
   let changed = false
+  // Fractional borders at high DPI can push a single character onto a
+  // second line. Try recovering a few pixels of padding on short controls.
+  for (const button of buttons) {
+    if ((button.textContent?.trim().length || 0) > 8 || button.querySelector('br')) continue
+    const range = document.createRange()
+    const text = document.createTreeWalker(button, NodeFilter.SHOW_TEXT)
+    while (text.nextNode()) {
+      if (!text.currentNode.textContent?.trim()) continue
+      range.selectNodeContents(text.currentNode)
+      if (range.getClientRects().length > 1) break
+    }
+    if (range.getClientRects().length < 2) continue
+    const old = button.style.cssText,
+      width = button.offsetWidth
+    button.style.whiteSpace = 'nowrap'
+    if (button.scrollWidth > button.clientWidth || button.offsetWidth > width)
+      button.style.paddingInline = '3px'
+    if (
+      range.getClientRects().length === 1 &&
+      button.scrollWidth <= button.clientWidth &&
+      button.offsetWidth <= width &&
+      button.scrollHeight <= button.clientHeight + 1
+    )
+      changed = true
+    else button.style.cssText = old
+  }
   for (const el of elements.reverse()) {
     if (
       !el.clientHeight ||
@@ -55,8 +86,61 @@ function measureFrame() {
       el.style.cssText = old
     }
   }
+  // Stacked panels can cover the bottom of an absolutely positioned tab
+  // without overflowing their parent. Fit its hit area to the exposed strip.
+  for (const button of buttons) {
+    if (getComputedStyle(button).position !== 'absolute' || !button.style.top) continue
+    const b = button.getBoundingClientRect()
+    const x = b.left + b.width / 2
+    let panel = document.elementFromPoint(x, b.top + 0.9 * b.height)
+    if (
+      !panel ||
+      button.contains(panel) ||
+      !button.contains(document.elementFromPoint(x, b.top + b.height / 2))
+    )
+      continue
+    while (panel && panel.parentElement !== button.parentElement) panel = panel.parentElement
+    if (!panel || getComputedStyle(panel).position !== 'absolute') continue
+    const available = Math.floor(panel.getBoundingClientRect().top - b.top)
+    if (available < 36 || available >= b.height) continue
+    const old = button.style.cssText,
+      before = bounds.clipped()
+    button.style.height = Math.floor((button.offsetHeight * available) / b.height) + 'px'
+    if (button.scrollHeight <= button.clientHeight + 1 && bounds.clipped() < before) changed = true
+    else button.style.cssText = old
+  }
   return {
     html: changed ? body.innerHTML : '',
+    // Compare the actual rendered composition. Text contents, IDs and colors
+    // deliberately don't enter this measurement.
+    geometry: elements
+      .flatMap((e) => {
+        const b = e.getBoundingClientRect()
+        if (
+          b.width < 4 ||
+          b.height < 4 ||
+          b.top >= innerHeight ||
+          b.bottom <= 0 ||
+          b.left >= innerWidth ||
+          b.right <= 0
+        )
+          return []
+        const style = getComputedStyle(e)
+        if (style.visibility === 'hidden' || style.opacity === '0') return []
+        const button = e.matches('button')
+        const text = Array.from(e.childNodes).some((n) => n.nodeType === 3 && n.textContent?.trim())
+        if (!button && !text && (b.width < 64 || b.height < 36)) return []
+        return [
+          [
+            button ? 2 : text ? 1 : 0,
+            Math.round(b.left),
+            Math.round(b.top),
+            Math.round(b.width),
+            Math.round(b.height),
+          ],
+        ]
+      })
+      .slice(0, 200),
     positions: buttons.map((e) => {
       const b = e.getBoundingClientRect()
       return [e.getAttribute('data-action'), b.top + b.height / 2] as const
@@ -65,19 +149,24 @@ function measureFrame() {
 }
 
 export async function anchors(nodes: (PageNode | Variant)[]) {
-  if (!chromePath || !nodes.length) return
-  const browser = await chromium.launch({ executablePath: chromePath }).catch(() => undefined)
-  if (!browser) return
+  const measured: FrameLayout[] = []
+  if (!chromePath || !nodes.length) return measured
+  const browser = await chromium
+    .launch({ executablePath: chromePath, args: ['--force-device-scale-factor=2'] })
+    .catch(() => undefined)
+  if (!browser) return measured
   try {
     const page = await browser.newPage({
       viewport: { width: W, height: H },
+      deviceScaleFactor: 2,
       offline: true,
       javaScriptEnabled: false,
     })
     await page.route('**/*', (r) => r.abort())
     for (const n of nodes) {
       await page.setContent(frameDoc(clean(n.htmlFragment)), { timeout: 5000 })
-      const { html, positions } = await page.evaluate(measureFrame)
+      const { html, positions, geometry } = await page.evaluate(measureFrame)
+      measured.push(geometry)
       if (html) n.htmlFragment = clean(html)
       for (const a of n.actions) {
         const y = positions.find(([id]) => id === a.actionId)?.[1]
@@ -90,4 +179,5 @@ export async function anchors(nodes: (PageNode | Variant)[]) {
   } finally {
     await browser.close()
   }
+  return measured
 }
