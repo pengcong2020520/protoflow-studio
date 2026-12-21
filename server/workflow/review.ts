@@ -65,7 +65,26 @@ async function capture(pages: { label: string; card: Variant }[], code: string, 
         .map((f) => f.locator('body > *').first().isVisible()),
     )
     check(framesReady.length === pages.length && framesReady.every(Boolean), '审查图中有页面未成功渲染')
-    await page.screenshot({ path: file, scale: 'css', animations: 'disabled' })
+    // A visible iframe can still be blank in the compositor's first screenshot.
+    // Check pixels inside each frame, excluding the label and the surrounding board.
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const png = await page.screenshot({ path: file, scale: 'css', animations: 'disabled' })
+      const painted = await page.evaluate(async (data) => {
+        const image = new Image()
+        image.src = 'data:image/png;base64,' + data
+        await image.decode()
+        const canvas = document.createElement('canvas')
+        const ctx = canvas.getContext('2d', { willReadFrequently: true })!
+        return Array.from(document.querySelectorAll('iframe')).every((frame) => {
+          const { x, y, width, height } = frame.getBoundingClientRect()
+          ctx.drawImage(image, x + 1, y + 1, width - 2, height - 2, 0, 0, canvas.width, canvas.height)
+          const pixels = new Uint32Array(ctx.getImageData(0, 0, canvas.width, canvas.height).data.buffer)
+          return pixels.some((pixel) => pixel !== pixels[0])
+        })
+      }, png.toString('base64'))
+      if (painted) return
+    }
+    throw Error('审查图中有空白首屏，请检查页面内容后重试')
   } finally {
     await browser.close()
   }

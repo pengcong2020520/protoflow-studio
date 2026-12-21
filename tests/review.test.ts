@@ -134,6 +134,15 @@ test('漏读图号重试后仍失败，清理临时图片，不允许选用未�
   assert.throws(() => explore(p, { parent: p.rounds[0].id + ':A' }), /未完成/)
 })
 
+test('单张首屏有可见容器但截图为空白时，不把整张拼图送审', async () => {
+  const cards = structuredClone(examples)
+  cards[1].htmlFragment = '<div style="width:375px;height:706px;background:#ffffff"></div>'
+  await assert.rejects(
+    reviewScreens(cards, [], async () => assert.fail('空白首屏不应送审')),
+    /空白首屏/,
+  )
+})
+
 test('第四轮分图覆盖完整历史，不重复对照本轮方案', async () => {
   const review = await reviewScreens(
     examples,
