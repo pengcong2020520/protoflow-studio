@@ -1,4 +1,4 @@
-import type { Graph, Output, Variant, Visual } from './contracts'
+import type { Direction, Graph, Output, Variant, Visual } from './contracts'
 // Rendered element kind, left, top, width, height in mobile pixels.
 export type FrameLayout = number[][]
 export type Round = {
@@ -10,12 +10,7 @@ export type Round = {
   version: number
   visualMode?: 'compare' | 'shared'
   geometry?: Partial<Record<Variant['variantKey'], FrameLayout>>
-  directions?: Partial<
-    Record<
-      Variant['variantKey'],
-      { key: string; layout: string; style: string; brief: string; display: string }
-    >
-  >
+  directions?: Partial<Record<Variant['variantKey'], Direction & { key: string; display: string }>>
   visuals?: Partial<Record<Variant['variantKey'], Visual>>
   cards: Variant[]
   complete: boolean

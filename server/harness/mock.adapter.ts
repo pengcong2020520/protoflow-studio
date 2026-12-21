@@ -9,8 +9,80 @@ export const mock: HarnessAdapter = {
     return fixture(req)
   },
 }
-import { sampleLook, offlineLayout } from './mock-directions'
-import { exampleHtml, examples } from '../../shared/example'
+import { exampleHtml, examples, sampleLooks } from '../../shared/example'
+import type { Visual } from '../../shared/contracts'
+
+// Synthetic data for offline tests only. No sample is included in an online request.
+function offlinePlan(i: number, count: number) {
+  const item = examples[i]
+  const n = count + i
+  if (!count)
+    return {
+      visual: structuredClone(sampleLooks[i]),
+      recipe: item.recipe,
+      direction: { layout: item.title, style: sampleLooks[i].name, brief: item.designRationale },
+    }
+  const token = String.fromCharCode(65 + (n % 26)).repeat(1 + Math.floor(n / 26))
+  const name = '离线样例 ' + token
+  const primary = '#' + ((0x274393 + n * 0x314757) & 0x7f7f7f).toString(16).padStart(6, '0')
+  const visual = {
+    ...sampleLooks[i],
+    name,
+    primary,
+    onPrimary: '#FFFFFF',
+    motif: name + '的习惯记录',
+    treatment: name + '的排版演示',
+  }
+  const recipe = { ...item.recipe, layoutSkeleton: 'offline-' + count + '-grid-' + (i + 1) + '-columns' }
+  const direction = { layout: '示例排版 ' + token, style: name, brief: visual.treatment }
+  return { visual, recipe, direction }
+}
+
+function offlinePage(i: number, v: Visual, count: number) {
+  if (!count) return exampleHtml(i, v)
+  const n = count + i
+  const cols = 1 + (n % 3)
+  const height = 36 + Math.floor(n / 3) * 14
+  const entries = Array.from(
+    { length: 6 },
+    (_, j) =>
+      '<div style="background:' +
+      v.surface +
+      ';padding:9px;height:' +
+      height +
+      'px;border:1px solid ' +
+      v.ink +
+      '45">' +
+      (j + 1) +
+      '　' +
+      ['阅读', '散步', '跑步', '速写', '瑜伽', '冥想'][j] +
+      '</div>',
+  ).join('')
+  const group =
+    '<section style="display:grid;grid-template-columns:repeat(' +
+    cols +
+    ',1fr);gap:8px">' +
+    entries +
+    '</section>'
+  const button =
+    '<button data-action="go" style="border:0;padding:16px;background:' +
+    v.primary +
+    ';color:' +
+    v.onPrimary +
+    '">' +
+    examples[i].actions[0].label +
+    '</button>'
+  const heading = '<h2>' + v.name + '</h2><p>今日习惯</p>'
+  return (
+    '<div style="width:375px;height:706px;background:' +
+    v.canvas +
+    ';color:' +
+    v.ink +
+    ';display:flex;flex-direction:column;justify-content:space-between;padding:20px">' +
+    (Math.floor(n / 3) % 2 ? heading + group + button : group + heading + button) +
+    '</div>'
+  )
+}
 function fixture(req: import('./types').Request) {
   const data = JSON.parse(req.prompt.split('素材 JSON\n')[1])
   if (req.schema === 'intake-context')
@@ -21,23 +93,25 @@ function fixture(req: import('./types').Request) {
     }
   if (req.schema === 'recipes' || req.schema === 'visual-recipes')
     return {
-      recipes: examples.map(({ variantKey, title, recipe, designRationale }, i) => ({
-        ...(req.schema === 'visual-recipes'
-          ? { visual: sampleLook(i, data.directionGroups?.[0]?.[variantKey]) }
-          : {}),
-        variantKey,
-        title,
-        recipe: {
-          ...recipe,
-          layoutSkeleton: data.directionGroups?.[0]?.[variantKey]?.key ?? recipe.layoutSkeleton,
-          infoDimension: recipe.infoDimension + data.excludedRecipes.length,
-        },
-        designRationale,
-      })),
+      recipes: examples.map(({ variantKey, title, designRationale }, i) => {
+        const { visual, recipe, direction } = offlinePlan(i, data.excludedVisuals?.length || 0)
+        return {
+          ...(req.schema === 'visual-recipes' ? { visual, direction } : {}),
+          variantKey,
+          title,
+          designRationale,
+          recipe: {
+            ...recipe,
+            layoutSkeleton: (data.compare ? '' : 'shared-') + recipe.layoutSkeleton,
+            infoDimension: recipe.infoDimension + data.excludedRecipes.length,
+          },
+        }
+      }),
     }
   if (req.schema === 'variant') {
     const i = examples.findIndex((c) => c.variantKey === data.plan.variantKey)
-    return { ...examples[i], ...data.plan, htmlFragment: offlineLayout(i, data.visual, data.direction?.key) }
+    const n = Number(/^offline-(\d+)-grid-/.exec(data.plan.recipe.layoutSkeleton)?.[1] ?? 0)
+    return { ...examples[i], ...data.plan, htmlFragment: offlinePage(i, data.visual, n) }
   }
   if (req.schema === 'panorama-graph') {
     const graph = sampleGraph(data.path[0])

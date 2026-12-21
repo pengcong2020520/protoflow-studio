@@ -58,11 +58,10 @@ try {
     const gallery = page.locator('.gallery-card')
     assert.equal(await gallery.count(), 9)
     assert.equal(new Set(await gallery.locator('strong').allTextContents()).size, 9)
-    assert.equal(
-      new Set((await gallery.locator('small').allTextContents()).map((s) => s.split('/')[0])).size,
-      9,
-    )
+    const layouts = await gallery.locator('small').allTextContents()
+    assert.equal(new Set(layouts).size, 9)
     await gallery.nth(1).click()
+    await page.getByRole('dialog').getByText(layouts[1], { exact: true }).first().waitFor({ timeout: 5000 })
     await click('关闭')
     assert.equal(
       await page.locator('.tools select').evaluate((el) => (el as HTMLSelectElement).selectedIndex),

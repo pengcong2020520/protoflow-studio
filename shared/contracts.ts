@@ -8,6 +8,12 @@ const triple = <T extends ReturnType<typeof t.Object>>(item: T) => t.Array(item,
 const recipe = obj({ layoutSkeleton: name, infoDimension: name, interactionModel: name })
 const key = choices('A', 'B', 'C')
 const plan = { variantKey: key, title: name, recipe, designRationale: name }
+// These are descriptions supplied by the planner. There is no vocabulary of layouts or styles.
+const direction = obj({
+  layout: t.String({ minLength: 1, maxLength: 24 }),
+  style: t.String({ minLength: 1, maxLength: 24 }),
+  brief: name,
+})
 const color = t.String({ pattern: '^#[0-9A-Fa-f]{6}$' })
 const visual = obj({
   name: t.String({ minLength: 1, maxLength: 14 }),
@@ -67,7 +73,7 @@ export const schemas = {
   'agent-definition': obj({ id: name, title: name, skills: t.Array(name), version: name }),
   'intake-context': obj({ summary: name, suggestedRules: t.Array(name), targetNodeId: str }),
   recipes: obj({ recipes: triple(obj(plan)) }),
-  'visual-recipes': obj({ recipes: triple(obj({ ...plan, visual })) }),
+  'visual-recipes': obj({ recipes: triple(obj({ ...plan, direction, visual })) }),
   variant: variant,
   'three-variants': obj({ stepId: name, excludedRecipesApplied: t.Array(str), variants: triple(variant) }),
   'panorama-graph': graph,
@@ -85,6 +91,7 @@ export type Output<K extends Schema> = Static<(typeof schemas)[K]>
 export type Graph = Output<'panorama-graph'>
 export type PageNode = Graph['nodes'][number]
 export type Visual = Static<typeof visual>
+export type Direction = Static<typeof direction>
 export type Variant = Output<'variant'>
 export type Impact = Output<'ripple-proposal'>['impacts'][number]
 export type Adapter = 'agy-cli' | 'pi-sdk' | 'codex-cli' | 'mock'

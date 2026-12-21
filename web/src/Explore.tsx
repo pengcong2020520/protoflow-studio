@@ -113,8 +113,8 @@ export function Explore({ p, send }: { p: Project; send: Send }) {
                       <strong className="grow truncate">{v?.name ?? c.title}</strong>
                       {v && <PaletteStrip visual={v} />}
                     </div>
-                    <small className="truncate">
-                      {direction?.layout ?? '首屏'}　/　{c.title}
+                    <small className="truncate" title={direction?.layout ?? c.title}>
+                      {direction?.layout ?? c.title}
                     </small>
                     <Preview html={c.htmlFragment} title={c.title} />
                   </button>
@@ -127,6 +127,7 @@ export function Explore({ p, send }: { p: Project; send: Send }) {
     )
   }
   const path = branch(p, r.parent)
+  const rationale = large && r.directions?.[large.variantKey]
   const shared = r.visualMode === 'shared' && r.visuals?.A
   const fusionSources = selected.filter((id) => visualOf(p, id))
   const showPicker = !r.parent && compare && fusionSources.length >= 2
@@ -376,6 +377,13 @@ export function Explore({ p, send }: { p: Project; send: Send }) {
             <Preview title={large.title} html={large.htmlFragment} />
           </div>
           <p className="mt-4">{large.designRationale}</p>
+          {rationale && (
+            <div className="mt-3 border-t border-slate-200 pt-3">
+              <strong>{rationale.layout}</strong>
+              <p className="muted mt-1">{rationale.style}</p>
+              <p className="mt-2">{rationale.brief}</p>
+            </div>
+          )}
         </Modal>
       )}
     </div>

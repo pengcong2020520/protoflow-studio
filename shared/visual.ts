@@ -22,3 +22,24 @@ export function activeVisual(p: Project) {
 export function boardVisual(p: Project) {
   return (p.graph && p.graphVisuals?.[p.graph.version]) || undefined
 }
+
+function lightness(hex: string) {
+  const [r, g, b] = hex
+    .slice(1)
+    .match(/../g)!
+    .map((x) => parseInt(x, 16) / 255)
+    .map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+function contrast(a: string, b: string) {
+  const x = lightness(a) + 0.05,
+    y = lightness(b) + 0.05
+  return Math.max(x / y, y / x)
+}
+// Flag low-contrast pairs in the inspector without changing the model's palette.
+export function contrastWarnings(v: Visual) {
+  const warnings: string[] = []
+  if (contrast(v.canvas, v.ink) < 4.5 || contrast(v.surface, v.ink) < 4.5) warnings.push('正文')
+  if (contrast(v.primary, v.onPrimary) < 4.5) warnings.push('主操作文字')
+  return warnings
+}

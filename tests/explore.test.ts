@@ -193,3 +193,74 @@ test('换一换时伪装成新方向的旧画面会被重绘，仍重复则拒�
   assert.equal(await runRound(), 'waiting')
   assert.equal(p.rounds.filter((r) => r.complete).length, 2)
 })
+test('首轮与重试接收模型原创的构图和风格，历史只作排除依据', async (t) => {
+  const { mock } = await import('../server/harness/mock.adapter')
+  const original = mock.run.bind(mock)
+  configure({ ...settings, defaultAdapter: 'mock' })
+  const p = create('自由探索', '阅读打卡')
+  const planned = new Map<string, { layout: string; style: string; brief: string }>()
+  let calls = 0
+  let rendered = 0
+  t.mock.method(mock, 'run', async (req: import('../server/harness/types').Request) => {
+    const data = JSON.parse(req.prompt.split('素材 JSON\n')[1])
+    const result = structuredClone(await original(req))
+    if (req.schema === 'visual-recipes') {
+      calls++
+      // A retry can ask for more variety, but cannot supply a menu or assign a typeface.
+      assert.ok(!('directionGroups' in data))
+      assert.ok(!('direction' in data))
+      assert.ok(!('visual' in data))
+      assert.doesNotMatch(req.prompt.split('素材 JSON\n')[0], /\b(serif|sans|rounded|mono)\b/)
+      assert.equal(data.excludedDirections.length, calls === 1 ? 0 : 3)
+      const batch = result as import('../shared/contracts').Output<'visual-recipes'>
+      for (const [i, r] of batch.recipes.entries()) {
+        const token = String.fromCharCode(75 + calls * 3 + i)
+        const key = calls === 1 ? 'invented-by-planner-' + token : r.recipe.layoutSkeleton
+        r.recipe.layoutSkeleton = key
+        r.direction = { layout: '空间 ' + token, style: '表现 ' + token, brief: '操作 ' + token }
+        if (calls === 2 && i === 0) r.direction.layout = data.excludedDirections[0].layout + ' - 02'
+        planned.set(key, r.direction)
+        // The workflow may not impose specific lighting, corner or font combinations.
+        r.visual.display = 'sans'
+        r.visual.corners = 'small'
+        r.visual.canvas = '#FFFFFF'
+      }
+    } else if (req.schema === 'variant') {
+      assert.deepEqual(data.direction, planned.get(data.plan.recipe.layoutSkeleton))
+      rendered++
+    }
+    return result
+  })
+  for (let i = 0; i < 2; i++) {
+    explore(p)
+    while (busy(p)) await wait(5)
+    assert.equal(p.job?.status, 'waiting', p.job?.steps.at(-1))
+    for (const c of p.rounds[i].cards) {
+      const d = p.rounds[i].directions![c.variantKey]!
+      assert.equal(d.key, c.recipe.layoutSkeleton)
+      assert.equal(d.style, planned.get(d.key)?.style)
+      assert.equal(d.display, 'sans')
+      assert.equal(p.rounds[i].visuals![c.variantKey]!.canvas, '#FFFFFF')
+    }
+  }
+  assert.equal(calls, 3)
+  assert.equal(rendered, 6)
+})
+test('同一构图改编号、改名复用视觉或复用整段设计说明均会被识别', async () => {
+  const { directionCollision } = await import('../server/workflow/directions')
+  const first = { layout: '上下并列', style: '黑白剪影', brief: '按住移动来调整方向' }
+  const next = { layout: '分区对照', style: '分层剪纸', brief: '按区域选择' }
+  assert.equal(directionCollision([{ ...next, layout: '上下 并列-０２' }], [first]), 'layout')
+  assert.equal(directionCollision([first, { ...next, style: first.style }], []), 'style')
+  assert.equal(directionCollision([{ ...next, brief: first.brief }], [first]), 'brief')
+  assert.equal(directionCollision([next], [first]), undefined)
+})
+test('对比度校验保留模型给出的原始颜色', async () => {
+  const { contrastWarnings } = await import('../shared/visual')
+  const { sampleLooks } = await import('../shared/example')
+  const v = sampleLooks[0]
+  assert.deepEqual(contrastWarnings(v), [])
+  assert.deepEqual(contrastWarnings({ ...v, surface: v.ink }), ['正文'])
+  const low = Object.freeze({ ...v, primary: '#0284C7', onPrimary: '#FFFFFF' })
+  assert.deepEqual(contrastWarnings(low), ['主操作文字'])
+})

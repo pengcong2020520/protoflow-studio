@@ -17,6 +17,7 @@
           "title",
           "recipe",
           "designRationale",
+          "direction",
           "visual"
         ],
         "properties": {
@@ -58,6 +59,31 @@
           "designRationale": {
             "minLength": 1,
             "type": "string"
+          },
+          "direction": {
+            "additionalProperties": false,
+            "type": "object",
+            "required": [
+              "layout",
+              "style",
+              "brief"
+            ],
+            "properties": {
+              "layout": {
+                "minLength": 1,
+                "maxLength": 24,
+                "type": "string"
+              },
+              "style": {
+                "minLength": 1,
+                "maxLength": 24,
+                "type": "string"
+              },
+              "brief": {
+                "minLength": 1,
+                "type": "string"
+              }
+            }
           },
           "visual": {
             "additionalProperties": false,

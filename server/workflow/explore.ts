@@ -1,12 +1,12 @@
-import { availableDirections, repeatedLayout } from './directions'
+import { directionCollision, labelKey, repeatedLayout } from './directions'
 import { anchors } from '../graph/anchors'
 import { randomUUID } from 'node:crypto'
 import { type Project, type Round, findCard, branch } from '../../shared/project'
-import type { Variant, Visual } from '../../shared/contracts'
+import type { Direction, Variant, Visual } from '../../shared/contracts'
 import { persist } from '../graph/store'
 import { check, validate } from '../config/loader'
 import { activeVisual, boardVisual, visualOf } from '../../shared/visual'
-import { painted, paintTask, usesPalette, readable, distinct, directionTask, describeVisual } from './visual'
+import { painted, paintTask, usesPalette, distinct, directionTask, describeVisual } from './visual'
 import { context, job } from './engine'
 export const signature = (r: Variant['recipe']) =>
   [r.layoutSkeleton, r.infoDimension, r.interactionModel]
@@ -68,7 +68,7 @@ export function explore(
   const kind = node ? '单页重塑' : fusion.length ? '融合方案' : compare ? '视觉探索' : '布局探索'
   const path = branch(p, parent)
   return job(p, kind, async (call, step) => {
-    // Failed partial batches must not consume the only remaining group on retry.
+    // Only accepted batches enter the exclusion history.
     const excludedRecipes = p.rounds.filter((r) => r.complete).flatMap((r) => r.cards.map((c) => c.recipe))
     if (node) excludedRecipes.push(node.recipe)
     const excluded = excludedRecipes.map(signature)
@@ -77,13 +77,18 @@ export function explore(
       .flatMap((r) => Object.values(r.visuals ?? {}))
     const data = { ...context(p, nodeId), path, node, prompt, sources, excludedRecipes, visual: inherited }
     const outline = (values: Variant[]) => values.map(({ htmlFragment, ...summary }) => summary)
-    const groups = compare ? availableDirections(p.rounds) : []
+    const priorDirections = compare
+      ? p.rounds
+          .filter((r) => r.complete && r.visualMode === 'compare')
+          .flatMap((r) =>
+            Object.values(r.directions ?? {}).map(({ layout, style, brief }) => ({ layout, style, brief })),
+          )
+      : []
     const planning = {
       ...data,
       compare,
-      excludedVisuals: compare
-        ? previous.map(({ name, motif, canvas, primary }) => ({ name, motif, canvas, primary }))
-        : undefined,
+      excludedVisuals: compare ? previous : undefined,
+      excludedDirections: compare ? priorDirections : undefined,
       path: outline(path),
       sources: outline(sources.filter((c): c is Variant => !!c)),
     }
@@ -103,15 +108,15 @@ export function explore(
     p.rounds.push(round)
     step(compare ? '为同一需求设计三种独立视觉方向' : '在统一视觉下探索三种布局与操作方式')
     type Plan = ReturnType<typeof validate<'recipes'>>['recipes'][number]
-    async function plan(retry = false): Promise<(Plan & { visual: Visual })[]> {
+    type Proposal = Plan & { visual: Visual; direction?: Direction }
+    async function plan(feedback = ''): Promise<Proposal[]> {
       const task =
         '只规划三套新方案。' +
         (node ? '替换指定页面。' : path.length ? '为路径最后一页的核心操作规划下一层。' : '设计首屏。') +
         (sources.length ? '按指令融合来源页面。' : '') +
         '每套骨架必须不同，排除历史配方。' +
-        (retry ? '请重新构思，避免重复上轮布局和风格名。' : '')
-      const choices = retry ? groups.slice(0, 1) : groups
-      let plans: (Plan & { visual: Visual })[]
+        (feedback ? '上次校验未通过，' + feedback + '。请按需求独立重新构思，避免同义改名。' : '')
+      let plans: Proposal[]
       if (inherited) {
         const result = await call(
           agent,
@@ -126,60 +131,60 @@ export function explore(
         const result = await call(
           agent,
           'visual-recipes',
-          task +
-            directionTask(compare, previous) +
-            describeVisual +
-            (choices.length
-              ? ' 从 directionGroups 中按需求选择最适合业务的一整组 A/B/C，不要跨组混用。每个方向都要遵循对应的构图和艺术方向。recipe.layoutSkeleton 必须原样填写该方向的 key，visual.display 按该方向的 display 字段。内容、图形、材料与配色应贴合具体业务。'
-              : '') +
-            (retry && choices.length
-              ? '请逐项核对 A/B/C 各自指定的 key 与 display，严格原样返回。'
-              : retry && compare && !choices.length
-                ? '三者 display 分别为 serif、mono、sans，三套 primary 必须不同，至少一个浅底与一个深底。'
-                : ''),
-          { ...planning, directionGroups: choices.length ? choices : undefined },
+          task + directionTask(compare) + describeVisual,
+          planning,
           nodeId,
-          !compare,
+          true,
         )
         const brand = result.recipes.find((r) => r.variantKey === 'A')?.visual ?? result.recipes[0].visual
-        plans = result.recipes.map((r) => ({ ...r, visual: readable(compare ? r.visual : brand) }))
+        plans = result.recipes.map((r) => ({ ...r, visual: compare ? r.visual : brand }))
       }
       const sig = plans.map((r) => signature(r.recipe))
       const redundant =
-        [0, 1, 2].some((i) => new Set(sig.map((s) => s.split('+')[i])).size < 3) ||
-        sig.some(
-          (s) =>
-            excluded.includes(s) ||
-            (compare && excluded.some((prev) => prev.split('+')[0] === s.split('+')[0])),
+        new Set(plans.map((r) => r.variantKey)).size < 3 ||
+        (['layoutSkeleton', 'infoDimension', 'interactionModel'] as const).some(
+          (field) => new Set(plans.map((r) => labelKey(r.recipe[field]))).size < 3,
         ) ||
-        new Set(plans.map((r) => r.variantKey)).size < 3
-      round.directions = choices.find((group) =>
-        plans.every(
-          (r) =>
-            r.recipe.layoutSkeleton === group[r.variantKey]?.key &&
-            r.visual.display === group[r.variantKey]?.display,
-        ),
-      )
-      const mismatched = choices.length > 0 && !round.directions
-      if (
-        mismatched ||
-        redundant ||
+        sig.some((s) => excluded.includes(s)) ||
         (compare &&
+          plans.some((r) =>
+            excludedRecipes.some(
+              (prev) => labelKey(prev.layoutSkeleton) === labelKey(r.recipe.layoutSkeleton),
+            ),
+          ))
+      let reason = redundant ? '页面骨架、信息组织或操作方式重复' : ''
+      if (compare && !reason) {
+        const field = directionCollision(
+          plans.map((r) => r.direction!),
+          priorDirections,
+        )
+        if (field) reason = '方向描述 ' + field + ' 重复或无效'
+        else if (
           !distinct(
             plans.map((r) => r.visual),
             previous,
-          ))
-      ) {
-        if (!retry) return plan(true)
-        throw Error(redundant ? '布局与之前的方案重复，请换一换' : '视觉差异不足，请换一换或沿用已有风格')
+          )
+        )
+          reason = '视觉名称、主色、图形或用色与材质过于接近'
+      }
+      if (reason) {
+        if (!feedback) return plan(reason)
+        throw Error(reason + '，请换一换')
       }
       return plans
     }
     const plans = await plan()
+    if (compare)
+      round.directions = Object.fromEntries(
+        plans.map(({ variantKey, recipe, direction, visual }) => [
+          variantKey,
+          { ...direction!, key: recipe.layoutSkeleton, display: visual.display },
+        ]),
+      )
     round.visuals = Object.fromEntries(plans.map((r) => [r.variantKey, r.visual]))
     step('绘制三版页面与操作控件')
     const results = await Promise.allSettled(
-      plans.map(async ({ visual, ...plan }) => {
+      plans.map(async ({ visual, direction, ...plan }) => {
         let issue = ''
         for (let attempt = 0; attempt < 2; attempt++) {
           const v = await call(
@@ -188,7 +193,7 @@ export function explore(
             '只渲染指定 plan 的完整页面。HTML 使用内联样式，按钮使用 data-action，禁止遗漏动作。' +
               paintTask +
               (compare
-                ? '如有 direction，严格按其空间构图和视觉语言实现。禁止退化为千篇一律的卡片清单。用简短文案保持留白。叠放的内容也要留出完整的按钮点击区域。'
+                ? '按自己提出的 direction 落实版面、视觉和操作细节，忠实表现具体业务对象。不要省略核心操作或额外引入无关功能。所有按钮留出完整的点击区域。'
                 : '复用指定视觉，避免重复首屏构图。') +
               issue,
             {
@@ -196,7 +201,7 @@ export function explore(
               excludedRecipes: undefined,
               visual,
               plan,
-              direction: round.directions?.[plan.variantKey],
+              direction: compare ? direction : undefined,
             },
             nodeId,
           )

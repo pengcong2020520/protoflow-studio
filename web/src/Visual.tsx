@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { ArrowUpRight, Check, Layers, Palette } from 'lucide-react'
 import { Modal } from './Settings'
-import { displayNames, cornerNames, faces, radii } from '../../shared/visual'
+import { contrastWarnings, displayNames, cornerNames, faces, radii } from '../../shared/visual'
 import type { Visual } from '../../shared/contracts'
 
 export function StartingPoint({ brand, onChange }: { brand: boolean; onChange: (brand: boolean) => void }) {
@@ -48,6 +48,7 @@ export function PaletteStrip({ visual: v }: { visual: Visual }) {
 }
 export function VisualInfo({ visual: v, compact = false }: { visual: Visual; compact?: boolean }) {
   const [open, show] = useState(false)
+  const warnings = contrastWarnings(v)
   return (
     <>
       <button
@@ -71,6 +72,9 @@ export function VisualInfo({ visual: v, compact = false }: { visual: Visual; com
                 主操作
               </b>
             </div>
+            {warnings.length > 0 && (
+              <p className="text-amber-800">{warnings.join('、')}与底色的对比度偏低，建议调高后再使用。</p>
+            )}
             <div className="role-swatches">
               {(Object.keys(roles) as (keyof typeof roles)[]).map((k) => (
                 <div key={k}>
