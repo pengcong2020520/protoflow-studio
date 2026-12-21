@@ -585,25 +585,28 @@ textarea {
 }
 .lane {
   position: absolute;
-  left: 12px;
-  right: 12px;
-  border: 1px solid var(--hair);
-  background: white;
-  display: flex;
-  align-items: flex-start;
-  border-radius: 20px;
-  padding: 20px 34px;
-  font-size: 21px;
-  font-weight: bold;
-  line-height: 32px;
-}
-.lane span {
-  color: var(--mint);
-  margin-right: 14px;
+  right: 60px;
 }
 .lane button {
-  font-size: 17px;
+  font-size: 16px;
+  height: 34px;
   padding: 0 12px;
+}
+.frame-tag span {
+  color: #087967;
+}
+button.route-label,
+button.route-label:hover {
+  position: absolute;
+  height: 26px;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  border-radius: 8px;
+}
+button.route-label:hover,
+button.route-label:focus-visible {
+  outline: 2px solid var(--mint);
 }
 button.page-node {
   position: absolute;
@@ -614,7 +617,10 @@ button.page-node {
     0 0 0 1px #dae0e5,
     0 6px 16px #13202c12;
 }
-.page-node b {
+.page-node .frame-tag {
+  color: #223543;
+  line-height: 22px;
+  font-weight: 650;
   position: absolute;
   top: -28px;
   display: block;

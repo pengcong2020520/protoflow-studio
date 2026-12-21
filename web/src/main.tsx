@@ -55,10 +55,16 @@ function App() {
     say('')
     fail('')
     localStorage.setItem('current', project.id)
+    const url = new URL(location.href)
+    if (url.searchParams.has('project')) {
+      url.searchParams.set('project', project.id)
+      history.replaceState(null, '', url)
+    }
   }
   useEffect(() => {
     refresh().catch((e) => fail(e.message))
-    const id = localStorage.getItem('current')
+    const requested = new URLSearchParams(location.search).get('project')
+    const id = requested && /^[a-f0-9-]{36}$/.test(requested) ? requested : localStorage.getItem('current')
     if (id && id !== 'demo')
       api('projects/' + id)
         .then(select)

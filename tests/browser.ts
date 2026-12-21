@@ -137,6 +137,15 @@ try {
         const preview = await browser.newPage()
         await preview.goto('file://' + process.cwd() + '/' + path)
         await preview.frameLocator('iframe').first().locator('body div').first().waitFor({ timeout: 6000 })
+        const labels = preview.locator('#overview > a')
+        assert.equal(await labels.count(), await page.locator('.route-label').count())
+        const target = await labels.first().getAttribute('href')
+        await labels.first().click()
+        assert.ok(preview.url().endsWith(target!))
+        await preview.locator('nav a').last().click()
+        assert.match(preview.url(), /#lane-\d+$/)
+        await preview.locator('nav input').uncheck()
+        assert.equal(await preview.locator('#overview').evaluate((el) => getComputedStyle(el).zoom), '1')
         await preview.close()
       }
     }

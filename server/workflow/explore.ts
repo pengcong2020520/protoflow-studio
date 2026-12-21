@@ -1,3 +1,4 @@
+import { anchors } from '../graph/anchors'
 import { randomUUID } from 'node:crypto'
 import { type Project, type Round, findCard, branch } from '../../shared/project'
 import type { Variant } from '../../shared/contracts'
@@ -93,6 +94,7 @@ export function explore(
         )
         const card = { ...v, ...plan, htmlFragment: clean(v.htmlFragment) }
         check(card.htmlFragment.trim(), '渲染内容为空')
+        await anchors([card])
         check(!round.cards.some((c) => c.htmlFragment === card.htmlFragment), '卡片布局完全重复，请重试')
         round.cards.push(card)
         round.cards.sort((a, b) => a.variantKey.localeCompare(b.variantKey))

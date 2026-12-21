@@ -1,3 +1,4 @@
+import { loadProjects } from './graph/store'
 import { createServer as httpServer } from 'node:http'
 import { board } from './board'
 import { projects } from './projects'
@@ -66,4 +67,7 @@ else {
   })
   app.use(vite.middlewares)
 }
-server.listen(port, '127.0.0.1', () => console.log('ProtoFlow Studio http://127.0.0.1:' + port))
+server.listen(port, '127.0.0.1', () => {
+  loadProjects()
+  console.log('ProtoFlow Studio http://127.0.0.1:' + port)
+})
