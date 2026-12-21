@@ -1,0 +1,188 @@
+import { test, after } from 'node:test'
+import assert from 'node:assert/strict'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { setTimeout as wait } from 'node:timers/promises'
+import type { Output, Variant } from '../shared/contracts'
+import type { Request } from '../server/harness/types'
+import { busy, type Project } from '../shared/project'
+
+const root = mkdtempSync(join(tmpdir(), 'protoflow-review-tests-'))
+process.env.PROTOFLOW_DATA = root
+const { create } = await import('../server/graph/store')
+const { configure, settings, run } = await import('../server/harness/registry')
+const { mock } = await import('../server/harness/mock.adapter')
+const { explore } = await import('../server/workflow/explore')
+const { validateReview, redrawKeys, reviewScreens } = await import('../server/workflow/review')
+const { examples } = await import('../shared/example')
+const original = mock.run.bind(mock)
+configure({ ...settings, defaultAdapter: 'mock' })
+after(() => rmSync(root, { recursive: true, force: true }))
+
+const mark = (pair: string, similarLayout = true, similarStyle = false) => ({
+  pair,
+  similarLayout,
+  similarStyle,
+  evidence: '上方大卡，下面三行待办',
+})
+async function generate(p: Project) {
+  explore(p)
+  while (busy(p)) await wait(5)
+  return p.job?.status
+}
+
+test('每张图校验图号与全部组合，拒绝遗漏、伪造、重复和空白依据', () => {
+  const result = { imageCode: '876543', checks: [mark('A/B'), mark('A/C'), mark('B/C')] }
+  const pairs = result.checks.map((c) => c.pair)
+  assert.equal(validateReview(result, result.imageCode, pairs).length, 3)
+  assert.throws(() => validateReview(result, '123456', pairs), /图编号/)
+  assert.throws(
+    () => validateReview({ ...result, checks: result.checks.slice(1) }, result.imageCode, pairs),
+    /遗漏/,
+  )
+  for (const c of [mark('A/C'), mark('A/F'), { ...mark('A/B'), evidence: '     ' }])
+    assert.throws(
+      () => validateReview({ ...result, checks: [c, ...result.checks.slice(1)] }, result.imageCode, pairs),
+      /无效/,
+    )
+})
+
+test('排版或风格相似均触发重画，优先保留历史及尽量多的新方案', () => {
+  assert.deepEqual(redrawKeys([mark('A/B', false, false)]), [])
+  assert.deepEqual(redrawKeys([mark('A/B', false, true)]), ['B'])
+  assert.deepEqual(redrawKeys([mark('A/B'), mark('A/C')]), ['A'])
+  assert.deepEqual(redrawKeys([mark('A/B'), mark('A/C'), mark('B/C')]), ['B', 'C'])
+  assert.deepEqual(redrawKeys([mark('A/B'), mark('A/H2'), mark('C/H3', false, true)]), ['A', 'C'])
+  assert.deepEqual(redrawKeys([mark('A/H2'), mark('B/H2'), mark('C/H4')]), ['A', 'B', 'C'])
+})
+
+test('审查只收到实图，命中历史后替换两张、复审全部组合，保留其余页面及旧轮次', async (t) => {
+  const p = create('review', '场景需求不应传给审查器')
+  p.refs.push({ id: 'ignored', file: 'reference.png', target: '', summary: '不会出现在盲审中' })
+  const shots: string[] = []
+  const redraws: string[] = []
+  let saved: Variant | undefined
+  t.mock.method(mock, 'run', async (req: Request) => {
+    const response = await original(req)
+    if (req.schema === 'visual-review') {
+      assert.equal(req.agentId, 'quality-linter')
+      assert.equal(req.images.length, 1)
+      const [file] = req.images
+      const bytes = readFileSync(file)
+      assert.equal(bytes.subarray(1, 4).toString(), 'PNG')
+      assert.ok(bytes.readUInt32BE(16) >= 3 * 375)
+      assert.ok(bytes.readUInt32BE(20) >= 706 * p.rounds.length)
+      shots.push(file)
+      const result = response as Output<'visual-review'>
+      assert.ok(!req.prompt.includes(result.imageCode))
+      assert.deepEqual(Object.keys(JSON.parse(req.prompt.split('素材 JSON\n')[1])), ['pairs'])
+      assert.ok(!req.prompt.includes(p.messages[0].text))
+      assert.equal(p.rounds.at(-1)?.complete, false)
+      if (shots.length === 2) {
+        saved = structuredClone(p.rounds[1].cards[2])
+        for (const entry of result.checks) {
+          if (entry.pair === 'A/H1') entry.similarLayout = true
+          if (entry.pair === 'B/H2') entry.similarStyle = true
+        }
+      }
+    } else if (req.schema === 'visual-replacement') {
+      const data = JSON.parse(req.prompt.split('素材 JSON\n')[1])
+      assert.equal(data.feedback.length, 1)
+      assert.equal(data.feedback[0].pair.split('/')[0], data.key)
+      assert.equal(data.discarded.length, 2)
+      assert.equal(req.images.length, 1)
+      assert.ok(req.images[0].endsWith('/reference.png'))
+      redraws.push(data.key)
+    }
+    return response
+  })
+  assert.equal(await generate(p), 'waiting', p.job?.steps.at(-1))
+  const old = structuredClone(p.rounds[0])
+  assert.equal(await generate(p), 'waiting', p.job?.steps.at(-1))
+  const r = p.rounds[1]
+  assert.deepEqual(p.rounds[0], old)
+  assert.deepEqual(redraws.sort(), ['A', 'B'])
+  assert.deepEqual(r.cards[2], saved)
+  assert.deepEqual(
+    r.reviews!.map((x) => [x.checks.length, x.redraw]),
+    [
+      [12, ['A', 'B']],
+      [12, []],
+    ],
+  )
+  for (const c of r.cards) {
+    assert.equal(c.recipe.layoutSkeleton, r.directions![c.variantKey]!.key)
+    assert.ok(c.htmlFragment.includes(r.visuals![c.variantKey]!.primary))
+  }
+  assert.ok(shots.length === 3 && shots.every((file) => !existsSync(file)))
+})
+
+test('漏读图号重试后仍失败，清理临时图片，不允许选用未通过的页面', async (t) => {
+  const p = create('bad', '阅读')
+  const files: string[] = []
+  t.mock.method(mock, 'run', async (req: Request) => {
+    const response = await original(req)
+    if (req.schema !== 'visual-review') return response
+    files.push(req.images[0])
+    return { ...(response as object), imageCode: '000000' }
+  })
+  assert.equal(await generate(p), 'error')
+  assert.equal(files.length, 2)
+  assert.ok(files.every((f) => !existsSync(f)))
+  assert.equal(p.rounds[0].complete, false)
+  assert.throws(() => explore(p, { parent: p.rounds[0].id + ':A' }), /未完成/)
+})
+
+test('第四轮分图覆盖完整历史，不重复对照本轮方案', async () => {
+  const review = await reviewScreens(
+    examples,
+    [...examples, ...examples, ...examples],
+    (id, key, task, data, target, images) => {
+      assert.ok(Array.isArray(images))
+      return run(id, key, task, data, images)
+    },
+  )
+  assert.equal(review.checks.length, 30)
+  assert.equal(new Set(review.checks.map((r) => r.pair)).size, 30)
+  assert.ok(review.checks.some((c) => c.pair === 'C/H9'))
+})
+
+test('已指定统一视觉时不做风格去重，在线方案不能交给离线示例放行', async (t) => {
+  const p = create('brand', '已有品牌', undefined, true)
+  const spy = t.mock.method(mock, 'run')
+  assert.equal(await generate(p), 'waiting')
+  assert.ok(!spy.mock.calls.some((c) => c.arguments[0].schema === 'visual-review'))
+  assert.equal(p.rounds[0].reviews, undefined)
+  await assert.rejects(
+    run('quality-linter', 'visual-review', '', {}, [], undefined, {
+      ...settings,
+      defaultAdapter: 'agy-cli',
+      agentOverrides: { 'quality-linter': 'mock' },
+    }),
+    /可读图/,
+  )
+})
+
+test('复查反复发现同一位置相似时停止，不用失败轮次污染下一次生成', async (t) => {
+  const p = create('review-limit', '阅读')
+  let redraws = 0
+  t.mock.method(mock, 'run', async (req: Request) => {
+    const response = await original(req)
+    if (req.schema === 'visual-replacement') redraws++
+    if (req.schema === 'visual-review') (response as Output<'visual-review'>).checks[0].similarStyle = true
+    return response
+  })
+  assert.equal(await generate(p), 'error')
+  assert.match(p.job!.steps.at(-1)!, /看图复查仍有相似/)
+  assert.equal(redraws, 3)
+  assert.equal(p.rounds[0].complete, false)
+  assert.equal(p.rounds[0].reviews?.length, 4)
+  assert.equal(
+    p.rounds[0].cards.find((c) => c.variantKey === 'B'),
+    undefined,
+  )
+  t.mock.restoreAll()
+  assert.equal(await generate(p), 'waiting')
+  assert.equal(p.rounds[1].reviews![0].checks.length, 3)
+})

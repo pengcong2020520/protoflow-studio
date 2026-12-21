@@ -344,6 +344,14 @@ textarea {
   font-size: 22px;
   letter-spacing: -0.5px;
 }
+button.review-link {
+  border-color: transparent;
+  background: transparent;
+  padding: 3px 5px;
+  font-size: 13px;
+  color: var(--mint);
+  gap: 5px;
+}
 .tools select {
   max-width: 180px;
 }

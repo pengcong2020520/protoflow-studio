@@ -188,7 +188,7 @@ export function Engines({ info, update }: { info?: Doctor; update: (d: Doctor) =
                   重载 Agent 配置
                 </button>
               </details>
-              <p className="my-4 muted">Chrome 导出环境 · {info.chrome ? '就绪' : '未找到'}</p>
+              <p className="my-4 muted">Chrome 截图与导出环境 · {info.chrome ? '就绪' : '未找到'}</p>
             </fieldset>
           )}
           <div className="row">

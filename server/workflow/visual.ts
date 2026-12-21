@@ -19,6 +19,17 @@ export const paintTask =
   ' 严格执行 visual 的设计语言。根 div 铺满 375×706，背景 var(--canvas)，正文 var(--ink)，按设计需要使用 font-family:var(--display) 和控件圆角 var(--radius)，主操作 var(--primary) 配 var(--onPrimary)，辅助色 var(--accent)，表面 var(--surface)。变量由系统注入，不要自行定义。结合用户当下操作组织信息，发挥 CSS 表现力体现 motif，保证关键文字和操作完整可见。不要把指令写到 UI 里。避免重复冗余信息。图标用 <i data-icon="名称"></i>，可选 ' +
   iconNames.join('/') +
   '，图标随字号缩放。不输出 svg、图像或表情。'
+export function redesignTask(key: string, issue = '') {
+  return (
+    '截图审查发现相似。请针对 feedback 中的可见问题，重新构思并绘制一个完整的首屏，variant.variantKey 保持 ' +
+    key +
+    '。改变视觉重心、区域关系、操作路径和整体视觉语言。保留用户需求中的业务、数据和全部操作，避免 current、discarded 和历史中的方案。只返回这一版。direction 用简短中文说明主要区域的相对位置与视觉语言，brief 说明如何操作及设计依据。layoutSkeleton 用独立英文短语描述空间结构。使用内联样式和 button data-action。' +
+    describeVisual +
+    paintTask +
+    issue
+  )
+}
+
 export const carryTask =
   ' 若有 visual，所有新增页面都要延续该视觉的色板、字体、形状、图形语汇和材质。次页根据功能重新构图，装饰减量，无需重复首屏主图。' +
   paintTask

@@ -17,6 +17,7 @@ import {
 import type { Variant } from '../../shared/contracts'
 import { branch, busy, type Project } from '../../shared/project'
 import { Modal } from './Settings'
+import { Review } from './Review'
 import { Preview } from './Preview'
 export type Send = (path: string, data?: unknown, method?: string) => Promise<boolean>
 export function Explore({ p, send }: { p: Project; send: Send }) {
@@ -41,9 +42,13 @@ export function Explore({ p, send }: { p: Project; send: Send }) {
     [fusing, fuse] = useState(false),
     [prompt, set] = useState(''),
     [source, setSource] = useState(''),
-    [large, zoom] = useState<Variant>()
+    [previewKey, zoom] = useState<Variant['variantKey']>()
   const r = rounds.find((r) => r.id === history) || rounds.at(-1),
     loading = busy(p)
+  const large = r?.cards.find((c) => c.variantKey === previewKey)
+  useEffect(() => {
+    if (previewKey && !large) zoom(undefined)
+  }, [previewKey, large])
   useEffect(() => select([]), [r?.id])
   const compare = r?.visualMode === 'compare'
   const generate = async (fresh = false) => {
@@ -103,7 +108,7 @@ export function Explore({ p, send }: { p: Project; send: Send }) {
                     onClick={() => {
                       pick(round.id)
                       showGallery(false)
-                      zoom(c)
+                      zoom(c.variantKey)
                     }}
                   >
                     <div className="row">
@@ -147,6 +152,7 @@ export function Explore({ p, send }: { p: Project; send: Send }) {
           <div className="row">
             <h2>{path.length ? path.at(-1)?.title + ' · 下一层' : compare ? '选择视觉方向' : '首屏方案'}</h2>
             <span className="level">L{r.depth}</span>
+            {r.complete && !!r.reviews?.length && <Review reviews={r.reviews} />}
           </div>
           <div className="muted text-sm mt-1">
             {shared ? (
@@ -154,7 +160,15 @@ export function Explore({ p, send }: { p: Project; send: Send }) {
                 沿用 <VisualInfo compact visual={shared} />
               </span>
             ) : compare ? (
-              '点「只选风格」再看三种布局，或直接选定首屏。'
+              !r.complete && loading && r.reviews ? (
+                <span role="status">
+                  {r.cards.length === 3
+                    ? '正在看图比对排版和风格，通过后即可选用。'
+                    : '发现相似，正在重画 ' + r.reviews.at(-1)?.redraw.join('、') + '。'}
+                </span>
+              ) : (
+                '点「只选风格」再看三种布局，或直接选定首屏。'
+              )
             ) : path.length ? (
               path.map((v) => v.title).join(' / ')
             ) : (
@@ -220,7 +234,7 @@ export function Explore({ p, send }: { p: Project; send: Send }) {
                 </h3>
                 {v && (
                   <>
-                    <button className="icon" title="放大预览" onClick={() => zoom(v)}>
+                    <button className="icon" title="放大预览" onClick={() => zoom(v.variantKey)}>
                       <Maximize2 />
                     </button>
                     <button
@@ -259,7 +273,11 @@ export function Explore({ p, send }: { p: Project; send: Send }) {
                       {v.designRationale}
                     </p>
                   )}
-                  <button className="thumb" aria-label={'放大预览 · ' + v.title} onClick={() => zoom(v)}>
+                  <button
+                    className="thumb"
+                    aria-label={'放大预览 · ' + v.title}
+                    onClick={() => zoom(v.variantKey)}
+                  >
                     <Preview html={v.htmlFragment} title={v.title} />
                   </button>
                   <div className="row mt-4">

@@ -74,6 +74,19 @@ export const schemas = {
   'intake-context': obj({ summary: name, suggestedRules: t.Array(name), targetNodeId: str }),
   recipes: obj({ recipes: triple(obj(plan)) }),
   'visual-recipes': obj({ recipes: triple(obj({ ...plan, direction, visual })) }),
+  'visual-review': obj({
+    imageCode: t.String({ pattern: '^[0-9]{6}$' }),
+    checks: t.Array(
+      obj({
+        pair: name,
+        similarLayout: bool,
+        similarStyle: bool,
+        evidence: t.String({ minLength: 4, maxLength: 180 }),
+      }),
+      { minItems: 1, maxItems: 21 },
+    ),
+  }),
+  'visual-replacement': obj({ direction, visual, variant }),
   variant: variant,
   'three-variants': obj({ stepId: name, excludedRecipesApplied: t.Array(str), variants: triple(variant) }),
   'panorama-graph': graph,

@@ -71,18 +71,27 @@ export function job(
 function runner(p: Project, step: (s: string) => void) {
   const prefs = structuredClone(settings)
   const refs = p.refs.slice()
-  return <K extends Schema>(agent: string, key: K, task: string, data: unknown, target = '', images = true) =>
+  return <K extends Schema>(
+    agent: string,
+    key: K,
+    task: string,
+    data: unknown,
+    target = '',
+    images: boolean | string[] = true,
+  ) =>
     run(
       agent,
       key,
       task,
       data,
-      images
-        ? refs
-            .filter((r) => !r.target || r.target === target)
-            .slice(-3)
-            .map((r) => dir(p.id) + '/references/' + r.file)
-        : [],
+      Array.isArray(images)
+        ? images
+        : images
+          ? refs
+              .filter((r) => !r.target || r.target === target)
+              .slice(-3)
+              .map((r) => dir(p.id) + '/references/' + r.file)
+          : [],
       step,
       prefs,
     )

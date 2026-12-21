@@ -1,0 +1,46 @@
+{
+  "additionalProperties": false,
+  "type": "object",
+  "required": [
+    "imageCode",
+    "checks"
+  ],
+  "properties": {
+    "imageCode": {
+      "pattern": "^[0-9]{6}$",
+      "type": "string"
+    },
+    "checks": {
+      "minItems": 1,
+      "maxItems": 21,
+      "type": "array",
+      "items": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "pair",
+          "similarLayout",
+          "similarStyle",
+          "evidence"
+        ],
+        "properties": {
+          "pair": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "similarLayout": {
+            "type": "boolean"
+          },
+          "similarStyle": {
+            "type": "boolean"
+          },
+          "evidence": {
+            "minLength": 4,
+            "maxLength": 180,
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

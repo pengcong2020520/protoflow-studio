@@ -1,4 +1,5 @@
 import type { HarnessAdapter } from './types'
+import { basename } from 'node:path'
 export const mock: HarnessAdapter = {
   id: 'mock',
   async doctor() {
@@ -85,6 +86,26 @@ function offlinePage(i: number, v: Visual, count: number) {
 }
 function fixture(req: import('./types').Request) {
   const data = JSON.parse(req.prompt.split('素材 JSON\n')[1])
+  if (req.schema === 'visual-review')
+    return {
+      imageCode: basename(req.images[0], '.png'),
+      checks: data.pairs.map((pair: string) => ({
+        pair,
+        similarLayout: false,
+        similarStyle: false,
+        evidence: '离线模拟对照',
+      })),
+    }
+  if (req.schema === 'visual-replacement') {
+    const i = examples.findIndex((c) => c.variantKey === data.key)
+    const count = data.excludedVisuals.length + 3 * data.discarded.length
+    const { visual, recipe, direction } = offlinePlan(i, count)
+    return {
+      visual,
+      direction,
+      variant: { ...examples[i], recipe, htmlFragment: offlinePage(i, visual, count) },
+    }
+  }
   if (req.schema === 'intake-context')
     return {
       summary: '已记录补充内容。离线示例使用固定页面，切换到在线引擎可按要求生成。',
