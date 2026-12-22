@@ -1,4 +1,4 @@
-import { destinations } from '../../shared/destinations'
+import { destinations, isReturn } from '../../shared/destinations'
 import { directionCollision, labelKey, repeatedLayout } from './directions'
 import { reviewScreens } from './review'
 import { anchors } from '../graph/anchors'
@@ -18,6 +18,43 @@ import {
   redesignTask,
 } from './visual'
 import { context, job } from './engine'
+
+// Inspect raw actions before destinations() collapses equal titles. A list
+// must use one detail entry for its selected row, not many competing routes.
+export function entryIssue(
+  card: Pick<Variant, 'htmlFragment' | 'actions'>,
+  required: string[],
+  first: boolean,
+) {
+  const buttons = [...card.htmlFragment.matchAll(/<button\b[^>]*\bdata-action=["']([^"']+)["']/gi)].map(
+    (b) => b[1],
+  )
+  const routes = card.actions.filter((a) => a.kind !== 'inline-state' && !isReturn(a))
+  const seen = new Set<string>()
+  for (const a of routes) {
+    const name = a.suggestedTargetTitle.trim() || a.label.trim()
+    if (seen.has(name))
+      return (
+        '「' + name + '」只能有一个跳转入口。列表项用 inline-state 切换选中项，另设一个公共按钮进入详情。'
+      )
+    seen.add(name)
+    if (
+      buttons.filter((id) => id === a.actionId).length !== 1 ||
+      card.actions.filter((b) => b.actionId === a.actionId).length !== 1
+    )
+      return '请为「' + name + '」绑定唯一且可见的 button data-action。'
+  }
+  const missing = required.filter((name) => !routes.some((a) => a.suggestedTargetTitle.trim() === name))
+  if (missing.length)
+    return (
+      '保留通往「' +
+      missing.join('」「') +
+      '」的独立按钮，使用 navigate，suggestedTargetTitle 须逐字匹配 requiredPages。'
+    )
+  if (first && destinations(card).length < 2)
+    return '请补齐至少两个不同的下级页面入口，每个都有独立的 button data-action、navigate 动作与 suggestedTargetTitle。'
+  return ''
+}
 export const signature = (r: Variant['recipe']) =>
   [r.layoutSkeleton, r.infoDimension, r.interactionModel]
     .map((s) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, ''))
@@ -31,11 +68,19 @@ export function explore(
     nodeId?: string
     repair?: boolean
     requireBranches?: boolean
+    requiredPages?: string[]
     visualFrom?: string
     fresh?: boolean
   } = {},
 ) {
   const { parent = p.selected, fusion = [], prompt = '', nodeId = '', repair, visualFrom, fresh } = opts
+  const required = opts.requiredPages ?? []
+  check(
+    Array.isArray(required) &&
+      required.length <= 30 &&
+      required.every((n) => typeof n === 'string' && n.trim() && n.length <= 100),
+    '目标页面列表无效',
+  )
   const node = p.graph?.nodes.find((n) => n.id === nodeId)
   check(!nodeId || (node && !p.graph?.lanes.find((l) => l.id === node.laneId)?.locked), '页面不存在或已锁定')
   check(
@@ -88,7 +133,16 @@ export function explore(
     const excluded = excludedRecipes.map(signature)
     const history = p.rounds.filter((r) => r.visualMode === 'compare' && r.complete)
     const previous = history.flatMap((r) => Object.values(r.visuals ?? {}))
-    const data = { ...context(p, nodeId), path, node, prompt, sources, excludedRecipes, visual: inherited }
+    const data = {
+      ...context(p, nodeId),
+      path,
+      node,
+      prompt,
+      sources,
+      excludedRecipes,
+      visual: inherited,
+      requiredPages: required.length ? required : undefined,
+    }
     const outline = (values: Variant[]) => values.map(({ htmlFragment, ...summary }) => summary)
     const priorDirections = compare
       ? history.flatMap((r) =>
@@ -156,7 +210,11 @@ export function explore(
     async function plan(feedback = ''): Promise<Proposal[]> {
       const task =
         '只规划三套新方案。' +
-        (node ? '替换指定页面。' : path.length ? '为路径最后一页的核心操作规划下一层。' : '设计首屏。') +
+        (node
+          ? '替换指定页面。'
+          : path.length
+            ? '按 prompt 指定的上级入口规划下一层，不要改选其他操作。'
+            : '按 prompt 指定的页面设计。') +
         (sources.length ? '按指令融合来源页面。' : '') +
         '每套骨架必须不同，排除历史配方。' +
         (feedback ? '上次校验未通过，' + feedback + '。请按需求独立重新构思，避免同义改名。' : '')
@@ -251,15 +309,8 @@ export function explore(
             : !usesPalette(card.htmlFragment, visual)
               ? '请落实指定的背景 var(--canvas) 与主按钮 var(--primary)。'
               : ''
-        if (opts.requireBranches) {
-          const buttons = new Set(
-            [...card.htmlFragment.matchAll(/<button\b[^>]*\bdata-action="([^"]+)"/gi)].map((b) => b[1]),
-          )
-          const targets = destinations(card).filter((a) => buttons.has(a.actionId))
-          if (new Set(targets.map((a) => a.actionId)).size < 2)
-            issue =
-              '请补齐至少两个不同的下级页面入口，每个都有独立的 button data-action、navigate 动作与 suggestedTargetTitle。'
-        }
+        if (opts.requireBranches || opts.requiredPages !== undefined)
+          issue = entryIssue(card, required, !!opts.requireBranches) || issue
         if (issue) {
           check(attempt === 0, '方案 ' + key + ' 仍不符合要求。' + issue)
           step('重新绘制 ' + key + ' · ' + issue)

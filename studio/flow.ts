@@ -5,6 +5,7 @@ export interface Step {
   name: string
   parent: string | null
   via: string
+  actionId?: string
   entry: string
   round: number
   mobileChoice: number
@@ -13,7 +14,7 @@ export interface Step {
   children: string[]
 }
 type Session = { steps: Record<string, Step> }
-type Link = [id: string, title: string, label: string, child?: Link]
+type Link = [id: string, title: string, label: string, child?: Link, actionId?: string]
 // Fixture routes are for replay of the example sessions only. Live projects
 // get their destinations from the selected variant's actions.
 export const stories: Record<string, Link[]> = {
@@ -62,8 +63,9 @@ export function setBranches(s: Session, node: Step, links: Link[]) {
     delete s.steps[k]
   }
   node.children.forEach(descendants)
-  function add([id, title, label, child]: Link, parent: Step): string {
+  function add([id, title, label, child, actionId]: Link, parent: Step): string {
     const b = (s.steps[id] = step(id, title, parent.id, label, id))
+    if (actionId) b.actionId = actionId
     if (child) b.children = [add(child, b)]
     return id
   }
@@ -80,10 +82,12 @@ export function nearest(s: Session, from: Step) {
   return pages(s).find((t) => t.selected === null)
 }
 export function liveBranches(node: Step, card: Pick<Variant, 'actions'>, prior: string[]) {
-  return destinations(card, prior).map(({ title, label }, index): Link => [
+  return destinations(card, prior).map(({ title, label, actionId }, index): Link => [
     node.id + '-' + index,
     title,
     label,
+    undefined,
+    actionId,
   ])
 }
 // A deterministic, explicitly labelled offline rehearsal. Never used to report a model choice.

@@ -101,6 +101,19 @@ export const schemas = {
     summary: name,
     choices: t.Array(obj({ page: name, index: t.Integer({ minimum: 0 }), reason: name })),
   }),
+  'panorama-review': obj({
+    imageCode: t.String({ pattern: '^[0-9]{6}$' }),
+    changes: t.Array(
+      obj({
+        page: name,
+        index: t.Integer({ minimum: 0 }),
+        before: name,
+        after: t.String({ minLength: 1, maxLength: 160 }),
+        reason: t.String({ minLength: 1, maxLength: 90 }),
+      }),
+      { maxItems: 48 },
+    ),
+  }),
   probe: obj({ status: name }),
 }
 export type Schema = keyof typeof schemas

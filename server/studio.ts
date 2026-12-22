@@ -3,7 +3,8 @@ import { demo } from '../shared/example'
 import type { Project } from '../shared/project'
 import { create, persist } from './graph/store'
 import { resolve } from 'node:path'
-import { check, read } from './config/loader'
+import { check, read, validate } from './config/loader'
+import { reviewPanorama } from './workflow/panorama-review'
 import { connectEngine, clearConnection, scanLocal, run } from './harness/registry'
 import type { Output } from '../shared/contracts'
 
@@ -23,6 +24,10 @@ export function validateDecisions(sets: CandidateSet[], result: Output<'studio-p
   return result
 }
 export const studio = Router()
+studio.post('/panorama', async (req, res) => {
+  const graph = validate('panorama-graph', req.body.graph)
+  res.json(await reviewPanorama(graph, req.body.texts, req.body.inspect === true, req.body.rules))
+})
 // Continue from the exact selected example without touching its source or losing
 // previous visual-review history. Paths come from a trusted local manifest.
 studio.post('/replay', (req, res) => {

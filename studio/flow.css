@@ -880,3 +880,155 @@ dialog.page-editor {
   background: white;
   z-index: 1;
 }
+
+.inspect-copy,
+.corrections label {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 13px 0;
+  font-size: 14px;
+  line-height: 1.55;
+}
+.inspect-copy small,
+.corrections small {
+  display: block;
+  color: var(--second);
+  font-size: 12px;
+}
+.inspect-copy input,
+.corrections input {
+  flex-shrink: 0;
+  accent-color: var(--accent);
+  margin: 4px 0;
+  width: 16px;
+  height: 16px;
+}
+.corrections {
+  max-height: 55dvh;
+  overflow: auto;
+}
+.corrections label {
+  border-top: 1px solid var(--line);
+  cursor: pointer;
+}
+.corrections del,
+.corrections ins {
+  display: block;
+  overflow-wrap: anywhere;
+  margin-top: 5px;
+}
+.corrections del {
+  color: var(--second);
+}
+.corrections ins {
+  text-decoration: none;
+  color: var(--accent);
+  font-weight: 550;
+}
+
+body:has(.prototype-player[open]) {
+  overflow: hidden;
+}
+dialog.prototype-player {
+  width: min(407px, 96vw, calc((94dvh - 134px) * 0.5312 + 32px));
+  padding: 0 16px;
+  max-height: 96dvh;
+  border-radius: 22px;
+  overflow: hidden;
+}
+dialog.prototype-player::backdrop {
+  background: #0b241e80;
+  backdrop-filter: blur(4px);
+}
+.prototype-player header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 62px;
+  gap: 8px;
+  text-align: center;
+}
+.prototype-player header span {
+  min-width: 0;
+}
+.prototype-player small,
+.prototype-player b {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.prototype-player b {
+  font-size: 15px;
+  line-height: 21px;
+}
+.prototype-player small {
+  font-size: 12px;
+  color: var(--second);
+}
+.prototype-player button {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+}
+.prototype-player button:hover {
+  background: var(--tint);
+}
+.prototype-player button:disabled {
+  visibility: hidden;
+}
+.prototype-player svg {
+  width: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.player-frame {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 375/706;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  container-type: inline-size;
+}
+.player-frame iframe {
+  position: absolute;
+  inset: 0;
+  width: 375px;
+  height: 706px;
+  border: 0;
+  transform-origin: top left;
+  transform: scale(tan(atan2(100cqw, 375px)));
+}
+.prototype-player footer {
+  font-size: 12px;
+  line-height: 18px;
+  margin: 10px auto;
+  height: 38px;
+  color: var(--second);
+  text-align: center;
+  align-content: center;
+  overflow: auto;
+}
+.start-tour {
+  position: fixed;
+  top: 24px;
+  right: 24px;
+  z-index: 5;
+}
+@media (max-width: 1320px) {
+  .board .top-right {
+    gap: 7px;
+  }
+  .play-tour span {
+    display: none;
+  }
+  .play-tour {
+    width: 35px;
+    padding: 0;
+  }
+}

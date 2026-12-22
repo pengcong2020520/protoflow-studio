@@ -20,7 +20,11 @@ const instructions =
   '再看配色关系、字形、控件造型、线条、光影、材质与图形表达。像同一套视觉系统则 similarStyle 为 true，即使布局不同。' +
   '业务对象、数据、必要操作相同，或仅一个常见局部相似，不足以判重。evidence 用一句简短中文给出图上可见的相似点或差异，具体到区域和样式。'
 
-async function capture(pages: { label: string; card: Variant }[], code: string, file: string) {
+export async function capture(
+  pages: { label: string; card: Pick<Variant, 'htmlFragment'> }[],
+  code: string,
+  file: string,
+) {
   check(chromePath, '首屏看图去重需要 Chrome 或 Chromium')
   const browser = await chromium.launch({
     executablePath: chromePath,

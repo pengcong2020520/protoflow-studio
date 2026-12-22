@@ -40,6 +40,16 @@ const compiled = await build({
   legalComments: 'inline',
 })
 const app = compiled.outputFiles[0].text.replaceAll('</script', '<\\/script')
+const player = (
+  await build({
+    entryPoints: ['studio/player.js'],
+    target: 'es2023',
+    bundle: true,
+    format: 'iife',
+    write: false,
+    minify: true,
+  })
+).outputFiles[0].text.replaceAll('</script', '<\\/script')
 const notices = [
   'd3-zoom',
   'd3-selection',
@@ -60,6 +70,6 @@ const end = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta
 ${read('flow.css')}</style></head>
 <body><svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" style="position:absolute;width:0;height:0;pointer-events:none"><defs>${symbols}</defs></svg>
 <template id="art">${read('art.svg')}</template><main id="root"></main><dialog id="modal"></dialog><div class="flash" role="status" aria-live="polite"></div><input hidden type="file" id="attach" accept="image/png,image/jpeg,image/webp">
-<!-- ${notices.replaceAll('--', '- -')} --><script id="data" type="application/json">${data}</script><script>${app}</script></body></html>`
+<!-- ${notices.replaceAll('--', '- -')} --><script id="data" type="application/json">${data}</script><script id="prototype-player">${player}</script><script>${app}</script></body></html>`
 writeFileSync(out + '/ProtoFlow-Studio.html', end)
 console.log(out + '/ProtoFlow-Studio.html')

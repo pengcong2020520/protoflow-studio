@@ -14,6 +14,13 @@ export function samples(manifest) {
     const rounds = read(file)
       .rounds.slice(id.endsWith('-locked') ? 1 : 0)
       .filter((r) => r.complete && r.cards.length === 3 && r.visuals)
+    // Include only explicitly selected extra rounds from the local review sandbox.
+    for (const extra of sources.rounds?.[id] || []) {
+      if (!existsSync(extra.file)) continue
+      const r = read(extra.file).rounds.find((r) => r.id === extra.id)
+      if (r?.complete && r.cards.length === 3 && r.visuals && !rounds.some((p) => p.id === r.id))
+        rounds.push(r)
+    }
     if (!rounds.length) continue
     collection[id] = pack(id, rounds, fragments)
   }

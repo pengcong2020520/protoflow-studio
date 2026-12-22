@@ -5,7 +5,8 @@ import { select } from 'd3-selection'
 import { zoom as d3Zoom, zoomIdentity } from 'd3-zoom'
 import interact from 'interactjs'
 import { frameDoc } from '../shared/render'
-import { faces } from '../shared/visual'
+import { alignPage, fitShortLabels, visualGuide, withReturn } from './theme'
+import { assemble, reviewCopy, withChanges } from './panorama'
 import { layout } from '../shared/layout'
 import { lint } from '../shared/lint'
 import { initialRules } from '../shared/project'
@@ -48,41 +49,57 @@ const freshState = () => ({
   series: {},
 })
 const stepNow = () => state().steps[state().at]
-function series(node = stepNow()) {
+function originals(node) {
   const s = state()
   if (node.id === 'style') return collection[pid()]
+  if (s.series[node.id]) return s.series[node.id]
   if (node.id === 'first' && !current.live) {
     const source = collection[pid()],
       base = source.variants[s.steps.style.selected || 0]
-    if (s.series.first) return s.series.first
     const first = collection[pid() + '-locked']?.variants
     const list = first ?? [base, ...source.variants.filter((v) => v !== base)]
-    return {
+    return (s.series.first = {
       reviews: [],
       variants: list.map((d, index) => {
-        const id = base.id + '-first-' + index
-        fragments[id] = tint(fragments[d.id], d.v, base.v)
         return {
           ...d,
-          id,
           index,
           key: letters[index % 3],
-          v: base.v,
           layout: /[\u4e00-\u9fff]/.test(d.layout) ? d.layout : d.why.split(/[。；]/)[0],
         }
       }),
-    }
+    })
   }
-  return s.series[node.id] || collection[node.entry] || { variants: [], reviews: [] }
+  return collection[node.entry] || { variants: [], reviews: [] }
 }
-// Apply an already selected set of model-supplied tokens to existing layouts in replay mode.
-function tint(html, from, to) {
-  if (from === to) return html
-  const colors = ['canvas', 'ink', 'surface', 'primary', 'onPrimary', 'accent']
-  const map = Object.fromEntries(colors.map((k) => [from[k].toLowerCase(), to[k]]))
-  return html
-    .replace(/#[a-f0-9]{6}\b/gi, (m) => map[m.toLowerCase()] || m)
-    .replace(/font-family:[^;"]+/gi, 'font-family:' + faces[to.display])
+function series(node = stepNow()) {
+  const raw = originals(node)
+  if (node.id === 'style' || !raw.variants.length) return raw
+  const s = state(),
+    base = selectedAt(s.steps.style)
+  if (!base) return raw
+  const first = node.id === 'first' ? null : selectedAt(s.steps.first)
+  const origin = first || base
+  s.themed ??= new Map()
+  const cacheKey = origin.id + ':' + node.id
+  if (s.themed.get(cacheKey)?.source === raw.variants) return s.themed.get(cacheKey)
+  const guide = visualGuide(base.v, fragments[origin.id])
+  const variants = raw.variants.map((d) => {
+    const id = origin.id + '-' + node.id + '-' + d.id
+    const html =
+      node.id === 'first' && JSON.stringify(d.v) === JSON.stringify(base.v)
+        ? fragments[d.id]
+        : alignPage(fragments[d.id], d.v, guide)
+    const aligned =
+      node.id === 'first'
+        ? { html: fitShortLabels(html), actions: d.actions }
+        : withReturn(html, d.actions, guide)
+    fragments[id] = aligned.html
+    return { ...d, id, actions: aligned.actions, v: base.v, sourceVisual: d.v }
+  })
+  const result = { variants, reviews: [], source: raw.variants }
+  s.themed.set(cacheKey, result)
+  return result
 }
 function selectedAt(node) {
   return node.selected === null ? null : series(node).variants[node.selected]
@@ -340,7 +357,7 @@ function topbar(isBoard = false) {
  ${btn('home', brand, 'home-link', 'title="返回项目空间" aria-label="返回项目空间"')}<span class="sep"></span>${btn('projects', iconProject(current) + '<span>' + esc(current.title) + '</span>' + i('ChevronDown', 14), 'soft pname', 'aria-label="切换项目"')}
  </div><div class="tabs">${tab('方案探索', 'study', 'PanelsTopLeft')}${tab('全景画板', 'board', 'Workflow')}</div>
  <div class="top-right">${engineBtn()}
- ${isBoard ? btn('checks', i('CircleCheck', 16) + '规范检查', 'soft engine') + btn('export', i('Download', 16) + '导出' + i('ChevronDown', 13), 'primary') : btn('createboard', i('Workflow', 16) + '生成全景图', 'primary full-action', s.steps.first.selected === null ? 'disabled title="选好首屏后生成全景图"' : '') + btn('gallery', i('GalleryHorizontalEnd', 16) + '全部方案', 'soft mobile-gallery')}</div>
+ ${isBoard ? btn('checks', i('CircleCheck', 16) + '规范检查', 'soft engine') + btn('play', i('Play', 15) + '<span>交互预览</span>', 'outline play-tour', 'aria-label="交互预览"') + btn('export', i('Download', 16) + '导出', 'primary') : btn('createboard', i('Workflow', 16) + '生成全景图', 'primary full-action', s.steps.first.selected === null ? 'disabled title="选好首屏后生成全景图"' : '') + btn('gallery', i('GalleryHorizontalEnd', 16) + '全部方案', 'soft mobile-gallery')}</div>
  </div>`
 }
 const rules = ['禁止表情符号', '严格唯一入口', '零孤立按钮']
@@ -382,7 +399,7 @@ function optionsPanel(parent) {
           '<span><b>' +
           esc(t.name) +
           '</b><small>' +
-          esc(v ? (t.auto ? '推荐 · ' : '已选 · ') + caption(v) : '从「' + t.via + '」进入') +
+          esc(v ? (t.auto ? '推荐 · ' : '已选 · ') + v.title : '从「' + t.via + '」进入') +
           '</small></span>' +
           i('ChevronRight', 14),
         'branch-link ' + (s.at === k ? 'now' : '') + (v ? ' decided' : ''),
@@ -402,7 +419,7 @@ function discussion() {
         ? '沿用选定的风格，比较首屏的内容顺序和操作入口。选定一版后，继续设计从它进入的页面。'
         : '下面是从' +
           (parent.id === 'first' ? '首屏' : '「' + esc(parent.name) + '」') +
-          '能进入的页面。每个页面都能单独换一换。'
+          '进入的页面。沿用首屏的色彩、字体和控件，每次换一换会给出三种新布局。'
   return `<div class="discuss"><div class="pane-heading"><h3>${i('MessageSquareText', 18)}设计对话</h3>${tool('collapse', 'PanelLeftClose', '收起设计对话')}</div>
  <div class="dialog-feed">
  ${t.id === 'style' ? '<div class="bubble">' + esc(s.brief || current.desc) + '</div>' : btn('visit:style', dots(foundation.v) + '<span>' + esc(caption(foundation)) + '</span>' + i('ChevronRight', 14), 'foundation')}
@@ -442,7 +459,7 @@ function studyCard(c) {
     on = selectedId(c.index),
     t = stepNow()
   return `<article class="variant ${(t.mobileChoice || 0) === j ? 'phone-visible ' : ''}${on ? 'picked' : ''}">
-  <div class="v-name"><span class="varnum">${letters[j]}</span><h3 title="${esc(c.title)}">${esc(t.id === 'first' ? c.title : caption(c))}</h3><span class="grow"></span>${tool('enlarge:' + c.index, 'Maximize2', '放大' + letters[j] + '版', '', 16)}</div>
+  <div class="v-name"><span class="varnum">${letters[j]}</span><h3 title="${esc(c.title)}">${esc(t.id === 'style' ? caption(c) : c.title)}</h3><span class="grow"></span>${tool('enlarge:' + c.index, 'Maximize2', '放大' + letters[j] + '版', '', 16)}</div>
   ${btn('palette:' + c.index, dots(v) + '<span>' + (t.id === 'first' ? esc(caption(c)) : { serif: '衬线标题', sans: '无衬线', mono: '等宽数字', rounded: '圆体标题' }[v.display] + ' · ' + { square: '直角', small: '小圆角', large: '大圆角', pill: '胶囊' }[v.corners]) + '</span>' + i('ChevronRight', 12), 'colors', 'aria-label="查看' + letters[j] + '版视觉规范"')}
   ${btn('enlarge:' + c.index, picture(c.id, c.title), 'mini-phone', 'aria-label="查看' + letters[j] + '版 ' + esc(c.title) + '"')}
   <div class="v-actions">${btn('pick:' + c.index, (on ? i('Check', 16) + '已选用，继续' : actionLabel(t)) + i('ArrowRight', 15), on ? 'primary choose' : 'outline choose')}</div>
@@ -500,7 +517,7 @@ function gallery() {
     topbar() +
     `<section class="allview"><div class="gallery-body">
  <div class="heading-row">${tool('study', 'ArrowLeft', '返回当前页面', 'back')}<h2>全部方案</h2><span class="turn">${ls.length} 版</span><span class="grow"></span>${btn('study', '回到第 ' + (stepNow().round + 1) + ' 轮', 'outline')}</div>
- <div class="wall">${b.variants.map((c, index) => `<div class="tallcard ${selectedId(index) ? 'chosen' : ''}">${btn('enlarge:' + index, '<span class="row-title"><b>' + numbered(index) + '</b>' + esc(caption(c)) + '</span>' + picture(c.id, c.title), 'gallery-img')}<div>${dots(c.v)}${btn('goto:' + index, '第 ' + (1 + Math.floor(index / 3)) + ' 轮' + i('ArrowUpRight', 14), 'soft')}</div></div>`).join('')}</div></div></section>`
+ <div class="wall">${b.variants.map((c, index) => `<div class="tallcard ${selectedId(index) ? 'chosen' : ''}">${btn('enlarge:' + index, '<span class="row-title"><b>' + numbered(index) + '</b>' + esc(stepNow().id === 'style' ? caption(c) : c.title) + '</span>' + picture(c.id, c.title), 'gallery-img')}<div>${dots(c.v)}${btn('goto:' + index, '第 ' + (1 + Math.floor(index / 3)) + ' 轮' + i('ArrowUpRight', 14), 'soft')}</div></div>`).join('')}</div></div></section>`
 }
 function showAttachment() {
   const div = $('.file-preview')
@@ -611,7 +628,7 @@ function drawBoard() {
   board = asBoard(activeGraph())
   if (activeLane >= board.lanes.length) activeLane = 0
   locks = new Set(state().locked)
-  for (const n of activeGraph().nodes) fragments['edit-' + n.id] = state().edits[n.id] || fragments[n.id]
+  for (const n of activeGraph().nodes) fragments['edit-' + n.id] = frameHtml(n)
   page = 'board'
   root.className = 'editor board ' + (collapsed ? 'slim ' : '') + (navOpen ? 'side-active' : '')
   const pages = board.boxes
@@ -661,80 +678,108 @@ function createBoard() {
   else if (activeGraph()) route(pid() + '/board')
   else flash('先选择风格，再设计首屏')
 }
-function compose() {
+let pendingBoard
+function frameHtml(n) {
+  return state().edits[n.id] || n.htmlFragment || fragments[n.id]
+}
+async function compose() {
   const s = state()
-  if (pages(s).some((p) => !selectedAt(p))) return reviewChoices()
-  const lanes = [{ id: 'main', code: 'L1', title: current.title, order: 1, locked: false }]
-  const nodes = [],
-    edges = []
-  function add(t, parent, main = true) {
-    const c = selectedAt(t),
-      n = {
-        id: 'frame-' + c.id,
-        code: 'L1-' + (nodes.length + 1),
-        laneId: 'main',
-        level: String(nodes.length + 1),
-        title: t.id === 'first' ? '首屏' : t.name,
-        parentNodeId: parent?.id || null,
-        placement: main ? 'main-row' : 'sub-row',
-        actions: [],
-      }
-    n.recipe = c.recipe
-    n.htmlFragment = fragments[n.id] = fragments[c.id]
-    n.actions = c.actions.map(({ actionId, label, stateDesc }) => ({
-      actionId,
-      label,
-      kind: 'inline-state',
-      targetNodeId: '',
-      stateDesc: stateDesc || label,
-      anchorYRatio: 0.5,
-    }))
-    nodes.push(n)
-    if (parent) {
-      const pc = selectedAt(s.steps[t.parent])
-      const source =
-        pc.actions.find((a) => a.suggestedTargetTitle === t.name) ||
-        pc.actions.find((a) => a.label === t.via) ||
-        pc.actions.find((a) => a.label.includes(t.via) || t.via.includes(a.label))
-      const actionId = source?.actionId || t.id
-      const mapped = parent.actions.find((a) => a.actionId === actionId)
-      const label = source?.label || t.via
-      if (mapped) Object.assign(mapped, { targetNodeId: n.id, label, kind: 'navigate' })
-      else
-        parent.actions.push({
-          actionId,
-          targetNodeId: n.id,
-          label,
-          anchorYRatio: 0.5,
-          kind: 'navigate',
-          stateDesc: '',
-        })
-      edges.push({
-        id: t.id,
-        fromNodeId: parent.id,
-        toNodeId: n.id,
-        fromActionId: actionId,
-        label,
-        color: '#15876f',
-      })
+  if (s.locked.length) return flash('请先在画板中解锁链路')
+  const steps = pages(s)
+  if (steps.some((t) => !selectedAt(t))) return reviewChoices()
+  const selections = steps.map((step) => {
+    const c = selectedAt(step)
+    const id = 'frame-' + c.id
+    const old = activeGraph()?.nodes.find(
+      (n) =>
+        n.id === id &&
+        n.parentNodeId === (step.id === 'first' ? null : 'frame-' + selectedAt(s.steps[step.parent]).id),
+    )
+    const actions = c.actions.map((a) => {
+      const edited = old?.actions.find((prev) => prev.actionId === a.actionId)
+      return edited ? { ...a, label: edited.label } : a
+    })
+    return {
+      step,
+      id,
+      recipe: c.recipe,
+      actions,
+      htmlFragment: s.edits[id] || old?.htmlFragment || fragments[c.id],
     }
-    t.children.forEach((id, j) => add(s.steps[id], n, main && !j))
+  })
+  const visual = selectedAt(s.steps.style).v
+  const inspect = network && $('#inspect-copy')?.checked
+  const graph = assemble(
+    current.title,
+    selections,
+    (activeGraph()?.version || 0) + 1,
+    !current.live,
+    initialRules.map((r, j) => ({ ...r, enabled: s.rules[j] })),
+  )
+  const draft = { graph, visual, state: s, reviewed: false, changes: [] }
+  if (!network) return finishBoard(draft)
+  const token = ++task
+  progress(
+    inspect ? '正在校对全景原型' : '正在构建全景原型',
+    inspect
+      ? '已统一页面样式，正在对照首屏和各条路径的实际截图，核对人物、数量和业务状态。'
+      : '正在核对页面入口和跳转关系。',
+  )
+  try {
+    const result = await api('studio/panorama', {
+      graph,
+      inspect,
+      rules: s.rules,
+      texts: inspect ? reviewCopy(graph, s.edits) : [],
+    })
+    if (token !== task || state() !== s) return
+    draft.reviewed = inspect
+    draft.changes = result.changes
+    if (!draft.changes.length) return finishBoard(draft)
+    pendingBoard = draft
+    show(
+      modalTitle(
+        '核对跨页内容',
+        '以首屏为准，发现 ' + draft.changes.length + ' 处建议。只应用你勾选的文字，原始方案会保留。',
+      ) +
+        '<div class="corrections">' +
+        draft.changes
+          .map((item, k) => {
+            const page = graph.nodes[Number(item.page.slice(1)) - 1]
+            const reason = item.reason.replace(/\bP(\d+)\b/g, (old, j) => graph.nodes[+j - 1]?.title || old)
+            return `<label><input type="checkbox" checked value="${k}"><span><b>${esc(page.title)}</b><small>${esc(reason)}</small>
+        <del>${esc(item.before)}</del><ins>${esc(item.after)}</ins></span></label>`
+          })
+          .join('') +
+        '</div><div class="end">' +
+        btn('delegate', '返回选择', 'soft') +
+        btn('approve-board', i('Check', 16) + '确认生成', 'primary') +
+        '</div>',
+      'decision-modal',
+    )
+  } catch (err) {
+    if (token !== task || s !== state()) return
+    reviewChoices('未生成新版本。' + err.message + (inspect ? ' 可重试或取消勾选看图校对。' : ''))
   }
-  add(s.steps.first)
-  if (s.locked.length) {
-    flash('请先在画板中解锁链路')
-    return
-  }
+}
+function finishBoard(draft, changes = []) {
+  const s = state()
+  if (!draft || s !== draft.state || s.locked.length) return
+  const graph = withChanges(draft.graph, changes)
   if (activeGraph()) snapshot('生成新画板')
-  s.graph = { version: (activeGraph()?.version || 0) + 1, nodes, edges, lanes }
+  s.graph = graph
+  s.consistency = { visual: draft.visual, reviewed: draft.reviewed, changes: changes.length }
   s.locked = []
   activeLane = 0
+  pendingBoard = null
   route(pid() + '/board')
 }
+
 function snapshot(reason) {
   const s = state()
   s.snapshots.unshift({
     reason,
+    consistency: s.consistency,
     edits: { ...s.edits },
     graph: structuredClone(activeGraph()),
     locked: [...s.locked],
@@ -747,7 +792,12 @@ function restore(index) {
   if (!prev) return
   if (s.locked.length) return flash('请先解锁链路再还原')
   snapshot('还原前的画板')
-  Object.assign(s, { edits: prev.edits, graph: structuredClone(prev.graph), locked: [...prev.locked] })
+  Object.assign(s, {
+    edits: { ...prev.edits },
+    graph: structuredClone(prev.graph),
+    locked: [...prev.locked],
+    consistency: prev.consistency,
+  })
   hide()
   activeNode = ''
   activeLane = 0
@@ -886,7 +936,7 @@ function checkGraph() {
   const issues = lint(
     {
       ...graph,
-      nodes: graph.nodes.map((n) => ({ ...n, htmlFragment: state().edits[n.id] || fragments[n.id] })),
+      nodes: graph.nodes.map((n) => ({ ...n, htmlFragment: frameHtml(n) })),
     },
     initialRules.map((r, j) => ({ ...r, enabled: state().rules[j] })),
   )
@@ -894,6 +944,34 @@ function checkGraph() {
   for (const _ of graph.nodes)
     for (const e of graph.edges) if (reachable.has(e.fromNodeId)) reachable.add(e.toNodeId)
   const incoming = graph.nodes.map((n) => graph.edges.filter((e) => e.toNodeId === n.id).length)
+  const record = state().consistency
+  const docs = $$('.node iframe').map((e) => e.contentDocument)
+  const visualChecks = []
+  if (record) {
+    const base = record.visual
+    const probe = document.createElement('span')
+    probe.style.color = base.canvas
+    const matches = docs.filter((doc) => {
+      const root = doc?.body?.firstElementChild
+      return root && doc.defaultView.getComputedStyle(root).backgroundColor === probe.style.color
+    })
+    visualChecks.push([
+      matches.length === graph.nodes.length,
+      '沿用「' + base.name + '」底色 · ' + matches.length + '/' + graph.nodes.length + ' 页',
+    ])
+    const home = docs[0]?.body?.firstElementChild
+    if (home) {
+      const font = docs[0].defaultView.getComputedStyle(home).fontFamily
+      visualChecks.push([
+        docs.every(
+          (doc) =>
+            doc?.body?.firstElementChild &&
+            doc.defaultView.getComputedStyle(doc.body.firstElementChild).fontFamily === font,
+        ),
+        '页面基础字体一致',
+      ])
+    }
+  }
   const result = [
     [
       graph.edges.every((e) => ids.has(e.toNodeId) && ids.has(e.fromNodeId)),
@@ -901,6 +979,7 @@ function checkGraph() {
     ],
     [incoming.every((n) => n <= 1), '下级页面入口唯一'],
     [incoming.filter((n) => !n).length === 1 && reachable.size === ids.size, '从主入口到达所有页面'],
+    ...visualChecks,
     ...issues.map((it) => [false, graph.nodes.find((n) => n.id === it.nodeId).title + ' · ' + it.message]),
   ]
   sheet(
@@ -920,19 +999,51 @@ function checkGraph() {
             '</div>',
         )
         .join('') +
-      '</div>',
+      '</div>' +
+      (record
+        ? '<p class="muted">' +
+          (record.reviewed
+            ? '生成时已完成看图校对，采纳 ' + record.changes + ' 处修改。'
+            : '生成时未使用 AI 看图校对。') +
+          '</p>'
+        : ''),
   )
+}
+function previewNodes(includeDoc) {
+  return activeGraph().nodes.map((n) => ({
+    sample: current.live ? undefined : pid(),
+    id: n.id,
+    title: n.title,
+    parentNodeId: n.parentNodeId,
+    actions: n.actions,
+    doc: includeDoc ? frameDoc(frameHtml(n)) : undefined,
+  }))
 }
 function exportBoard() {
   const doc = document.implementation.createHTMLDocument(current.title)
+  doc.documentElement.lang = 'zh-CN'
+  doc.head.insertAdjacentHTML(
+    'afterbegin',
+    '<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">',
+  )
   const css = doc.createElement('style')
   css.textContent =
     document.querySelector('style').textContent +
-    'body{overflow:auto;background:#f5f7f6}.lock{display:none}.paper{margin:0 auto}.node{pointer-events:none}'
+    'body{overflow:auto;background:#f5f7f6}.lock{display:none}.paper{margin:0 auto}.node:hover:after{content:"交互预览"}'
   doc.head.append(css)
   const paper = $('.paper').cloneNode(true)
   paper.style.transform = 'none'
-  doc.body.append(paper)
+  const start = doc.createElement('button')
+  start.className = 'start-tour primary'
+  start.textContent = '交互预览'
+  const store = doc.createElement('script')
+  store.id = 'play-data'
+  store.type = 'application/json'
+  store.textContent = JSON.stringify(previewNodes(false)).replaceAll('<', '\\u003c')
+  const surface = doc.createElement('main')
+  surface.style.cssText = 'max-width:100%;height:100dvh;overflow:auto'
+  surface.append(paper)
+  doc.body.append(surface, start, store, $('#prototype-player').cloneNode(true))
   const url = URL.createObjectURL(
     new Blob(['<!doctype html>' + doc.documentElement.outerHTML], { type: 'text/html;charset=utf-8' }),
   )
@@ -975,7 +1086,7 @@ function inspectNode(id) {
     })
     .join('')
   const locked = locks.has(b.lane)
-  const content = state().edits[id] || fragments[id]
+  const content = frameHtml(activeGraph().nodes.find((n) => n.id === id))
   show(
     `<div class="edit-top"><div><small>${esc(b.code)}</small><b>${esc(b.title)}</b></div><span class="grow"></span>${tool('edit-undo', 'Undo2', '撤销修改', '', 17, 'disabled')}${tool('edit-redo', 'Redo2', '重做修改', '', 17, 'disabled')}<span class="sep"></span>${locked ? btn('hide', i('Lock', 15) + '已锁定', 'outline') : btn('save-edit', i('Check', 16) + '保存修改', 'primary')}${tool('hide', 'X', '关闭编辑器')}</div>
  <div class="edit-body"><aside class="layers"><h3>${i('Layers', 17)}页面组件 <small id="layer-count"></small></h3><div id="layers"></div></aside>
@@ -1491,7 +1602,7 @@ function reviewChoices(message = '') {
           '</span><span><b>' +
           esc(t.id === 'first' ? '首屏' : t.name) +
           '</b><small>' +
-          esc(c ? caption(c) + ' · ' + (t.reason || c.title) : '待选择') +
+          esc(c ? t.reason || c.title : '待选择') +
           '</small></span><em class="' +
           (c && !t.auto ? 'me' : '') +
           '">' +
@@ -1504,13 +1615,25 @@ function reviewChoices(message = '') {
     .join('')
   const lead = pending.length
     ? '保留已选的 ' + chosen.length + ' 个页面，用它们和基础风格决定其余 ' + pending.length + ' 个页面。'
-    : '所有页面都已选好，点击任意一行可以重新选择。'
+    : '保留已选布局，按首屏统一控件和视觉，逐个核对按钮与页面去向。'
   show(
     modalTitle(pending.length ? '剩下交给 AI' : '确认全景图', lead) +
       `<div class="taste">${dots(v.v)}<b>${esc(caption(v))}</b><span>基础风格</span></div>
  ${s.summary ? '<p class="reason">' + esc(s.summary) + '</p>' : ''}<div class="branch-options choices">${body}</div>
  ${message ? '<p class="problem">' + esc(message) + '</p>' : ''}
- ${pending.length ? '<p class="muted">' + (network ? 'AI 会使用当前引擎分析选择和候选设计。未生成的页面会先生成三版。' : '离线预览按已选色彩、字体和形状的接近程度试选。') + '</p>' : ''}
+ ${
+   pending.length
+     ? '<p class="muted">' +
+       (network
+         ? 'AI 会使用当前引擎分析选择和候选设计。未生成的页面会先生成三版。'
+         : '离线预览按已选色彩、字体和形状的接近程度试选。') +
+       '</p>'
+     : network
+       ? '<label class="inspect-copy"><input type="checkbox" id="inspect-copy" checked><span>用 ' +
+         esc(prefs.engine) +
+         ' 看图校对跨页内容<small>发送所选页面截图和文字，修改建议由你确认。</small></span></label>'
+       : '<p class="muted">离线模式只统一样式并检查跳转，不调用 AI 校对内容。</p>'
+ }
  <div class="end">${pending.length && network && !current.live ? btn('offline', '离线试选', 'soft') : ''}${btn('hide', '返回', 'soft')}
  ${pending.length ? btn(network ? 'auto' : 'offline', i('Sparkles', 16) + (network ? 'AI 自动选择' : '按偏好试选'), 'primary') : btn('compose', i('Workflow', 16) + '生成全景图', 'primary')}</div>`,
     'decision-modal',
@@ -1554,7 +1677,7 @@ async function autoSelect(online) {
               page: t.id,
               index: matchStyle(
                 preference.map((c) => c.v),
-                series(t).variants.map((c) => c.v),
+                series(t).variants.map((c) => c.sourceVisual || c.v),
               ),
               reason: '与已选风格接近',
             })),
@@ -1602,7 +1725,7 @@ async function generate(t, token = ++task) {
   const s = state(),
     first = t.id === 'first',
     style = t.id === 'style'
-  const target = series(t),
+  const target = originals(t),
     base = selectedAt(s.steps.style),
     parent = s.steps[t.parent]
   const prev = parent && selectedAt(parent)
@@ -1639,24 +1762,44 @@ async function generate(t, token = ++task) {
       hints,
     brand: style && current.brand,
   }
-  const remote = t.remote || (first ? current.source : null)
-  const sample = style || first ? pid() : t.entry
+  const remote = current.source
+  const sample = pid()
   const id =
     remote ||
     (await api(!current.live && collection[sample] ? 'studio/replay' : 'projects', { ...plan, sample })).id
   t.remote = id
+  current.source = id
   if (token !== task) throw Error('已退出')
+  const parentRef = !style && !first && current.live ? prev?.ref : ''
+  const requiredPages = current.live || style ? [] : t.children.map((id) => s.steps[id].name)
   const start = await api('projects/' + id + '/explore/generate', {
-    parentNodeId: '',
+    parentNodeId: parentRef || '',
     requireBranches: first,
-    fresh: !first && !plan.brand,
-    visualFrom: first ? base?.ref : undefined,
+    requiredPages: style ? undefined : requiredPages,
+    fresh: style && !plan.brand,
+    visualFrom: !style && !parentRef ? base?.ref : undefined,
     prompt:
       instructions +
+      (style
+        ? ''
+        : '\n每个目标页只能有一个跳转按钮，列表行用 inline-state 切换选中项，共用唯一的详情入口。') +
+      (requiredPages.length
+        ? '\n每版必须保留已有下级入口，为 requiredPages 每项绘制独立可见的按钮并用 navigate 指向该页，suggestedTargetTitle 逐字使用对应标题。'
+        : '') +
       '\n' +
       hints +
-      (base && !first
-        ? '\n参考基础风格 ' + JSON.stringify(base.v) + ' 保持整体气质，探索三种不同的视觉表达。'
+      (base && !style
+        ? '\n三版沿用 visual 的整套规范，只探索排版、信息组织和操作方式。保持同一业务对象、数量、文案与状态。' +
+          (first
+            ? ''
+            : '\n首屏控件规范 ' +
+              JSON.stringify(visualGuide(base.v, fragments[selectedAt(s.steps.first).id])) +
+              '\n上级按钮 ' +
+              (t.actionId || t.via) +
+              '\n上级实稿 ' +
+              fragments[prev.id]) +
+          '\n避免已有布局 ' +
+          target.variants.map((c) => c.title).join('、')
         : ''),
   })
   let p
@@ -1991,7 +2134,13 @@ async function command(a) {
       await autoSelect(x === 'auto')
       break
     case 'compose':
-      compose()
+      await compose()
+      break
+    case 'approve-board':
+      finishBoard(
+        pendingBoard,
+        $$('.corrections input:checked').map((el) => pendingBoard.changes[+el.value]),
+      )
       break
     case 'fitall':
       zoom('all')
@@ -2071,7 +2220,7 @@ async function command(a) {
       break
     case 'board':
     case 'createboard':
-      if (x === 'board' && activeGraph()) route(pid() + '/board')
+      if (x === 'board' && activeGraph() && (s.graph || !selectedAt(s.steps.first))) route(pid() + '/board')
       else createBoard()
       break
     case 'openboard':
@@ -2205,6 +2354,9 @@ async function command(a) {
     case 'checks':
       checkGraph()
       break
+    case 'play':
+      window.playPanorama(previewNodes(true))
+      break
     case 'export':
       exportBoard()
       break
@@ -2308,9 +2460,9 @@ window.addEventListener('resize', () => {
 function remember() {
   const s = state()
   if (!s || current.live || !network) return
-  const { steps, at, graph, edits, locked, snapshots, summary } = s
+  const { steps, at, graph, edits, locked, snapshots, summary, consistency } = s
   if (Object.values(steps).some((t) => t.remote)) return
-  const save = { steps, at, graph, edits, locked, snapshots, summary }
+  const save = { steps, at, graph, edits, locked, snapshots, summary, consistency }
   try {
     sessionStorage.setItem('studio:v2:' + pid(), JSON.stringify(save))
   } catch {
