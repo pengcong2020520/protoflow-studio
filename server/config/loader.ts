@@ -2,6 +2,7 @@ import { readFileSync, readdirSync, writeFileSync, mkdirSync, renameSync, exists
 import { resolve, dirname } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import { Ajv } from 'ajv'
+import { compileDesignSkill, designSkill } from './design'
 import { schemas, type Schema, type Output, type AgentInfo } from '../../shared/contracts'
 export const dataRoot = resolve(process.env.PROTOFLOW_DATA || '.')
 export const local = resolve(dataRoot, '.local')
@@ -45,10 +46,15 @@ function load() {
         def = validate('agent-definition', JSON.parse(src))
       check(def.id === d.name, '角色目录与 id 不匹配')
       const texts = def.skills.map((k) => readFileSync('skills/' + safe(k) + '/SKILL.md', 'utf8'))
-      const prompt = [readFileSync(dir + '/role.md', 'utf8'), ...texts].join('\n')
+      const role = readFileSync(dir + '/role.md', 'utf8')
+      const parts = def.skills.map((k, i) =>
+        k === designSkill ? compileDesignSkill(texts[i]) : () => texts[i],
+      )
+      const prompt = (schema: Schema) =>
+        [role, ...parts.map((part) => part(schema))].filter(Boolean).join('\n')
       const info: AgentInfo = {
         ...def,
-        hash: hash(src + prompt),
+        hash: hash(src + [role, ...texts].join('\n')),
         skillHashes: Object.fromEntries(def.skills.map((k, i) => [k, hash(texts[i])])),
       }
       return { info, prompt }

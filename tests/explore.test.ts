@@ -264,3 +264,40 @@ test('对比度校验保留模型给出的原始颜色', async () => {
   const low = Object.freeze({ ...v, primary: '#0284C7', onPrimary: '#FFFFFF' })
   assert.deepEqual(contrastWarnings(low), ['主操作文字'])
 })
+
+test('实测不可读时只重画受影响的一版，保留其构图与视觉约定', async (t) => {
+  const { chromePath } = await import('../server/harness/registry')
+  if (!chromePath) return t.skip('缺少 Chromium')
+  const { mock } = await import('../server/harness/mock.adapter')
+  const base = mock.run.bind(mock)
+  configure({ ...settings, defaultAdapter: 'mock', agentOverrides: {}, fallback: '' })
+  const project = create('设计规范', '习惯打卡')
+  const counts = { A: 0, B: 0, C: 0 }
+  let choice: unknown
+  t.mock.method(mock, 'run', async (req: import('../server/harness/types').Request) => {
+    const value = await base(req)
+    if (req.schema !== 'variant') return value
+    const { plan, visual } = JSON.parse(req.prompt.split('素材 JSON\n')[1])
+    const key = plan.variantKey as keyof typeof counts
+    counts[key]++
+    if (key !== 'B') return value
+    if (counts.B === 1) {
+      choice = { plan, visual }
+      const original = value as import('../shared/contracts').Variant
+      return {
+        ...original,
+        htmlFragment:
+          original.htmlFragment +
+          '<p style="position:absolute;top:80px;color:#fff;background:#fff">不可见文字</p>',
+      }
+    }
+    assert.deepEqual({ plan, visual }, choice)
+    assert.match(req.prompt, /正文与背景同色/)
+    return value
+  })
+  explore(project)
+  while (busy(project)) await wait(5)
+  assert.equal(project.job?.status, 'waiting', project.job?.steps.at(-1))
+  assert.deepEqual(counts, { A: 1, B: 2, C: 1 })
+  assert.ok(!project.rounds[0].cards[1].htmlFragment.includes('不可见文字'))
+})

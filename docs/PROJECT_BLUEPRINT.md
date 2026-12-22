@@ -52,7 +52,7 @@ flowchart TB
 
     subgraph DEF["声明式配置层（受信目录，热校验）"]
         AG["5 个声明式 Agent（agents/*.json + roles/*.md）"]
-        SK["7 个方法论 Skill（skills/*/SKILL.md）"]
+        SK["8 个方法论 Skill（skills/*/SKILL.md）"]
         SC["JSON Schema 强约束契约（schemas/*.schema.json）"]
     end
 
@@ -404,15 +404,15 @@ npm install @earendil-works/pi-ai @earendil-works/pi-agent-core
 
 ---
 
-## 6. 五个声明式 Agent 与七个 Skill 的分工规格
+## 6. 五个声明式 Agent 与八个 Skill 的分工规格
 
 | Agent ID | 角色职责 | 绑定 Skills | 允许写入 Workspace？ | 人工审批门禁 |
 | --- | --- | --- | --- | --- |
 | `intake-analyst` | 解析需求文本、会议纪要、参考图与会话补充，输出增量上下文与全局红线建议 | `parse-brief`<br/>`extract-reference-ui` | 否（服务端合并写入 `project.json`） | 仅红线变更时提示 |
-| `architect-diverger` | 执行「强制异构 3 选 1」「换一换（排除历史配方）」「多选融合（2–3 卡取长补短）」 | `diverge-3-layouts`<br/>`fuse-prototypes`<br/>`mobile-ui-html-spec` | 否（写入候选池） | **必须人工 3 选 1** |
-| `panorama-composer` | 基于当前已选定主干节点，补齐全部业务泳道、L1/L2/L3 页面、按钮与跳转连线 | `build-panorama-graph`<br/>`mobile-ui-html-spec` | 否（先经 Linter 校验后由服务端落盘） | 生成后进入画板可随时改/锁 |
-| `ripple-coordinator` | 对指定单页再出 3 版；选定替换后分析依赖图，产出《联动变更确认单》与受影响页面补丁 | `diverge-3-layouts`<br/>`ripple-impact-analysis`<br/>`mobile-ui-html-spec` | 否（严守「可以提议，不能自批」） | **必须经确认单 `/confirm` 放行** |
-| `quality-linter` | 确定性规则引擎 + 可选语义复核：检测孤立按钮、重复入口、Emoji 违规、文案缺漏 | `mobile-ui-html-spec` | 否（只输出诊断报告） | 一键触发自动修复提议 |
+| `architect-diverger` | 执行「强制异构 3 选 1」「换一换（排除历史配方）」「多选融合（2–3 卡取长补短）」 | `diverge-3-layouts`<br/>`fuse-prototypes`<br/>`mobile-ui-html-spec`<br/>`cleverless-prototype-design` | 否（写入候选池） | **必须人工 3 选 1** |
+| `panorama-composer` | 基于当前已选定主干节点，补齐全部业务泳道、L1/L2/L3 页面、按钮与跳转连线 | `build-panorama-graph`<br/>`mobile-ui-html-spec`<br/>`cleverless-prototype-design` | 否（先经 Linter 校验后由服务端落盘） | 生成后进入画板可随时改/锁 |
+| `ripple-coordinator` | 对指定单页再出 3 版；选定替换后分析依赖图，产出《联动变更确认单》与受影响页面补丁 | `diverge-3-layouts`<br/>`ripple-impact-analysis`<br/>`mobile-ui-html-spec`<br/>`cleverless-prototype-design` | 否（严守「可以提议，不能自批」） | **必须经确认单 `/confirm` 放行** |
+| `quality-linter` | 确定性规则引擎 + 可选语义复核：检测孤立按钮、重复入口、Emoji 违规、文案缺漏 | `mobile-ui-html-spec`<br/>`cleverless-prototype-design` | 否（只输出诊断报告） | 一键触发自动修复提议 |
 
 > **关键设计（参考 `s05`）**：启动时对每个 `agents/<id>/agent.json`、`role.md` 和关联 `SKILL.md` 计算 SHA-256 哈希；网页端设置页支持查看当前加载的 Agent 与 Skill 版本，改完 Skill Markdown 点击「重载 Agent 配置」即可立即生效。
 

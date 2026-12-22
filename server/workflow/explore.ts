@@ -216,7 +216,7 @@ export function explore(
             ? '按 prompt 指定的上级入口规划下一层，不要改选其他操作。'
             : '按 prompt 指定的页面设计。') +
         (sources.length ? '按指令融合来源页面。' : '') +
-        '每套骨架必须不同，排除历史配方。' +
+        '每套骨架必须不同，排除历史配方。designRationale 用简明中文写出主角、第一步动作和布局依据，聚焦这一页的职责。' +
         (feedback ? '上次校验未通过，' + feedback + '。请按需求独立重新构思，避免同义改名。' : '')
       let plans: Proposal[]
       if (inherited) {
@@ -293,7 +293,8 @@ export function explore(
         }
         const { visual, direction } = proposal
         const card = { ...variant, htmlFragment: painted(variant.htmlFragment, visual) }
-        const [geometry] = await anchors([card])
+        const defects = { blocking: false, problems: [] as string[] }
+        const [geometry] = await anchors([card], (report) => Object.assign(defects, report))
         // All comparisons and the insertion are synchronous after measuring parallel candidates.
         const reason =
           feedback &&
@@ -311,6 +312,12 @@ export function explore(
               : ''
         if (opts.requireBranches || opts.requiredPages !== undefined)
           issue = entryIssue(card, required, !!opts.requireBranches) || issue
+        if (!issue && defects.problems.length) {
+          const note = '实测发现' + defects.problems.join('，')
+          if (!attempt) issue = note + '。保持原方案与主任务，调整分组、间距和对比度，勿整体缩小页面。'
+          else if (defects.blocking) issue = note
+          else step('方案 ' + key + ' · ' + note + '，建议放大复核')
+        }
         if (issue) {
           check(attempt === 0, '方案 ' + key + ' 仍不符合要求。' + issue)
           step('重新绘制 ' + key + ' · ' + issue)

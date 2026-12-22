@@ -10,13 +10,13 @@ export function directionTask(compare: boolean) {
     : '请根据用户的品牌说明、参考图和已选页面提炼统一的视觉规范，三版 visual 相同。'
   return (
     objective +
-    '同一组需求、业务数据与关键操作必须保持一致，遵循用户约束，勿添加无关角色、功能或改变任务。每项 direction 由你原创。layout 用简短中文说明主要区域的空间关系，style 用简短中文概括画面的视觉语言，两者避免掺入业务名和颜色名以便识别重复。brief 具体描述该用户从哪里开始、如何操作，主要区域的相对位置与这个设计适合该场景的原因。recipe.layoutSkeleton 用可跨业务比较的英文短语描述结构，不使用业务名、颜色或版本号。'
+    '同一组需求、业务数据与关键操作必须保持一致，遵循用户约束，勿添加无关角色、功能或改变任务。每项 direction 由你原创。layout 用简短中文说明主要区域的空间关系，style 用简短中文概括画面的视觉语言，两者避免掺入业务名和颜色名以便识别重复。brief 用一句话明确用户第一眼要判断的对象、最重要的动作及适合这项任务的视觉重心。recipe.layoutSkeleton 用可跨业务比较的英文短语描述结构，不使用业务名、颜色或版本号。'
   )
 }
 export const describeVisual =
-  ' visual.name 为用户看得懂的 4–8 字中文风格名，不含功能名称。motif 是一个能用纯 CSS 手绘的、反映本业务的具体标志性图形及构图方法；treatment 写清留白密度、线条、层次、控件与材质。配色均为 #RRGGBB，canvas 是整页底色，surface 承载内容，ink 为其上可读正文，primary 与 onPrimary 是主按钮底色与前景，accent 用于强调。确保正文和按钮文字与各自背景对比度充足。'
+  ' visual.name 为用户看得懂的 4–8 字中文风格名，不含功能名称。motif 写出具体的 CSS 图形或排版特征，让它表达任务中的对象关系、顺序或状态。treatment 明确字阶、对齐基准、主次间距与材质细节，能让下一页照着复用。配色均为 #RRGGBB，canvas 是整页底色，surface 承载内容，ink 为其上可读正文，primary 与 onPrimary 是主按钮底色与前景，accent 用于强调。确保正文和按钮文字与各自背景对比度充足。'
 export const paintTask =
-  ' 严格执行 visual 的设计语言。根 div 铺满 375×706，背景 var(--canvas)，正文 var(--ink)，按设计需要使用 font-family:var(--display) 和控件圆角 var(--radius)，主操作 var(--primary) 配 var(--onPrimary)，辅助色 var(--accent)，表面 var(--surface)。变量由系统注入，不要自行定义。结合用户当下操作组织信息，发挥 CSS 表现力体现 motif，保证关键文字和操作完整可见。不要把指令写到 UI 里。避免重复冗余信息。图标用 <i data-icon="名称"></i>，可选 ' +
+  ' 严格执行 visual 的设计语言。根 div 铺满 375×706，背景 var(--canvas)，正文 var(--ink)，按设计需要使用 font-family:var(--display) 和控件圆角 var(--radius)，主操作 var(--primary) 配 var(--onPrimary)，辅助色 var(--accent)，表面 var(--surface)。变量由系统注入，不要自行定义。落实 treatment 的字阶、基线与间距。让 motif 承担信息功能，装饰不得挤占首屏。按中文实际行宽留足空间，正文 14–16px，辅助文字至少 12px，主按钮至少 44px 高，操作之间留出间距，避免按钮换行、遮挡或截断。不要把指令写到 UI 里。图标用 <i data-icon="名称"></i>，可选 ' +
   iconNames.join('/') +
   '，图标随字号缩放。不输出 svg、图像或表情。'
 export function redesignTask(key: string, issue = '') {

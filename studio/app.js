@@ -433,7 +433,7 @@ function discussion() {
      : `<div class="rationales">${roundItems()
          .map(
            (d, j) =>
-             `<div><span>${letters[j]}</span><div><b>${esc(t.id === 'style' ? d.v.name : d.title)}</b><p>${esc(t.id === 'style' ? d.v.treatment : d.layout)}</p></div></div>`,
+             `<div><span>${letters[j]}</span><div><b>${esc(t.id === 'style' ? d.v.name : d.title)}</b><p>${esc(t.id === 'style' ? d.styleSummary || d.v.treatment : d.layout)}</p></div></div>`,
          )
          .join('')}</div>`
  }
@@ -1385,8 +1385,16 @@ const engineIcons = {
   'kimi-cli': 'Shapes',
   'pi-cli': 'Command',
 }
+function designStatus(design) {
+  return design
+    ? `<div class="design-skill" title="${esc(design.name)} · ${esc(design.hash.slice(0, 8))}">
+      ${i('PenTool', 17)}<span><b>原型设计规范</b><small>${esc(design.name)}</small></span>
+      <span class="connected">${i('CircleCheck', 15)}已加载</span></div>`
+    : ''
+}
 function engineView(tab = 'agents', loading = false, error = '') {
   const current = engines?.settings.defaultAdapter
+  const rules = designStatus(!loading && engines?.design)
   const items = Object.entries(names)
     .filter(([id]) => !['compatible', 'pi-sdk'].includes(id))
     .map(([id, name]) => {
@@ -1410,7 +1418,7 @@ function engineView(tab = 'agents', loading = false, error = '') {
   show(
     modalTitle('连接引擎') +
       `<div class="tabs engine-tabs">${btn('engine', i('Monitor', 16) + '本地 Agent', 'tab ' + (tab === 'agents' ? 'active' : ''))}${btn('custom', i('KeyRound', 16) + '自定义 API', 'tab ' + (tab === 'api' ? 'active' : ''))}</div>${body}
- <div class="error" role="status">${esc(error || (!network ? '当前为离线文件，请打开本机预览连接。' : ''))}</div>`,
+ ${rules}<div class="error" role="status">${esc(error || (!network ? '当前为离线文件，请打开本机预览连接。' : ''))}</div>`,
     'engine-pane',
   )
   if ($('#provider'))
@@ -1828,6 +1836,7 @@ async function generate(t, token = ++task) {
       id: uid,
       ref,
       v: r.visuals[key],
+      styleSummary: r.directions?.[key]?.style,
       recipe: d.recipe,
       layout: r.directions?.[key]?.layout || d.designRationale.split(/[。；]/)[0],
       title: d.title,
@@ -1848,7 +1857,8 @@ function liveStart() {
     desc = prefs.draft.trim()
   const p = {
     id,
-    title: desc.slice(0, 14) || '新项目',
+    title:
+      desc.match(/(?:设计|创建|制作|搭建|开发)\s*「([^」\n]{1,28})」/)?.[1] || desc.slice(0, 14) || '新项目',
     time: '刚刚',
     symbol: 'FolderClosed',
     live: true,
@@ -1961,9 +1971,26 @@ function start() {
 function rulesPanel() {
   const s = state()
   show(
-    modalTitle('全局规则', '这些设置仅用于本次预览。') +
+    modalTitle('全局规则', '勾选项仅用于本次预览。') +
+      '<div id="design-status"></div>' +
       `<div class="checks">${rules.map((t, j) => `<label><span>${t}</span><input type="checkbox" ${s.rules[j] ? 'checked' : ''}></label>`).join('')}</div><div class="end">${btn('hide', '取消', 'soft')}${btn('applyrules', '应用规则', 'primary')}</div>`,
   )
+  const status = $('#design-status')
+  if (network) {
+    const renderStatus = ({ design }) => {
+      if (status?.isConnected && design)
+        status.innerHTML =
+          designStatus(design) +
+          '<p class="muted">适用于' +
+          design.roles.map(esc).join('、') +
+          '。优先遵循你的需求和已选风格。</p>'
+    }
+    if (engines?.design) renderStatus(engines)
+    else
+      api('studio/scan')
+        .then(renderStatus)
+        .catch(() => {})
+  }
 }
 function forHome(which) {
   prefs.filter = which
@@ -2506,6 +2533,7 @@ window.addEventListener('pagehide', remember)
 if (network)
   api('studio/scan')
     .then((r) => {
+      engines = r
       prefs.engine = names[r.settings.defaultAdapter] || '引擎'
       $$('.connect span').forEach((el) => (el.textContent = prefs.engine))
     })

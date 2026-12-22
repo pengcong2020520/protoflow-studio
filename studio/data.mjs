@@ -85,6 +85,7 @@ function pack(id, rounds, fragments) {
         title: v.title,
         key,
         v: round.visuals[key],
+        styleSummary: round.directions?.[key]?.style,
         layout: round.directions?.[key]?.layout || v.designRationale.split(/[。；]/)[0],
         why: v.designRationale,
         actions: v.actions,

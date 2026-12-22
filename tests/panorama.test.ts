@@ -155,12 +155,15 @@ test('实机检查浅色切深色、控件继承、跨页文字修改和操作�
           from.ink +
           '">选中行</button><span style="color:' +
           from.ink +
-          '">正文</span></div>'
+          '">正文</span><button data-action="all" style="background:' +
+          from.ink +
+          ';color:#FFFFFF"><span>全部 6</span></button></div>'
         const aligned = ui.withReturn(ui.alignPage(html, from, guide), [], guide)
         document.body.innerHTML = aligned.html
         const btn = document.querySelector<HTMLButtonElement>('[data-action="go"]')!
         const row = document.querySelector('b')!
         const tint = document.querySelector<HTMLButtonElement>('[data-action="row"]')!
+        const inverse = document.querySelector<HTMLButtonElement>('[data-action="all"]')!
         const changes = [{ page: 'P2', index: 0, before: '收件箱', after: '漏看收件箱', reason: '名称一致' }]
         const copy = ui.reviewCopy(graph, { [graph.nodes[2].id]: '手改' })
         const updated = ui.withChanges(graph, changes)
@@ -169,6 +172,7 @@ test('实机检查浅色切深色、控件继承、跨页文字修改和操作�
           btn.style.backgroundColor,
           btn.style.color,
           getComputedStyle(tint).color === getComputedStyle(tint.nextElementSibling!).color,
+          getComputedStyle(inverse).backgroundColor !== getComputedStyle(inverse.firstElementChild!).color,
           row.style.backgroundColor,
           row.textContent,
           aligned.actions[0].actionId,
@@ -185,6 +189,7 @@ test('实机检查浅色切深色、控件继承、跨页文字修改和操作�
       '18px',
       'rgb(162, 235, 255)',
       'rgb(6, 27, 44)',
+      true,
       true,
       'rgb(28, 34, 62)',
       '原值 #FFFFFF',

@@ -1,4 +1,5 @@
 import type { Variant, Visual } from '../shared/contracts'
+import { refineContrast } from '../shared/contrast'
 import { isReturn } from '../shared/destinations'
 import { faces, radii } from '../shared/visual'
 
@@ -93,6 +94,7 @@ export function alignPage(html: string, source: Visual, guide: Guide) {
   const roles = tokens.map((k) => ({ key: k, color: source[k].toLowerCase() }))
   const primary = source.primary.toLowerCase()
   const on = new Set<HTMLElement>()
+  const inverse = new Set<HTMLElement>()
   const cardRadius = Math.min(20, radii[target.corners])
   const primaryText = source.onPrimary.toLowerCase()
   const fromInk = tone(source.ink),
@@ -102,6 +104,8 @@ export function alignPage(html: string, source: Visual, guide: Guide) {
     const bg = solid(st.backgroundColor)
     const filled = bg === primary
     if (filled || (!bg && el.parentElement && on.has(el.parentElement))) on.add(el)
+    if (bg === source.ink.toLowerCase() || (!bg && el.parentElement && inverse.has(el.parentElement)))
+      inverse.add(el)
     const button = el.tagName === 'BUTTON'
     const text = !!el.textContent?.trim()
     const control = button || text
@@ -113,6 +117,12 @@ export function alignPage(html: string, source: Visual, guide: Guide) {
       const next = old.replace(colors, (raw) => {
         const { value, alpha } = parse(raw)
         const foreground = prop === 'color'
+        if (
+          foreground &&
+          inverse.has(el) &&
+          (value === primaryText || value === '#ffffff' || value === source.surface.toLowerCase())
+        )
+          return target.surface + alpha
         // A light design often uses the same white for cards and for button text.
         if (foreground && on.has(el) && (value === primaryText || value === '#ffffff'))
           return target.onPrimary + alpha
@@ -176,6 +186,7 @@ export function alignPage(html: string, source: Visual, guide: Guide) {
   root.style.backgroundColor = target.canvas
   root.style.color = target.ink
   root.style.fontFamily = guide.font
+  refineContrast(t.content)
   return t.innerHTML
 }
 

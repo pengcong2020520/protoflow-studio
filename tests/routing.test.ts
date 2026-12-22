@@ -147,3 +147,47 @@ test('窄按钮留出单行短标签的位置', { skip: !chromePath }, async () 
   assert.match(node.htmlFragment, /white-space:nowrap/)
   assert.ok(layout.some(([type, , , w, h]) => type === 2 && w === 94 && h === 38))
 })
+
+test('按实测后字号、前景色及点击位置识别不可读控件，区分建议与遮挡', { skip: !chromePath }, async () => {
+  const results: { blocking: boolean; problems: string[] }[] = []
+  const button = '<button data-action="go" style="height:44px;width:144px">查看日程</button>'
+  const samples = [
+    '<div style="background:white;color:white">相同颜色</div>' + button,
+    '<div style="position:relative">' +
+      button +
+      '<div style="position:absolute;inset:0;background:white"></div></div>',
+    '<div style="zoom:.8;font-size:14px"><p>今天</p><p>明天</p><p>昨天</p></div><button data-action="go" style="height:16px">查看</button>',
+    '<div style="background:black;color:white">清晰</div>' + button,
+  ]
+  await anchors(
+    samples.map((htmlFragment) => ({ ...sampleGraph().nodes[0], htmlFragment })),
+    (report) => results.push(report),
+  )
+  assert.deepEqual(
+    results.map((r) => r.blocking),
+    [true, true, false, false],
+  )
+  assert.match(results[0].problems.join(), /同色/)
+  assert.match(results[1].problems.join(), /遮挡/)
+  assert.match(results[2].problems.join(), /12px.*过小/)
+  assert.deepEqual(results[3].problems, [])
+})
+
+test('只在新方案的已知底色上校正低对比度，跳过渐变并保持已选稿原文', { skip: !chromePath }, async () => {
+  const candidate = sampleGraph().nodes[0]
+  candidate.htmlFragment =
+    '<div style="background:#fff;font-size:12px"><span style="color:rgba(31,36,33,.3)">今日 09:40</span><span style="color:#efeaea;background:linear-gradient(black,white)">复杂背景</span><button style="height:44px;background:#1f6e58;color:white" data-action="go">继续</button></div>'
+  const selected = structuredClone(candidate)
+  await anchors([selected])
+  assert.equal(selected.htmlFragment, candidate.htmlFragment)
+  const reports: string[][] = []
+  await anchors([candidate], (report) => reports.push(report.problems))
+  assert.deepEqual(reports, [[]])
+  assert.notEqual(candidate.htmlFragment, selected.htmlFragment)
+  assert.match(candidate.htmlFragment, /color:rgba\(31, 36, 33, 0\.[6-9]\d*\).*今日 09:40/)
+  assert.match(candidate.htmlFragment, /color:#efeaea;background:linear-gradient\(black,white\)/)
+  assert.match(candidate.htmlFragment, /data-action="go">继续/)
+  const previous = candidate.htmlFragment
+  await anchors([candidate], () => {})
+  assert.equal(candidate.htmlFragment, previous)
+})

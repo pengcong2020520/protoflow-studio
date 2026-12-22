@@ -1,3 +1,5 @@
+import { readability } from './readability'
+import { refineContrast } from '../../shared/contrast'
 import type { FrameLayout } from '../../shared/project'
 import { chromium } from 'playwright'
 import { chromePath } from '../harness/registry'
@@ -148,7 +150,10 @@ function measureFrame() {
   }
 }
 
-export async function anchors(nodes: (PageNode | Variant)[]) {
+export async function anchors(
+  nodes: (PageNode | Variant)[],
+  onIssues?: (issues: ReturnType<typeof readability>) => void,
+) {
   const measured: FrameLayout[] = []
   if (!chromePath || !nodes.length) return measured
   const browser = await chromium
@@ -166,8 +171,14 @@ export async function anchors(nodes: (PageNode | Variant)[]) {
     for (const n of nodes) {
       await page.setContent(frameDoc(clean(n.htmlFragment)), { timeout: 5000 })
       const { html, positions, geometry } = await page.evaluate(measureFrame)
+      let rendered = html
+      if (onIssues) {
+        if (await page.evaluate(refineContrast, null))
+          rendered = await page.evaluate(() => document.body.innerHTML)
+        onIssues(await page.evaluate(readability))
+      }
       measured.push(geometry)
-      if (html) n.htmlFragment = clean(html)
+      if (rendered) n.htmlFragment = clean(rendered)
       for (const a of n.actions) {
         const y = positions.find(([id]) => id === a.actionId)?.[1]
         if ('anchorYRatio' in a && y && y <= H && y >= 0) a.anchorYRatio = y / H
