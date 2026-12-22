@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { capture } from './review'
 import { build } from 'esbuild'
 import { chromium, type Page } from 'playwright'
-import { check } from '../config/loader'
+import { check, validate } from '../config/loader'
 import { chromePath, run } from '../harness/registry'
 import { reviewPanorama } from './panorama-review'
 import { frameDoc } from '../../shared/render'
@@ -288,6 +288,23 @@ async function reviewOutcomes(rows: Observation[], pages: Screen[]) {
   }
 }
 
+// Keep already tested actions and regression paths when revising a single part.
+// Replace a binding group together because conditional rules can share a target.
+export function revisePlan(base: Behavior, patch: Behavior): Behavior {
+  function merge<T>(a: T[], b: T[], key: (v: T) => string) {
+    const changed = new Set(b.map(key))
+    return a.filter((v) => !changed.has(key(v))).concat(b)
+  }
+  return validate('interactions', {
+    initial: merge(base.initial, patch.initial, (v) => v.key),
+    events: merge(base.events, patch.events, (v) => v.button),
+    bindings: merge(base.bindings, patch.bindings, (v) => v.target + '-' + v.property),
+    tests: merge(base.tests, patch.tests, (v) => v.name).slice(-12),
+  })
+}
+const patchTask =
+  '本次只返回增量修复，未变内容由系统保留。基准是 repair.plan（若无则为 revision.plan）。initial 只返回新增或变化的变量；events 只返回改动按钮的完整事件；bindings 只返回变更的 target + property 的全部条件规则。tests 只需返回新增或按同名替换的测试，覆盖本次问题，原有测试由系统保留并重跑。不要省略业务中声明存在的真实记录，不允许只做到前几条，必须覆盖末项、回看、更改判断和重复操作，所有动态索引必须有数据。'
+
 export async function interactions(
   graph: Graph,
   primary: string,
@@ -305,16 +322,34 @@ export async function interactions(
     await page.route('**/*', (r) => r.abort())
     const pages = await setup(page, graph, primary)
     if (pages.every((p) => p.buttons.every((b) => b.to))) return null
-    let repair
-    for (let i = 0; i < 3; i++) {
-      const plan: Behavior = await run('panorama-composer', 'interactions', task, {
-        pages,
-        brief: brief.slice(0, 5000),
-        revision: revision && { issue: revision.issue, plan: repair ? undefined : revision.plan },
-        repair,
-      })
+    let repair: { plan: Behavior; issue: string; instruction: string } | undefined
+    let incremental = true
+    if (revision) {
       try {
+        checkPlan(pages, revision.plan)
+      } catch {
+        incremental = false
+      } // Edits can have removed fields a patch cannot address.
+    }
+    for (let i = 0; i < 3; i++) {
+      const base = incremental ? (repair?.plan ?? revision?.plan) : undefined
+      const proposal: Behavior = await run(
+        'panorama-composer',
+        'interactions',
+        task + (base ? '\n' + patchTask : ''),
+        {
+          pages,
+          brief: brief.slice(0, 5000),
+          revision: revision && { issue: revision.issue, plan: repair ? undefined : revision.plan },
+          repair,
+        },
+      )
+      let plan = proposal
+      incremental = false
+      try {
+        if (base) plan = revisePlan(base, proposal)
         checkPlan(pages, plan)
+        incremental = true
         const observed = await exercise(page, graph, plan)
         if (inspect) await reviewOutcomes(observed, pages)
         return { plan, verified: observed.map((r) => r.test.name), repairs: i, inspected: inspect }
@@ -323,7 +358,9 @@ export async function interactions(
         repair = {
           plan,
           issue: String(err).slice(0, 480),
-          instruction: '请依据实测失败信息修复，返回完整的方案，保留已经有效的联动和测试。',
+          instruction: incremental
+            ? '请针对实测失败的位置返回增量修复，保留已有效的联动和测试。'
+            : '结构校验失败，请返回与当前页面一致的完整方案。',
         }
       }
     }

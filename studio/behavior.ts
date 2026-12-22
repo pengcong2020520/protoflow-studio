@@ -1,5 +1,6 @@
 import type { Output } from '../shared/contracts'
 import { fitDetails } from './detail'
+import { refineContrast } from '../shared/contrast'
 
 export type Behavior = Output<'interactions'>
 export type EventRule = Behavior['events'][number]
@@ -193,6 +194,7 @@ export function bindPage(
       if (el.tagName === 'BUTTON') (el as HTMLButtonElement).disabled = false
     }
     const { format, matches } = runtime
+    let checkInk = false
     for (const r of rules) {
       if (r.when && !matches(r.when)) continue
       const t = texts.get(r.target)
@@ -224,15 +226,21 @@ export function bindPage(
       } else if (r.property === 'disabled') {
         const disabled = matches(r.value)
         ;(el as HTMLButtonElement).disabled = disabled
-        if (disabled) el.style.opacity = '0.55'
+        if (disabled) el.style.cursor = 'default'
       } else if (r.property === 'visible') {
         if (!matches(r.value)) el.style.display = 'none'
       } else if (r.property === 'tint') {
         const c = format(r.value)
         if (!c) continue
         if (!/^#[a-f\d]{6}$/i.test(c)) throw Error('无效色值 ' + r.target)
-        if (!el.style.backgroundImage.includes('gradient(')) {
+        // A text-only status is an ink change. A container or illustration
+        // keeps its lettering and changes the underlying surface instead.
+        if (el.textContent?.trim() && !Array.from(el.children).some((e) => e.textContent?.trim())) {
+          el.style.color = c
+          checkInk = true
+        } else if (!el.style.backgroundImage.includes('gradient(')) {
           el.style.backgroundColor = c
+          if (el.textContent?.trim()) checkInk = true
         } else {
           // Preserve the artwork's original geometry, light and shade.
           const gradient = el.style.backgroundImage
@@ -270,5 +278,6 @@ export function bindPage(
       }
     }
     fitDetails(body)
+    if (checkInk) refineContrast(body)
   }
 }

@@ -15,7 +15,7 @@ const dir = mkdtempSync(join(tmpdir(), 'protoflow-behavior-'))
 process.env.PROTOFLOW_DATA = dir
 after(() => rmSync(dir, { force: true, recursive: true }))
 const { configure, settings, chromePath } = await import('../server/harness/registry')
-const { interactions } = await import('../server/workflow/interactions')
+const { interactions, revisePlan } = await import('../server/workflow/interactions')
 const { validate } = await import('../server/config/loader')
 configure({ ...settings, defaultAdapter: 'mock', agentOverrides: {}, fallback: '' })
 
@@ -122,6 +122,31 @@ test('对象字段隔离、提交幂等、编辑安全、撤销及重新打开',
   )
   assert.equal(state.format('{sel}'), 'a')
   assert.throws(() => validate('interactions', { ...plan, script: 'x' }))
+})
+
+test('联动增量修复按对象、操作和绑定组合更新，保留原用例与未变字段', () => {
+  const before = structuredClone(plan)
+  const patch: Behavior = {
+    initial: [{ key: 'note', value: '借书笔记' }],
+    events: [{ ...plan.events[0], feedback: '借阅成功' }],
+    bindings: [
+      { target: 'p2t1', property: 'text', value: '已确认', when: 'stage=已借阅' },
+      { target: 'p2t1', property: 'text', value: '可借', when: 'stage!=已借阅' },
+    ],
+    tests: [{ ...plan.tests[0], name: '新路径' }],
+  }
+  const result = revisePlan(plan, patch)
+  assert.deepEqual(plan, before)
+  assert.equal(result.initial.length, 3)
+  assert.equal(result.initial.at(-1)?.value, '借书笔记')
+  assert.equal(result.events.length, 2)
+  assert.equal(result.events.at(-1)?.feedback, '借阅成功')
+  assert.deepEqual(
+    result.bindings.filter((b) => b.target === 'p2t1'),
+    patch.bindings,
+  )
+  assert.deepEqual(result.tests, [...before.tests, ...patch.tests])
+  assert.deepEqual(revisePlan(result, patch), result)
 })
 test('浏览器点击真实控件，原值不变时拒绝，反馈交给适配器重新生成', async (t) => {
   if (!chromePath) return t.skip()
@@ -245,12 +270,15 @@ test('选中时复用同组单边线，不重画外框，不改变独立主操�
             value,
           })),
           { target: 'p1s1', property: 'fraction', value: '{saved}/{total}' },
+          { target: 'p1s2', property: 'tint', value: '#186232' },
         ],
       }
       const runtime = session(plan)
       const draw = bindPage(document.body, 0, ['a', 'b', 'c'], plan, runtime)
       draw()
       const progress = document.querySelector<HTMLElement>('[data-part="fill"]')!
+      const label = document.querySelector<HTMLElement>('[data-part="value"]')!
+      if (!label.style.color || label.style.backgroundColor) throw Error('文字状态不应额外添加底色')
       if (progress.style.width !== '0%') throw Error('初始进度没有归零')
       if (document.querySelector<HTMLElement>('[data-part="value"]')!.style.whiteSpace !== 'normal')
         throw Error('长文字未展开')
