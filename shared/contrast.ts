@@ -1,7 +1,7 @@
 // Called inside the offline browser on new proposals, and on detached templates
 // after a palette change. Keep this function self-contained for page.evaluate.
 // Only adjust text on known flat surfaces. No palette, copy or layout changes.
-export function refineContrast(fragment: DocumentFragment | null = null) {
+export function refineContrast(fragment: DocumentFragment | HTMLElement | null = null) {
   const root = fragment || document.body
   const metrics = {
     parse(value: string) {

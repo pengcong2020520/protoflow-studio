@@ -1,0 +1,181 @@
+{
+  "additionalProperties": false,
+  "type": "object",
+  "required": [
+    "initial",
+    "events",
+    "bindings",
+    "tests"
+  ],
+  "properties": {
+    "initial": {
+      "maxItems": 600,
+      "type": "array",
+      "items": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "key",
+          "value"
+        ],
+        "properties": {
+          "key": {
+            "minLength": 1,
+            "maxLength": 96,
+            "type": "string"
+          },
+          "value": {
+            "maxLength": 320,
+            "type": "string"
+          }
+        }
+      }
+    },
+    "events": {
+      "maxItems": 500,
+      "type": "array",
+      "items": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "button",
+          "feedback",
+          "steps"
+        ],
+        "properties": {
+          "button": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "edit": {
+            "minLength": 1,
+            "maxLength": 96,
+            "type": "string"
+          },
+          "feedback": {
+            "maxLength": 320,
+            "type": "string"
+          },
+          "steps": {
+            "maxItems": 30,
+            "type": "array",
+            "items": {
+              "additionalProperties": false,
+              "type": "object",
+              "required": [
+                "op",
+                "key",
+                "value"
+              ],
+              "properties": {
+                "op": {
+                  "type": "string",
+                  "enum": [
+                    "set",
+                    "add",
+                    "cycle",
+                    "undo"
+                  ]
+                },
+                "key": {
+                  "minLength": 1,
+                  "maxLength": 96,
+                  "type": "string"
+                },
+                "value": {
+                  "maxLength": 320,
+                  "type": "string"
+                },
+                "when": {
+                  "maxLength": 320,
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "bindings": {
+      "maxItems": 1000,
+      "type": "array",
+      "items": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "target",
+          "property",
+          "value"
+        ],
+        "properties": {
+          "target": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "property": {
+            "type": "string",
+            "enum": [
+              "text",
+              "active",
+              "visible",
+              "tint",
+              "scale",
+              "disabled",
+              "fraction"
+            ]
+          },
+          "value": {
+            "maxLength": 320,
+            "type": "string"
+          },
+          "when": {
+            "maxLength": 320,
+            "type": "string"
+          }
+        }
+      }
+    },
+    "tests": {
+      "minItems": 1,
+      "maxItems": 12,
+      "type": "array",
+      "items": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "clicks",
+          "target",
+          "contains"
+        ],
+        "properties": {
+          "name": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "clicks": {
+            "minItems": 1,
+            "maxItems": 24,
+            "type": "array",
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "target": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "contains": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "input": {
+            "maxLength": 320,
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

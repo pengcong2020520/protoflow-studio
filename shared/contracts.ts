@@ -59,6 +59,46 @@ const graph = obj({
   nodes: t.Array(node, { minItems: 1 }),
   edges: t.Array(edge),
 })
+// A portable, bounded data contract. No selectors, executable expressions or markup.
+const expression = t.String({ maxLength: 320 })
+const variable = t.String({ minLength: 1, maxLength: 96 })
+const step = obj({
+  op: choices('set', 'add', 'cycle', 'undo'),
+  key: variable,
+  value: expression,
+  when: t.Optional(expression),
+})
+const interactions = obj({
+  initial: t.Array(obj({ key: variable, value: expression }), { maxItems: 600 }),
+  events: t.Array(
+    obj({
+      button: name,
+      edit: t.Optional(variable),
+      feedback: expression,
+      steps: t.Array(step, { maxItems: 30 }),
+    }),
+    { maxItems: 500 },
+  ),
+  bindings: t.Array(
+    obj({
+      target: name,
+      property: choices('text', 'active', 'visible', 'tint', 'scale', 'disabled', 'fraction'),
+      value: expression,
+      when: t.Optional(expression),
+    }),
+    { maxItems: 1000 },
+  ),
+  tests: t.Array(
+    obj({
+      name,
+      clicks: t.Array(name, { minItems: 1, maxItems: 24 }),
+      target: name,
+      contains: name,
+      input: t.Optional(expression),
+    }),
+    { minItems: 1, maxItems: 12 },
+  ),
+})
 const impact = obj({
   impactId: name,
   scope: choices('upstream', 'downstream', 'cross-lane'),
@@ -70,6 +110,14 @@ const impact = obj({
   patchedNode: t.Union([node, t.Null()]),
 })
 export const schemas = {
+  interactions,
+  'interaction-review': obj({
+    imageCode: t.String({ pattern: '^[0-9]{6}$' }),
+    problems: t.Array(
+      obj({ row: t.Integer({ minimum: 1 }), detail: t.String({ minLength: 3, maxLength: 160 }) }),
+      { maxItems: 5 },
+    ),
+  }),
   'agent-definition': obj({ id: name, title: name, skills: t.Array(name), version: name }),
   'intake-context': obj({ summary: name, suggestedRules: t.Array(name), targetNodeId: str }),
   recipes: obj({ recipes: triple(obj(plan)) }),

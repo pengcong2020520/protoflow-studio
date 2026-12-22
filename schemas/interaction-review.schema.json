@@ -1,0 +1,37 @@
+{
+  "additionalProperties": false,
+  "type": "object",
+  "required": [
+    "imageCode",
+    "problems"
+  ],
+  "properties": {
+    "imageCode": {
+      "pattern": "^[0-9]{6}$",
+      "type": "string"
+    },
+    "problems": {
+      "maxItems": 5,
+      "type": "array",
+      "items": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "row",
+          "detail"
+        ],
+        "properties": {
+          "row": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "detail": {
+            "minLength": 3,
+            "maxLength": 160,
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

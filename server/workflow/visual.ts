@@ -16,6 +16,8 @@ export function directionTask(compare: boolean) {
 export const describeVisual =
   ' visual.name 为用户看得懂的 4–8 字中文风格名，不含功能名称。motif 写出具体的 CSS 图形或排版特征，让它表达任务中的对象关系、顺序或状态。treatment 明确字阶、对齐基准、主次间距与材质细节，能让下一页照着复用。配色均为 #RRGGBB，canvas 是整页底色，surface 承载内容，ink 为其上可读正文，primary 与 onPrimary 是主按钮底色与前景，accent 用于强调。确保正文和按钮文字与各自背景对比度充足。'
 export const paintTask =
+  '分组优先用对齐、行距、字阶、单边发丝分隔线。全屏最多一个需要独立底色的重点区。不要卡片套卡片、每行都画白底圆角框、边框与阴影叠用、每个控件都描边。辅助按钮尽量纯文字。仅主操作、当前选项、必要输入区保留强边界。严禁把颜色不同当作层级不同。' +
+  '与操作联动的文案、计数各用独立 span。状态必须有可见落点。可变化的图形部分在对应元素加 data-part="简短语义名"（只标需要变色、变宽或显隐的部件，不给固定装饰加）。编辑辅助标记仅限编辑页。不要假装可以滑动但没有等效按钮。列表的每个可点项目用独立 button，不要用图标模拟复选标记。' +
   ' 严格执行 visual 的设计语言。根 div 铺满 375×706，背景 var(--canvas)，正文 var(--ink)，按设计需要使用 font-family:var(--display) 和控件圆角 var(--radius)，主操作 var(--primary) 配 var(--onPrimary)，辅助色 var(--accent)，表面 var(--surface)。变量由系统注入，不要自行定义。落实 treatment 的字阶、基线与间距。让 motif 承担信息功能，装饰不得挤占首屏。按中文实际行宽留足空间，正文 14–16px，辅助文字至少 12px，主按钮至少 44px 高，操作之间留出间距，避免按钮换行、遮挡或截断。不要把指令写到 UI 里。图标用 <i data-icon="名称"></i>，可选 ' +
   iconNames.join('/') +
   '，图标随字号缩放。不输出 svg、图像或表情。'

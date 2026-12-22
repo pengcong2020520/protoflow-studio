@@ -93,6 +93,20 @@ test('全景编排以实际按钮编号分叉，保留抽屉与返回，整图�
   const result = await reviewPanorama(graph, [[], ['收件箱'], ['档案'], ['排程']], !!chromePath)
   assert.deepEqual(result.changes, [])
 })
+test('先出现的快捷入口不挤占较长主链的首行', () => {
+  const selected = draft()
+  selected[0].step.children.reverse()
+  const g = assemble('顾客咨询', selected, 1, false)
+  assert.deepEqual(
+    g.nodes.map((n) => n.title),
+    ['首屏', '收件箱', '档案', '排程'],
+  )
+  assert.deepEqual(
+    g.nodes.map((n) => n.placement),
+    ['main-row', 'main-row', 'main-row', 'sub-row'],
+  )
+  assert.equal(layout(g).routes.filter((r) => r.kind === 'main').length, 2)
+})
 test('不拼接不存在的入口、未绑定的跳转和孤立的按钮', async () => {
   for (const key of ['ghost', 'id', 'action', 'orphan', 'extra']) {
     const selected = draft()

@@ -5,6 +5,8 @@ import { select } from 'd3-selection'
 import { zoom as d3Zoom, zoomIdentity } from 'd3-zoom'
 import interact from 'interactjs'
 import { frameDoc } from '../shared/render'
+import { fitDetails } from './detail'
+import { bindPage, session } from './behavior'
 import { alignPage, fitShortLabels, visualGuide, withReturn } from './theme'
 import { assemble, reviewCopy, withChanges } from './panorama'
 import { layout } from '../shared/layout'
@@ -650,7 +652,23 @@ function drawBoard() {
   for (const el of $$('.node iframe')) {
     el.onload = () => {
       if (!el.isConnected || !el.contentDocument) return
-      measureActions(el.closest('.node').dataset.node, el.contentDocument)
+      const id = el.closest('.node').dataset.node
+      const record = state().consistency
+      const plan = !record?.stale && record?.interaction?.plan
+      const body = el.contentDocument.body
+      if (plan) {
+        const nodes = activeGraph().nodes
+        const i = nodes.findIndex((n) => n.id === id)
+        body.style.setProperty('--pf-active', record.visual.primary)
+        bindPage(
+          body,
+          i,
+          nodes[i].actions.map((a) => a.actionId),
+          plan,
+          session(plan),
+        )()
+      } else if (!state().edits[id]) fitDetails(body)
+      measureActions(id, el.contentDocument)
       refreshPaths()
     }
   }
@@ -716,7 +734,14 @@ async function compose() {
     !current.live,
     initialRules.map((r, j) => ({ ...r, enabled: s.rules[j] })),
   )
-  const draft = { graph, visual, state: s, reviewed: false, changes: [] }
+  const draft = {
+    graph,
+    visual,
+    state: s,
+    reviewed: false,
+    changes: [],
+    interactive: network && $('#link-actions')?.checked,
+  }
   if (!network) return finishBoard(draft)
   const token = ++task
   progress(
@@ -735,7 +760,7 @@ async function compose() {
     if (token !== task || state() !== s) return
     draft.reviewed = inspect
     draft.changes = result.changes
-    if (!draft.changes.length) return finishBoard(draft)
+    if (!draft.changes.length) return await finishBoard(draft)
     pendingBoard = draft
     show(
       modalTitle(
@@ -762,13 +787,33 @@ async function compose() {
     reviewChoices('未生成新版本。' + err.message + (inspect ? ' 可重试或取消勾选看图校对。' : ''))
   }
 }
-function finishBoard(draft, changes = []) {
+async function finishBoard(draft, changes = []) {
   const s = state()
   if (!draft || s !== draft.state || s.locked.length) return
   const graph = withChanges(draft.graph, changes)
+  let interaction
+  if (draft.interactive) {
+    const token = ++task
+    progress(
+      '正在联动原型并实测',
+      '正在建立各页面共享的数据，并用浏览器点击验证。若页面结果不符，将根据实测反馈重新生成联动规则。',
+    )
+    try {
+      interaction = await api('studio/interactions', {
+        graph,
+        primary: draft.visual.primary,
+        brief: current.desc,
+        inspect: draft.reviewed,
+      })
+    } catch (err) {
+      if (token === task && state() === s) reviewChoices('未替换已有版本。联动验收未通过。' + err.message)
+      return
+    }
+    if (token !== task || state() !== s || s.locked.length) return
+  }
   if (activeGraph()) snapshot('生成新画板')
   s.graph = graph
-  s.consistency = { visual: draft.visual, reviewed: draft.reviewed, changes: changes.length }
+  s.consistency = { visual: draft.visual, reviewed: draft.reviewed, changes: changes.length, interaction }
   s.locked = []
   activeLane = 0
   pendingBoard = null
@@ -948,6 +993,17 @@ function checkGraph() {
   const docs = $$('.node iframe').map((e) => e.contentDocument)
   const visualChecks = []
   if (record) {
+    if (record.interaction) {
+      const { plan, verified } = record.interaction
+      visualChecks.push([
+        !record.stale,
+        '联动动作 ' +
+          plan.events.length +
+          ' 个' +
+          (record.stale ? ' · 编辑后请重新生成以复测' : ' · 浏览器实测 ' + verified.length + ' 条路径'),
+      ])
+      if (!record.stale) for (const test of verified) visualChecks.push([true, test])
+    }
     const base = record.visual
     const probe = document.createElement('span')
     probe.style.color = base.canvas
@@ -1005,13 +1061,61 @@ function checkGraph() {
           (record.reviewed
             ? '生成时已完成看图校对，采纳 ' + record.changes + ' 处修改。'
             : '生成时未使用 AI 看图校对。') +
-          '</p>'
+          '</p>' +
+          (record.interaction && network
+            ? '<details class="fix-flow"><summary>反馈联动问题</summary><label>哪些操作后，哪个页面应该怎样变化？<textarea id="flow-issue" maxlength="1200" rows="3"></textarea></label>' +
+              '<small>将页面、已有联动和反馈交给当前引擎。' +
+              (record.interaction.inspected ? '会核对操作前后的截图。' : '') +
+              '实测通过后保留上一版快照。</small><div class="end">' +
+              btn('repair-flow', '修复并复测', 'primary') +
+              '</div></details>'
+            : '')
         : ''),
   )
 }
+async function repairFlow() {
+  const s = state()
+  const record = s.consistency
+  const issue = $('#flow-issue')?.value.trim()
+  if (!issue) return flash('请描述实际操作和期望的变化')
+  if (s.locked.length) return flash('请先解锁链路，再修复联动')
+  if (!record?.interaction) return
+  const graph = activeGraph()
+  const token = ++task
+  progress('正在修复联动', '正在按反馈更新联动，并在浏览器中重新走查。页面设计保持不变。')
+  const currentRequest = () => token === task && state() === s && record === s.consistency && !s.locked.length
+  try {
+    const interaction = await api('studio/interactions', {
+      graph: { ...graph, nodes: graph.nodes.map((n) => ({ ...n, htmlFragment: frameHtml(n) })) },
+      primary: record.visual.primary,
+      brief: current.desc,
+      inspect: record.interaction.inspected,
+      revision: { plan: record.interaction.plan, issue },
+    })
+    if (!currentRequest()) return
+    snapshot('修复联动前')
+    s.consistency = { ...record, interaction, stale: false }
+    // Reload the clean documents so a previous binding cannot leave a
+    // removed label, hidden control or selection on the live canvas.
+    for (const el of $$('.node iframe')) {
+      const n = graph.nodes.find((n) => n.id === el.closest('.node').dataset.node)
+      if (n) el.srcdoc = frameDoc(frameHtml(n))
+    }
+    checkGraph()
+    flash('联动已修复并复测，可打开交互预览')
+  } catch (err) {
+    if (!currentRequest()) return
+    checkGraph()
+    $('#flow-issue').closest('details').open = true
+    $('#flow-issue').value = issue
+    flash('保留上一版。' + err.message)
+  }
+}
 function previewNodes(includeDoc) {
-  return activeGraph().nodes.map((n) => ({
-    sample: current.live ? undefined : pid(),
+  const record = state().consistency
+  return activeGraph().nodes.map((n, index) => ({
+    behavior: index === 0 && !record?.stale ? record?.interaction?.plan : undefined,
+    primary: index === 0 ? record?.visual?.primary : undefined,
     id: n.id,
     title: n.title,
     parentNodeId: n.parentNodeId,
@@ -1348,6 +1452,7 @@ function mountInspector(b, doc, surface, locked) {
       measureActions(id, doc)
       // Keep the entire document inert, including generated icon paths.
       s.edits[id] = doc.body.innerHTML
+      if (s.consistency?.interaction) s.consistency = { ...s.consistency, stale: true }
       const node = $$('.node').find((n) => n.dataset.node === id)
       node.querySelector('iframe').srcdoc = frameDoc(s.edits[id])
       $('.outline-tree').innerHTML = tree()
@@ -1639,7 +1744,8 @@ function reviewChoices(message = '') {
      : network
        ? '<label class="inspect-copy"><input type="checkbox" id="inspect-copy" checked><span>用 ' +
          esc(prefs.engine) +
-         ' 看图校对跨页内容<small>发送所选页面截图和文字，修改建议由你确认。</small></span></label>'
+         ' 看图校对跨页内容<small>发送所选页面截图和文字，修改建议由你确认。</small></span></label>' +
+         '<label class="inspect-copy"><input type="checkbox" id="link-actions" checked><span>生成跨页联动并实测<small>用所选页面与需求生成演示数据。启用看图时会一并核对操作前后截图。关闭预览后重置。</small></span></label>'
        : '<p class="muted">离线模式只统一样式并检查跳转，不调用 AI 校对内容。</p>'
  }
  <div class="end">${pending.length && network && !current.live ? btn('offline', '离线试选', 'soft') : ''}${btn('hide', '返回', 'soft')}
@@ -2164,7 +2270,7 @@ async function command(a) {
       await compose()
       break
     case 'approve-board':
-      finishBoard(
+      await finishBoard(
         pendingBoard,
         $$('.corrections input:checked').map((el) => pendingBoard.changes[+el.value]),
       )
@@ -2381,10 +2487,14 @@ async function command(a) {
     case 'checks':
       checkGraph()
       break
+    case 'repair-flow':
+      await repairFlow()
+      break
     case 'play':
       window.playPanorama(previewNodes(true))
       break
     case 'export':
+      if (state().consistency?.stale) flash('页面已修改，本次只导出跳转。重新生成并实测后可导出联动。')
       exportBoard()
       break
   }

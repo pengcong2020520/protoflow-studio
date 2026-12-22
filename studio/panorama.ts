@@ -40,7 +40,7 @@ export function assemble(
   const nodes: PageNode[] = [],
     edges: Graph['edges'] = []
   const seen = new Set<string>()
-  const visit = (key: string, parent: PageNode | null, main: boolean, depth: number) => {
+  const visit = (key: string, parent: PageNode | null, depth: number) => {
     const d = drafted.get(key)
     requireValue(d && !seen.has(key), '页面层级无效，请重新选择')
     seen.add(key)
@@ -51,7 +51,7 @@ export function assemble(
       level: String(depth),
       title: parent ? d.step.name : '首屏',
       parentNodeId: parent?.id || null,
-      placement: main ? 'main-row' : 'sub-row',
+      placement: 'sub-row',
       recipe: d.recipe,
       htmlFragment: d.htmlFragment,
       actions: [],
@@ -100,13 +100,23 @@ export function assemble(
           : a.stateDesc
       n.actions.push({ ...common, targetNodeId: '', kind: 'inline-state', stateDesc })
     }
-    d.step.children.forEach((id, j) => visit(id, n, main && j === 0, depth + 1))
+    d.step.children.forEach((id) => visit(id, n, depth + 1))
   }
-  visit('first', null, true, 1)
+  visit('first', null, 1)
   requireValue(
     seen.size === selected.length && new Set(nodes.map((n) => n.id)).size === nodes.length,
     '存在未连入主线或重复的页面',
   )
+  // A toolbar shortcut can precede the primary action in DOM order. Keep the
+  // longest verified journey on one row, preserving encounter order for ties.
+  const byId = new Map(nodes.map((n) => [n.id, n]))
+  const deepest = nodes.reduce((a, b) => (Number(b.level) > Number(a.level) ? b : a))
+  for (let n: PageNode | undefined = deepest; n; n = n.parentNodeId ? byId.get(n.parentNodeId) : undefined)
+    n.placement = 'main-row'
+  nodes.sort((a, b) => Number(b.placement === 'main-row') - Number(a.placement === 'main-row'))
+  nodes.forEach((n, j) => {
+    n.code = 'L1-' + (j + 1)
+  })
   const graph: Graph = {
     version,
     nodes,

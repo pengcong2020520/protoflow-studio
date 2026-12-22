@@ -27,7 +27,7 @@ app.use((req, res, next) => {
   }
   next()
 })
-if (preview) app.use('/api/studio/panorama', express.json({ limit: '2mb' }))
+if (preview) app.use(['/api/studio/panorama', '/api/studio/interactions'], express.json({ limit: '2mb' }))
 app.use(express.json({ limit: '256kb' }))
 if (preview) app.use('/api/studio', studio)
 app.get('/api/system/doctor', async (_, res) => {

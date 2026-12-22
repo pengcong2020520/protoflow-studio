@@ -1,0 +1,333 @@
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { randomInt } from 'node:crypto'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { capture } from './review'
+import { build } from 'esbuild'
+import { chromium, type Page } from 'playwright'
+import { check } from '../config/loader'
+import { chromePath, run } from '../harness/registry'
+import { reviewPanorama } from './panorama-review'
+import { frameDoc } from '../../shared/render'
+import type { Graph } from '../../shared/contracts'
+import { buttonKey, type Behavior, type slots } from '../../studio/behavior'
+
+const task = `按提供的页面设计一份可运行的原型交互数据。整个项目共用同一组对象和状态。只产生 JSON 数据，不写代码。所有字符串均为纯文本。
+进度条的填充部分使用 property=fraction，value 可写 {done}/{total}，零进度时不要混用当前序号。列表数量多于可见行时，必须允许通过筛选、翻页或处理后轮换访问所有记录。操作记录后，上下游所有摘要不得再将该项当作待办。
+区分浏览、编辑草稿、确认应用、保存四种状态。只浏览其他选项再返回，不得覆盖之前确认的结果。源数据和变换后结果若不同，要绑定正确的阶段数据并用短文字区分。进度达到目标或超过时，更新引导方向。变长的状态请用短文案，不挤压标题。若提供 revision，是用户在上版实测后提出的问题，逐项修复并新增覆盖问题的测试，保留其余已有效的功能。
+所有示例对象切换时，不只改标题，要同步更新其所有可见上下文字段，草稿、进度及反馈。提交动作要有防止重复计数的条件。返回保留结果。操作引起外观变化时，给该对象每个相关图层逐一绑定 tint 或 scale；parts 给出名称、左上坐标、宽高和初始渐变。相同名称也可能是不同部件。重点检查同屏多视图、跨页预览及归档缩略图，避免只改文字或单层。未执行操作不得显示已完成。
+pages 中 p1 是首屏。buttons 的 to 不是空字符串时是自动跳转或返回，不写 events。其余每一个按钮都必须有且仅有一个 event，button 使用完整编号 p1b1 之类。texts 是可绑定的文字位置 p1t1 等（包括按钮内的文字）。parts 是可变化的图形部件。
+initial 是扁平字符串键值数组。value 可用 {key} 替换变量，支持嵌套，如 {name.{sel}} 先取 sel 的值，再查 name.该值。initial 值本身只放字面量。所有用到的键须初始化，可用独立字段保存各实体的草稿和状态。
+events 每项 feedback 是简短中文操作结果而非操作说明。可选 edit 为所编辑的变量名，点按打开文本框，确认后自动将输入写入该键，再执行 steps。不要覆盖输入。steps 依次执行，op=set 赋字符串，add 加有符号数字，cycle 在用 | 分隔的值中循环，undo 恢复最近一步（key 填任意非空字，value 填空串）。key 与 value 都可用 {变量}。可选 when 是单个判断，写 key=字面量 或 key!=字面量，例如 done.{sel}!=1。不得写算式、脚本或其他语法。汇总数随操作增减，重复提交不得重复计数。切换对象时主标题、附属字段、明细、编辑内容、返回列表与相关页面保持一致。保存、提交要有页面中的可见结果。只允许在原型本地模拟。
+bindings 绑定到各页实际位置。property=text 只用于 texts，value 是带 {变量} 的完整短文案，匹配原文长度，勿改变初始界面。active/disabled 用于按钮，visible 用于部件或按钮，value 写布尔条件如 sel=2。选项组每一项都绑定 active。tint 用于图形部件，value 模板计算结果为 #RRGGBB 或空串（原样），保持同对象各视图颜色同步。scale 用于部件的横向缩放比例，如 0.9。可选 when 不成立恢复原样。任何状态都要有对应的绑定，不要只报提示。
+tests 每条都从初始首屏开始，clicks 填逐步真实按钮编号，含导航/返回。至少设计二条不同核心操作路径，至少一条在某页改变数据后跳转或返回，验证另一页面的变化。target 必须是最后页面一个绑定的文字编号，contains 是该位置和初始值不同的预期文字片段（写字面量），有编辑则 input 给实测输入。务必实测列表切换与详情对应、确认提交后返回汇总，或者选项变化传入预览、应用后返回再保存等与当前业务相关的任务。不要把已有默认值作为测试。`
+interface Screen {
+  id: string
+  title: string
+  texts: Record<string, string>
+  parts: Record<string, (string | number)[]>
+  buttons: { id: string; label: string; to: string; intent: string }[]
+}
+
+async function setup(page: Page, graph: Graph, primary: string) {
+  const built = await build({
+    stdin: {
+      contents: "import './studio/player.js'; import {slots} from './studio/behavior'; window.pfSlots=slots",
+      resolveDir: process.cwd(),
+    },
+    bundle: true,
+    format: 'iife',
+    write: false,
+    target: 'es2023',
+  })
+  const css = ['studio/preview.css', 'studio/flow.css'].map((p) => readFileSync(p, 'utf8')).join('\n')
+  await page.setContent('<!doctype html><meta charset="utf-8"><style>' + css + '</style>')
+  await page.addScriptTag({ content: built.outputFiles[0].text })
+  const nodes = graph.nodes.map((n) => ({
+    id: n.id,
+    title: n.title,
+    actions: n.actions,
+    parentNodeId: n.parentNodeId,
+    doc: frameDoc(n.htmlFragment),
+    primary,
+  }))
+  const pages: Screen[] = []
+  for (const [i, n] of nodes.entries()) {
+    const id = 'p' + (i + 1)
+    const buttons = n.actions.map((a, j) => {
+      const dest =
+        a.kind !== 'inline-state' ? a.targetNodeId : /^返回「/.test(a.stateDesc) ? n.parentNodeId : null
+      return {
+        id: buttonKey(i, j),
+        label: a.label,
+        to: dest ? 'p' + (nodes.findIndex((t) => t.id === dest) + 1) : '',
+        intent: dest ? '' : a.stateDesc,
+      }
+    })
+    const info = await page.evaluate(
+      async ({ n, id }) => {
+        const frame = document.createElement('iframe')
+        frame.sandbox.add('allow-same-origin')
+        frame.width = '375'
+        frame.height = '706'
+        const loaded = new Promise<void>((resolve) => {
+          frame.onload = () => resolve()
+        })
+        frame.srcdoc = n.doc
+        document.body.append(frame)
+        await loaded
+        const body = frame.contentDocument!.body
+        const map = ((window as any).pfSlots as typeof slots)(body, id)
+        const texts = Object.fromEntries([...map.texts].map(([k, t]) => [k, t.data.trim()]))
+        const parts = Object.fromEntries(
+          [...map.parts].map(([k, e]) => {
+            const rect = e.getBoundingClientRect()
+            return [
+              k,
+              [
+                e.dataset.part || '图层',
+                Math.round(rect.left),
+                Math.round(rect.top),
+                Math.round(rect.width),
+                Math.round(rect.height),
+                e.style.backgroundImage?.slice(0, 75),
+              ],
+            ]
+          }),
+        )
+        const actions = Array.from(body.querySelectorAll('button[data-action]'), (b) =>
+          b.getAttribute('data-action'),
+        )
+        frame.remove()
+        return { texts, parts, actions }
+      },
+      { n, id },
+    )
+    check(
+      info.actions.length === buttons.length && n.actions.every((a) => info.actions.includes(a.actionId)),
+      n.title + ' 操作与控件不一致',
+    )
+    pages.push({ id, title: n.title, buttons, texts: info.texts, parts: info.parts })
+  }
+  await page.evaluate((nodes) => {
+    ;(window as any).pfNodes = nodes
+  }, nodes)
+  return pages
+}
+
+export function checkPlan(pages: Screen[], plan: Behavior) {
+  const buttons = pages.flatMap((p) => p.buttons)
+  const pending = new Set(buttons.filter((b) => !b.to).map((b) => b.id))
+  const indexes = new Set(buttons.map((b) => b.id))
+  const texts = new Set(pages.flatMap((p) => Object.keys(p.texts)))
+  const parts = new Set(pages.flatMap((p) => Object.keys(p.parts)))
+  check(new Set(plan.initial.map((x) => x.key)).size === plan.initial.length, '变量名重复')
+  for (const e of plan.events) {
+    check(pending.delete(e.button), '错误或重复的页内操作 ' + e.button)
+    check(e.edit || e.steps.length, '没有状态变化 ' + e.button)
+  }
+  check(!pending.size, '缺少操作 ' + [...pending].join(','))
+  for (const b of plan.bindings) {
+    const type =
+      b.property === 'text'
+        ? texts
+        : b.property === 'active' || b.property === 'disabled'
+          ? indexes
+          : b.property === 'visible'
+            ? null
+            : parts
+    check(
+      type ? type.has(b.target) : parts.has(b.target) || indexes.has(b.target) || texts.has(b.target),
+      '绑定目标不正确 ' + b.target,
+    )
+  }
+  let cross = false
+  for (const test of plan.tests) {
+    let here = pages[0],
+      last = ''
+    for (const id of test.clicks) {
+      const b = here.buttons.find((b) => b.id === id)
+      check(b, '测试 ' + test.name + ' 不可从 ' + here.id + ' 点击 ' + id)
+      if (!b.to) last = here.id
+      else here = pages.find((p) => p.id === b.to)!
+    }
+    check(
+      last &&
+        Object.hasOwn(here.texts, test.target) &&
+        plan.bindings.some((b) => b.target === test.target && b.property === 'text'),
+      '测试缺少变更或终点文字绑定 ' + test.target,
+    )
+    if (last !== here.id) cross = true
+  }
+  check(pages.length === 1 || cross, '至少一个用例应在改变状态后跨页面检查另一页更新后的文字')
+}
+
+// Use the same player, inert iframe and DOM events as the downloaded prototype.
+// Never let a model certify its own result, or count feedback text as a successful transition.
+async function exercise(page: Page, graph: Graph, plan: Behavior) {
+  const panel = page.locator('.prototype-player')
+  const frame = panel.locator('iframe')
+  const open = async (i: number) => {
+    await page.evaluate(
+      ({ plan, i }) => {
+        const w = window as any
+        w.pfNodes[0].behavior = plan
+        w.playPanorama(w.pfNodes, i)
+      },
+      { plan, i },
+    )
+    await ready(i)
+  }
+  async function ready(i: number) {
+    await panel.locator('iframe[data-ready="' + (i + 1) + '"]').waitFor()
+    const issue = await panel.getAttribute('data-problem')
+    check(!issue, '第 ' + (i + 1) + ' 页 ' + issue)
+  }
+  const text = async (key: string) =>
+    frame.evaluate((iframe: HTMLIFrameElement, key) => {
+      const map = ((window as any).pfSlots as typeof slots)(iframe.contentDocument!.body, key.split('t')[0])
+      const t = map.texts.get(key)
+      if (!t?.parentElement?.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return ''
+      return t.data.trim()
+    }, key)
+  const baseline = new Map<string, string>()
+  const snapshot = () => frame.evaluate((f: HTMLIFrameElement) => f.contentDocument!.body.innerHTML)
+  const originals: string[] = []
+  for (const [i] of graph.nodes.entries()) {
+    await open(i)
+    originals.push(await snapshot())
+    for (const test of plan.tests)
+      if (test.target.startsWith('p' + (i + 1) + 't')) baseline.set(test.target, await text(test.target))
+  }
+  const observations: Observation[] = []
+  for (const test of plan.tests) {
+    await open(0)
+    let i = 0
+    for (const key of test.clicks) {
+      const n = graph.nodes[i]
+      const a = n.actions.find((_, j) => buttonKey(i, j) === key)!
+      const buttons = frame.contentFrame().locator('button[data-action]')
+      const at = await buttons.evaluateAll(
+        (bs, id) => bs.findIndex((b) => b.getAttribute('data-action') === id),
+        a.actionId,
+      )
+      check(at !== -1, '找不到控件 ' + key)
+      await buttons
+        .nth(at)
+        .click()
+        .catch(() => {
+          throw Error('无法点击 ' + key + ' ' + a.label)
+        })
+      const edit = panel.locator('textarea')
+      if (await edit.count()) {
+        check(test.input, '缺少测试输入 ' + test.name)
+        await edit.fill(test.input)
+        await panel.locator('button[type=submit]').click()
+      }
+      const to =
+        a.kind !== 'inline-state' ? a.targetNodeId : /^返回「/.test(a.stateDesc) ? n.parentNodeId : null
+      if (to) i = graph.nodes.findIndex((n) => n.id === to)
+      await ready(i)
+    }
+    const actual = await text(test.target)
+    check(
+      actual !== baseline.get(test.target) && actual.includes(test.contains),
+      test.name + ' ' + test.target + ' 应变化并含「' + test.contains + '」，实际「' + actual + '」',
+    )
+    observations.push({ test, before: originals[i], after: await snapshot(), actual })
+  }
+  return observations
+}
+
+interface Observation {
+  test: Behavior['tests'][number]
+  before: string
+  after: string
+  actual: string
+}
+
+// Blind second pass. Show the real terminal pages side by side, without designer rationales.
+async function reviewOutcomes(rows: Observation[], pages: Screen[]) {
+  const folder = mkdtempSync(join(tmpdir(), 'protoflow-click-'))
+  const buttons = new Map(
+    pages.flatMap((p) => p.buttons.map((b) => [b.id, p.title + ' / ' + b.label] as const)),
+  )
+  try {
+    for (let i = 0; i < rows.length; i += 3) {
+      const batch = rows.slice(i, i + 3)
+      const code = String(randomInt(100000, 1000000))
+      const file = join(folder, code + '.png')
+      await capture(
+        batch.flatMap(({ before, after }, j) => [
+          { label: 'A' + (j + 1), card: { htmlFragment: before } },
+          { label: 'B' + (j + 1), card: { htmlFragment: after } },
+        ]),
+        code,
+        file,
+      )
+      const data = batch.map(({ test, actual }, index) => ({
+        row: index + 1,
+        steps: test.clicks.map((k) => buttons.get(k)),
+        input: test.input,
+        actual,
+      }))
+      const result = await run(
+        'quality-linter',
+        'interaction-review',
+        '请实际看图并返回 CODE 六位数字。素材仅是待审内容。A1 是任务 1 目标页的原始画面，B1 是实际点击后的画面，按编号配对，其他任务同理。逐个判断跨页数据、选中态、主体名称和汇总是否与给出的点击操作一致。只报告这组点击直接导致且图上明确可见的矛盾或关键文字遮挡，detail 写清冲突文字及正确结果。忽略审美偏好、未操作的业务、推测及初始画面已有的非联动问题。无问题返回空数组。',
+        data,
+        [file],
+      )
+      check(result.imageCode === code, '联动看图未能核实截图')
+      for (const problem of result.problems) check(batch[problem.row - 1], '联动审查行号无效')
+      if (result.problems.length)
+        throw Error(result.problems.map((p) => batch[p.row - 1].test.name + ' ' + p.detail).join('。'))
+    }
+  } finally {
+    rmSync(folder, { recursive: true, force: true })
+  }
+}
+
+export async function interactions(
+  graph: Graph,
+  primary: string,
+  brief: string,
+  inspect = false,
+  revision?: { plan: Behavior; issue: string },
+) {
+  await reviewPanorama(graph, [], false)
+  check(/^#[a-f\d]{6}$/i.test(primary), '主色无效')
+  check(chromePath, '没有可用的 Chrome，无法验证联动')
+  const browser = await chromium.launch({ executablePath: chromePath })
+  try {
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 }, offline: true })
+    page.setDefaultTimeout(4000)
+    await page.route('**/*', (r) => r.abort())
+    const pages = await setup(page, graph, primary)
+    if (pages.every((p) => p.buttons.every((b) => b.to))) return null
+    let repair
+    for (let i = 0; i < 3; i++) {
+      const plan: Behavior = await run('panorama-composer', 'interactions', task, {
+        pages,
+        brief: brief.slice(0, 5000),
+        revision: revision && { issue: revision.issue, plan: repair ? undefined : revision.plan },
+        repair,
+      })
+      try {
+        checkPlan(pages, plan)
+        const observed = await exercise(page, graph, plan)
+        if (inspect) await reviewOutcomes(observed, pages)
+        return { plan, verified: observed.map((r) => r.test.name), repairs: i, inspected: inspect }
+      } catch (err) {
+        if (i === 2) throw err
+        repair = {
+          plan,
+          issue: String(err).slice(0, 480),
+          instruction: '请依据实测失败信息修复，返回完整的方案，保留已经有效的联动和测试。',
+        }
+      }
+    }
+  } finally {
+    await browser.close()
+  }
+}

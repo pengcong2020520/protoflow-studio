@@ -5,6 +5,7 @@ import { create, persist } from './graph/store'
 import { resolve } from 'node:path'
 import { check, read, validate } from './config/loader'
 import { reviewPanorama } from './workflow/panorama-review'
+import { interactions } from './workflow/interactions'
 import { connectEngine, clearConnection, scanLocal, run } from './harness/registry'
 import type { Output } from '../shared/contracts'
 
@@ -24,6 +25,24 @@ export function validateDecisions(sets: CandidateSet[], result: Output<'studio-p
   return result
 }
 export const studio = Router()
+studio.post('/interactions', async (req, res) => {
+  const graph = validate('panorama-graph', req.body.graph)
+  const { revision } = req.body
+  if (revision)
+    check(
+      typeof revision.issue === 'string' && revision.issue.trim() && revision.issue.length <= 1200,
+      '请简述需要修复的联动问题',
+    )
+  res.json(
+    await interactions(
+      graph,
+      req.body.primary,
+      String(req.body.brief || ''),
+      req.body.inspect === true,
+      revision ? { plan: validate('interactions', revision.plan), issue: revision.issue.trim() } : undefined,
+    ),
+  )
+})
 studio.post('/panorama', async (req, res) => {
   const graph = validate('panorama-graph', req.body.graph)
   res.json(await reviewPanorama(graph, req.body.texts, req.body.inspect === true, req.body.rules))

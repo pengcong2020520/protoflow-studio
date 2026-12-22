@@ -1,0 +1,278 @@
+import { test, after } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { session, type Behavior } from '../studio/behavior'
+import { assemble, type Selection } from '../studio/panorama'
+import { initialSteps, setBranches } from '../studio/flow'
+import { mock } from '../server/harness/mock.adapter'
+import { chromium } from 'playwright'
+import { build } from 'esbuild'
+import { grouping } from '../server/graph/grouping'
+
+const dir = mkdtempSync(join(tmpdir(), 'protoflow-behavior-'))
+process.env.PROTOFLOW_DATA = dir
+after(() => rmSync(dir, { force: true, recursive: true }))
+const { configure, settings, chromePath } = await import('../server/harness/registry')
+const { interactions } = await import('../server/workflow/interactions')
+const { validate } = await import('../server/config/loader')
+configure({ ...settings, defaultAdapter: 'mock', agentOverrides: {}, fallback: '' })
+
+function library() {
+  const s = { steps: initialSteps() }
+  setBranches(s, s.steps.first, [['book', '图书', '借阅']])
+  function page(id: string, title: string, actions: Selection['actions']): Selection {
+    const buttons = actions
+      .map((a) => '<button data-action="' + a.actionId + '" style="height:44px">' + a.label + '</button>')
+      .join('')
+    return {
+      id,
+      step: s.steps[id],
+      recipe: { layoutSkeleton: 'list', infoDimension: 'books', interactionModel: 'read' },
+      htmlFragment: '<div><span>' + title + '</span>' + buttons + '</div>',
+      actions,
+    }
+  }
+  return assemble(
+    '图书馆',
+    [
+      page('first', '还可借 3 本', [
+        { actionId: 'open', label: '借阅', kind: 'navigate', suggestedTargetTitle: '图书', stateDesc: '' },
+      ]),
+      page(
+        'book',
+        '待借阅',
+        ['确认', '笔记', '返回'].map((label, i) => ({
+          label,
+          actionId: 'k' + i,
+          stateDesc: label,
+          kind: 'inline-state',
+          suggestedTargetTitle: '',
+        })),
+      ),
+    ],
+    1,
+    false,
+  )
+}
+const plan: Behavior = {
+  initial: [
+    { key: 'remaining', value: '3' },
+    { key: 'stage', value: '待借阅' },
+    { key: 'note', value: '笔记' },
+  ],
+  events: [
+    {
+      button: 'p2b1',
+      feedback: '已借阅',
+      steps: [
+        { op: 'add', key: 'remaining', value: '-1', when: 'stage!=已借阅' },
+        { op: 'set', key: 'stage', value: '已借阅' },
+      ],
+    },
+    { button: 'p2b2', edit: 'note', feedback: '已记录', steps: [] },
+  ],
+  bindings: [
+    { target: 'p1t1', property: 'text', value: '还可借 {remaining} 本' },
+    { target: 'p2t1', property: 'text', value: '{stage}' },
+    { target: 'p2t3', property: 'text', value: '{note}' },
+  ],
+  tests: [
+    { name: '借阅后返回', clicks: ['p1b1', 'p2b1', 'p2b1', 'p2b3'], target: 'p1t1', contains: '2 本' },
+    {
+      name: '重新进入保留笔记',
+      clicks: ['p1b1', 'p2b2', 'p2b3', 'p1b1'],
+      input: '<i>第二章</i>',
+      target: 'p2t3',
+      contains: '<i>第二章</i>',
+    },
+  ],
+}
+test('对象字段隔离、提交幂等、编辑安全、撤销及重新打开', () => {
+  const state = session(validate('interactions', plan))
+  const fire = (steps: Behavior['events'][0]['steps']) => state.fire({ button: 'x', feedback: 'ok', steps })
+  state.fire(plan.events[0])
+  state.fire(plan.events[0])
+  assert.equal(state.format('{remaining}'), '2')
+  assert.equal(session(plan).format('{remaining}'), '3')
+  fire([
+    { op: 'set', key: 'sel', value: 'a' },
+    { op: 'set', key: 'title.a', value: '风' },
+    { op: 'set', key: 'title.b', value: '雨' },
+  ])
+  const edit = { ...plan.events[1], edit: 'title.{sel}' }
+  state.fire(edit, '{remaining}<b>雪</b>')
+  assert.equal(state.format('{title.{sel}}'), '{remaining}<b>雪</b>')
+  fire([{ op: 'cycle', key: 'sel', value: 'a|b' }])
+  assert.equal(state.format('{title.{sel}}'), '雨')
+  fire([{ op: 'undo', key: '_', value: '' }])
+  assert.equal(state.read(edit), '{remaining}<b>雪</b>')
+  assert.throws(
+    () =>
+      state.fire({
+        ...edit,
+        edit: undefined,
+        steps: [
+          { op: 'set', key: 'sel', value: 'b' },
+          { op: 'add', key: 'title.b', value: '9' },
+        ],
+      }),
+    /数值/,
+  )
+  assert.equal(state.format('{sel}'), 'a')
+  assert.throws(() => validate('interactions', { ...plan, script: 'x' }))
+})
+test('浏览器点击真实控件，原值不变时拒绝，反馈交给适配器重新生成', async (t) => {
+  if (!chromePath) return t.skip()
+  let rounds = 0
+  const offline = mock.run.bind(mock)
+  const spy = t.mock.method(mock, 'run', async (req: import('../server/harness/types').Request) => {
+    if (req.schema === 'interaction-review') {
+      assert.equal(req.images.length, 1)
+      return offline(req)
+    }
+    assert.equal(req.schema, 'interactions')
+    assert.match(req.instructions, /联动同步/)
+    const data = JSON.parse(req.prompt.split('素材 JSON\n').at(-1)!)
+    if (rounds++ === 0) {
+      const broken = structuredClone(plan)
+      broken.bindings[0].value = '还可借 3 本'
+      return broken
+    }
+    assert.match(data.repair.issue, /实际「还可借 3 本」/)
+    return plan
+  })
+  const result = await interactions(library(), '#166554', '图书馆自助借阅', true)
+  assert.equal(spy.mock.calls.length, 3)
+  assert.equal(result?.inspected, true)
+  assert.equal(result?.repairs, 1)
+  assert.equal(result?.verified.length, 2)
+})
+test('新草稿移除重复边框和嵌套面板，保留主按钮、单边线和独立图形', async (t) => {
+  if (!chromePath) return t.skip()
+  const b = await chromium.launch({ executablePath: chromePath })
+  try {
+    const p = await b.newPage({ viewport: { width: 375, height: 706 } })
+    const frame = 'border:1px solid grey;height:70px;width:210px'
+    await p.setContent(
+      '<main><div style="' +
+        frame +
+        '"><div style="' +
+        frame +
+        '">数量</div></div><div style="' +
+        frame +
+        '">标签</div><div style="' +
+        frame +
+        '">摘要</div><button style="' +
+        frame +
+        '">确认</button><div data-part="art" style="' +
+        frame +
+        '">插画</div><aside style="border-top:1px solid">分割</aside></main>',
+    )
+    const before = await p.evaluate(grouping, false)
+    assert.equal(before.nested, 1)
+    assert.equal(before.crowded, true)
+    await p.evaluate(grouping, true)
+    assert.equal((await p.evaluate(grouping, false)).changed, 0)
+    assert.deepEqual(
+      await p
+        .locator('button,[data-part],aside')
+        .evaluateAll((nodes) => nodes.map((el) => getComputedStyle(el).borderTopWidth)),
+      ['1px', '1px', '1px'],
+    )
+  } finally {
+    await b.close()
+  }
+})
+
+test('反馈修复使用上次数据，校对发现矛盾时必须修复并重新走查', async (t) => {
+  if (!chromePath) return t.skip()
+  let reviews = 0
+  const offline = mock.run.bind(mock)
+  const issue = '重复点击确认只扣一次'
+  t.mock.method(mock, 'run', async (req: import('../server/harness/types').Request) => {
+    if (req.schema === 'interaction-review') {
+      const { imageCode } = (await offline(req)) as { imageCode: string }
+      return { imageCode, problems: reviews++ ? [] : [{ row: 1, detail: '剩余数量有误' }] }
+    }
+    const data = JSON.parse(req.prompt.split('素材 JSON\n').at(-1)!)
+    assert.equal(data.revision.issue, issue)
+    if (!reviews) assert.deepEqual(data.revision.plan, plan)
+    else {
+      assert.deepEqual(data.repair.plan, plan)
+      assert.match(data.repair.issue, /剩余数量有误/)
+    }
+    return plan
+  })
+  const result = await interactions(library(), '#166554', '图书馆', true, { plan, issue })
+  assert.equal(result?.repairs, 1)
+  assert.equal(reviews, 2)
+})
+
+test('选中时复用同组单边线，不重画外框，不改变独立主操作', async (t) => {
+  if (!chromePath) return t.skip()
+  const code = await build({
+    entryPoints: ['studio/behavior.ts'],
+    bundle: true,
+    write: false,
+    format: 'iife',
+    globalName: 'actions',
+  })
+  const browser = await chromium.launch({ executablePath: chromePath })
+  try {
+    const page = await browser.newPage()
+    await page.setContent(
+      '<div><button data-action="a" style="border:none;border-left:3px solid green"><b style="color:green">A</b></button>' +
+        '<button data-action="b" style="border:none;border-left:3px solid transparent"><b>B</b></button></div>' +
+        '<button data-action="c" style="background:green;color:white">保存</button>' +
+        '<div data-part="fill" style="width:25%"></div><div data-part="value" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;width:100px">一段需要在确认前阅读完整的文字</div>',
+    )
+    await page.addScriptTag({ content: code.outputFiles[0].text })
+    const result = await page.evaluate(() => {
+      const { session, bindPage } = (window as any).actions
+      const plan = {
+        initial: [
+          { key: 'tab', value: 'a' },
+          { key: 'saved', value: '0' },
+          { key: 'total', value: '4' },
+        ],
+        events: [],
+        bindings: [
+          ...['tab=a', 'tab=b', 'saved=1'].map((value, i) => ({
+            target: 'p1b' + (i + 1),
+            property: 'active',
+            value,
+          })),
+          { target: 'p1s1', property: 'fraction', value: '{saved}/{total}' },
+        ],
+      }
+      const runtime = session(plan)
+      const draw = bindPage(document.body, 0, ['a', 'b', 'c'], plan, runtime)
+      draw()
+      const progress = document.querySelector<HTMLElement>('[data-part="fill"]')!
+      if (progress.style.width !== '0%') throw Error('初始进度没有归零')
+      if (document.querySelector<HTMLElement>('[data-part="value"]')!.style.whiteSpace !== 'normal')
+        throw Error('长文字未展开')
+      runtime.fire({ feedback: '', steps: [{ op: 'set', key: 'tab', value: 'b' }] })
+      draw()
+      runtime.fire({ feedback: '', steps: [{ op: 'add', key: 'saved', value: '1' }] })
+      draw()
+      if (String(progress.style.width) !== '25%') throw Error('进度未按总数更新')
+      runtime.fire({ feedback: '', steps: [{ op: 'set', key: 'saved', value: '0' }] })
+      draw()
+      return Array.from(document.querySelectorAll('button'), (el) => [
+        el.style.borderLeftColor,
+        el.style.boxShadow,
+        el.style.backgroundColor,
+        el.firstElementChild?.getAttribute('style'),
+      ])
+    })
+    assert.equal(result[0][0], 'transparent')
+    assert.deepEqual(result[1].slice(0, 2), ['green', ''])
+    assert.match(result[1][3]!, /green/)
+    assert.equal(result[2][2], 'green')
+  } finally {
+    await browser.close()
+  }
+})

@@ -1,0 +1,274 @@
+import type { Output } from '../shared/contracts'
+import { fitDetails } from './detail'
+
+export type Behavior = Output<'interactions'>
+export type EventRule = Behavior['events'][number]
+const indexes = new WeakMap<HTMLElement, { texts: Map<string, Text>; parts: Map<string, HTMLElement> }>()
+
+// Map inert text nodes and graphic layers. Both the planner
+// and player use this walk on the rendered, final (post-review) document.
+export function slots(body: HTMLElement, prefix: string) {
+  // Keep the original positions when an action clears text in an earlier field.
+  const cached = indexes.get(body)
+  if (cached) return cached
+  const texts = new Map<string, Text>()
+  const parts = new Map<string, HTMLElement>()
+  const it = body.ownerDocument.createTreeWalker(body, 4)
+  while (it.nextNode()) {
+    const n = it.currentNode as Text
+    if (n.data.trim() && !n.parentElement?.closest('svg,style,script'))
+      texts.set(prefix + 't' + (texts.size + 1), n)
+  }
+  // Some repeated illustrations only mark one of several instances. Expose
+  // unlabeled, text-free gradient layers too, with no business-specific selectors.
+  for (const el of body.querySelectorAll<HTMLElement>('[data-part],[style]')) {
+    if (
+      el.hasAttribute('data-part') ||
+      (!el.textContent?.trim() && el.style.backgroundImage.includes('gradient('))
+    )
+      parts.set(prefix + 's' + (parts.size + 1), el)
+  }
+  const index = { texts, parts }
+  indexes.set(body, index)
+  return index
+}
+
+export function buttonKey(page: number, index: number) {
+  return 'p' + (page + 1) + 'b' + (index + 1)
+}
+
+// The only expression is a key lookup, optionally scoped by another key.
+// Values (including user input) are never evaluated or reparsed as templates.
+export function session(plan: Behavior) {
+  let values = new Map(plan.initial.map((x) => [x.key, x.value]))
+  const history: Map<string, string>[] = []
+  const events = new Map(plan.events.map((e) => [e.button, e]))
+  const format = (s: string, state = values) => {
+    const stack = ['']
+    for (const c of s) {
+      if (c === '{') stack.push('')
+      else if (c === '}') {
+        const key = stack.pop()
+        if (!key || !stack.length) throw Error('变量格式不正确 ' + s)
+        const v = state.get(key)
+        if (v === undefined) throw Error('变量未初始化 ' + key)
+        stack[stack.length - 1] += v
+      } else stack[stack.length - 1] += c
+      if (stack.at(-1)!.length > 1200 || stack.length > 6) throw Error('联动值太长')
+    }
+    if (stack.length !== 1) throw Error('变量未闭合 ' + s)
+    return stack[0]
+  }
+  const matches = (s: string, state = values) => {
+    const m = /^(.+?)(!=|==|=)(.*)$/.exec(s)
+    if (!m) return ['1', 'true'].includes(format(s, state))
+    const key = format(m[1].trim(), state)
+    const actual = state.has(key) ? state.get(key) : key
+    return (actual === format(m[3].trim(), state)) !== (m[2] === '!=')
+  }
+  const editKey = (rule: EventRule) => (rule.edit ? format(rule.edit) : '')
+  function fire(rule: EventRule, input?: string) {
+    const next = new Map(values)
+    if (rule.edit) {
+      if (input === undefined) throw Error('请输入内容')
+      next.set(editKey(rule), input.slice(0, 120))
+    }
+    let previous = false
+    for (const step of rule.steps) {
+      if (step.when && !matches(step.when, next)) continue
+      if (step.op === 'undo') {
+        if (history.length) {
+          next.clear()
+          for (const [k, v] of history.at(-1)!) next.set(k, v)
+          previous = true
+        }
+        continue
+      }
+      const key = format(step.key, next),
+        value = format(step.value, next)
+      if (!key || key.length > 128 || (!next.has(key) && next.size >= 1024)) throw Error('状态键无效')
+      const was = next.get(key) ?? ''
+      if (step.op === 'add') {
+        const sum = Number(was) + Number(value)
+        if (!Number.isFinite(sum)) throw Error('数值无效 ' + key)
+        next.set(key, String(Number(sum.toFixed(5))))
+      } else if (step.op === 'cycle') {
+        const options = value.split('|')
+        next.set(key, options[(options.indexOf(was) + 1) % options.length])
+      } else next.set(key, value)
+    }
+    const message = format(rule.feedback, next)
+    if (previous) history.pop()
+    else if ([...next].some(([k, v]) => values.get(k) !== v)) {
+      history.push(values)
+      if (history.length > 60) history.shift()
+    }
+    values = next
+    return message
+  }
+  return { events, fire, format, matches, read: (rule: EventRule) => values.get(editKey(rule)) ?? '' }
+}
+
+type Runtime = ReturnType<typeof session>
+
+// Learn the selected and unselected treatments from the actual option group.
+// Only exchange emphasis, never a swatch, illustration, label or layout property.
+function optionStyles(plan: Behavior, controls: Map<string, HTMLElement>) {
+  const initial = session(plan)
+  const groups = new Map<Element, { el: HTMLElement; selected: boolean }[]>()
+  for (const r of plan.bindings) {
+    if (r.property !== 'active' || r.when) continue
+    const el = controls.get(r.target)
+    if (!el?.parentElement) continue
+    const group = groups.get(el.parentElement) ?? []
+    group.push({ el, selected: initial.matches(r.value) })
+    groups.set(el.parentElement, group)
+  }
+  const treatments = new Map<HTMLElement, (on: boolean) => void>()
+  for (const group of groups.values()) {
+    const selected = group.filter((o) => o.selected)
+    const normal = group.find((o) => !o.selected)
+    if (selected.length !== 1 || !normal) continue
+    const props = [
+      'color',
+      'fontWeight',
+      'backgroundColor',
+      'borderTopColor',
+      'borderRightColor',
+      'borderBottomColor',
+      'borderLeftColor',
+      'boxShadow',
+    ] as const
+    const tree = (el: HTMLElement) => [el, ...el.querySelectorAll<HTMLElement>('span,b,strong,small,i')]
+    const before = tree(normal.el),
+      after = tree(selected[0].el)
+    const changes = before.flatMap((e, i) => {
+      if (e.tagName !== after[i]?.tagName) return []
+      return props.flatMap((prop) => {
+        if (i && prop !== 'color' && prop !== 'fontWeight') return []
+        const a = e.style[prop],
+          b = after[i].style[prop]
+        return a === b ? [] : [{ i, prop, a, b }]
+      })
+    })
+    if (!changes.some((c) => c.i === 0)) continue
+    for (const { el } of group) {
+      const nodes = tree(el)
+      treatments.set(el, (on) => {
+        for (const { i, prop, a, b } of changes)
+          if (nodes[i]?.tagName === before[i].tagName) nodes[i].style[prop] = on ? b : a
+      })
+    }
+  }
+  return treatments
+}
+
+export function bindPage(
+  body: HTMLElement,
+  page: number,
+  actionIds: string[],
+  plan: Behavior,
+  runtime: Runtime,
+) {
+  const prefix = 'p' + (page + 1)
+  const { texts, parts } = slots(body, prefix)
+  const controls = new Map<string, HTMLElement>()
+  for (const b of body.querySelectorAll<HTMLElement>('button[data-action]')) {
+    const i = actionIds.indexOf(b.dataset.action!)
+    if (i >= 0) controls.set(buttonKey(page, i), b)
+  }
+  const original = new Map([...texts].map(([key, t]) => [key, t.data]))
+  const options = optionStyles(plan, controls)
+  const initial = session(plan)
+  const styles = new Map<HTMLElement, string>()
+  const rules = plan.bindings.filter(
+    (r) => r.target.startsWith(prefix) && /[tsb]/.test(r.target[prefix.length]),
+  )
+  const changed = new Set<HTMLElement>()
+  return () => {
+    for (const [key, t] of texts) t.data = original.get(key)!
+    for (const el of changed) {
+      el.style.cssText = styles.get(el)!
+      el.removeAttribute('aria-pressed')
+      if (el.tagName === 'BUTTON') (el as HTMLButtonElement).disabled = false
+    }
+    const { format, matches } = runtime
+    for (const r of rules) {
+      if (r.when && !matches(r.when)) continue
+      const t = texts.get(r.target)
+      if (r.property === 'text') {
+        if (!t) throw Error('缺少文字 ' + r.target)
+        t.data = format(r.value)
+        continue
+      }
+      const el = controls.get(r.target) || parts.get(r.target) || t?.parentElement
+      if (!el) throw Error('缺少控件 ' + r.target)
+      if (!styles.has(el)) styles.set(el, el.style.cssText)
+      changed.add(el)
+      if (r.property === 'active') {
+        const on = matches(r.value)
+        el.setAttribute('aria-pressed', String(on))
+        const apply = options.get(el)
+        if (apply) {
+          apply(on)
+          continue
+        }
+        // A standalone toggle may be the primary action. Keep its original
+        // contrast and visual weight until the user actually changes it.
+        if (!r.when && on === initial.matches(r.value)) continue
+        const color = body.style.getPropertyValue('--pf-active') || 'currentColor'
+        el.style.backgroundColor = on ? 'color-mix(in srgb, ' + color + ' 12%, white)' : 'transparent'
+        el.style.color = on ? color : getComputedStyle(el.parentElement!).color
+        el.style.borderColor = on ? color : 'transparent'
+        el.style.boxShadow = on ? 'inset 0 -2px ' + color : 'none'
+      } else if (r.property === 'disabled') {
+        const disabled = matches(r.value)
+        ;(el as HTMLButtonElement).disabled = disabled
+        if (disabled) el.style.opacity = '0.55'
+      } else if (r.property === 'visible') {
+        if (!matches(r.value)) el.style.display = 'none'
+      } else if (r.property === 'tint') {
+        const c = format(r.value)
+        if (!c) continue
+        if (!/^#[a-f\d]{6}$/i.test(c)) throw Error('无效色值 ' + r.target)
+        if (!el.style.backgroundImage.includes('gradient(')) {
+          el.style.backgroundColor = c
+        } else {
+          // Preserve the artwork's original geometry, light and shade.
+          const gradient = el.style.backgroundImage
+          const stops = [...gradient.matchAll(/rgb\((\d+), (\d+), (\d+)\)/g)]
+          const lights = stops.map(
+            (s) => 0.2126 * Number(s[1]) + 0.7152 * Number(s[2]) + 0.0722 * Number(s[3]),
+          )
+          const mean = lights.reduce((a, b) => a + b, 0) / lights.length
+          let i = 0
+          const result = gradient.replace(/rgb\(\d+, \d+, \d+\)/g, () => {
+            const delta = lights[i++] - mean
+            return (
+              'color-mix(in srgb,' +
+              c +
+              ' ' +
+              Math.max(20, 100 - Math.abs(delta) * 0.85) +
+              '%,' +
+              (delta < 0 ? 'black' : 'white') +
+              ')'
+            )
+          })
+          if (stops.length) el.style.backgroundImage = result
+          else el.style.backgroundColor = c
+        }
+      } else if (r.property === 'fraction') {
+        const [part, total = '1', extra] = format(r.value).split('/')
+        const fraction = Number(part) / Number(total)
+        if (!part.trim() || !(Number(total) > 0) || extra !== undefined || !Number.isFinite(fraction))
+          throw Error('无效进度 ' + r.target)
+        el.style.width = Math.max(0, Math.min(1, fraction)) * 100 + '%'
+      } else if (r.property === 'scale') {
+        const scale = Number(format(r.value))
+        if (!Number.isFinite(scale)) throw Error('无效尺寸 ' + r.target)
+        el.style.scale = Math.min(1.6, Math.max(0.35, scale)) + ' 1'
+      }
+    }
+    fitDetails(body)
+  }
+}

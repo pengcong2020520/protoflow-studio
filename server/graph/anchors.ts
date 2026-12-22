@@ -1,4 +1,5 @@
 import { readability } from './readability'
+import { grouping } from './grouping'
 import { refineContrast } from '../../shared/contrast'
 import type { FrameLayout } from '../../shared/project'
 import { chromium } from 'playwright'
@@ -170,12 +171,18 @@ export async function anchors(
     await page.route('**/*', (r) => r.abort())
     for (const n of nodes) {
       await page.setContent(frameDoc(clean(n.htmlFragment)), { timeout: 5000 })
+      const flattened = onIssues && (await page.evaluate(grouping, true)).changed
       const { html, positions, geometry } = await page.evaluate(measureFrame)
       let rendered = html
       if (onIssues) {
-        if (await page.evaluate(refineContrast, null))
+        if ((await page.evaluate(refineContrast, null)) || flattened)
           rendered = await page.evaluate(() => document.body.innerHTML)
-        onIssues(await page.evaluate(readability))
+        const groups = await page.evaluate(grouping, false)
+        const issues = await page.evaluate(readability)
+        if (groups.nested || groups.crowded) {
+          issues.problems.unshift('内容区存在嵌套面板或过多带框分组，请使用留白、对齐和单侧分隔线')
+        }
+        onIssues(issues)
       }
       measured.push(geometry)
       if (rendered) n.htmlFragment = clean(rendered)

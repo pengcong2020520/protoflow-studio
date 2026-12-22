@@ -6,6 +6,8 @@ export const mock: HarnessAdapter = {
     return { available: true, authenticated: true, detail: '离线示例 · 固定数据' }
   },
   async run(req) {
+    if (req.schema === 'interaction-review')
+      return { imageCode: basename(req.images[0], '.png'), problems: [] }
     if (req.schema === 'panorama-review') return { imageCode: basename(req.images[0], '.png'), changes: [] }
     if (req.schema === 'studio-preferences') {
       const input = JSON.parse(req.prompt.split('素材 JSON\n').at(-1)!)

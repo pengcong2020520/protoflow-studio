@@ -1051,3 +1051,59 @@ dialog.prototype-player::backdrop {
     padding: 0;
   }
 }
+.prototype-player form.player-edit {
+  position: absolute;
+  inset: auto 12px 12px;
+  padding: 18px;
+  background: #fff;
+  border-radius: 16px;
+  box-shadow: 0 0 0 100vh #11211c65;
+}
+.player-edit textarea {
+  display: block;
+  width: 100%;
+  min-height: 100px;
+  padding: 10px;
+  font: inherit;
+  font-size: 16px;
+  margin: 12px 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  resize: vertical;
+}
+.player-edit div {
+  display: flex;
+  gap: 10px;
+  justify-content: flex-end;
+}
+.prototype-player .player-edit button {
+  width: 80px;
+}
+.fix-flow {
+  margin-top: 20px;
+  line-height: 1.55;
+  font-size: 14px;
+}
+.fix-flow summary {
+  color: var(--accent);
+  cursor: pointer;
+  font-weight: 600;
+}
+.fix-flow label,
+.fix-flow textarea {
+  display: block;
+  margin-top: 10px;
+  width: 100%;
+}
+.fix-flow textarea {
+  font: inherit;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  resize: vertical;
+}
+.fix-flow small {
+  display: block;
+  color: var(--second);
+  margin-top: 6px;
+}

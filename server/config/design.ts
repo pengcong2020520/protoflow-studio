@@ -5,6 +5,8 @@ export const designSkill = 'cleverless-prototype-design'
 // A reviewer sees the rendered result without the designer's rationale. A copy
 // check must never turn into a redesign, or a preference pick into a new layout.
 const phases = {
+  interactions: ['操作连续', '跨页事实'],
+  'interaction-review': ['操作连续', '跨页事实'],
   'visual-recipes': ['视觉方向', '绘制细节'],
   recipes: ['视觉方向', '操作连续'],
   variant: ['视觉方向', '绘制细节', '操作连续'],
