@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { session, type Behavior } from '../studio/behavior'
+import { session, progressRatio, type Behavior } from '../studio/behavior'
 import { assemble, type Selection } from '../studio/panorama'
 import { initialSteps, setBranches } from '../studio/flow'
 import { mock } from '../server/harness/mock.adapter'
@@ -89,6 +89,23 @@ const plan: Behavior = {
     },
   ],
 }
+test('进度百分比和图形共用实时分母，增量替换旧文字时不保留静态数字', () => {
+  assert.equal(Math.round(progressRatio('5/8') * 100), 63)
+  assert.equal(Math.round(progressRatio('5/9') * 100), 56)
+  assert.equal(progressRatio('0/3'), 0)
+  assert.equal(progressRatio('8/3'), 1)
+  for (const s of ['3/0', '/9', '-1/Infinity', '1/3/7', 'a/b']) assert.throws(() => progressRatio(s))
+  const updated = revisePlan(plan, {
+    initial: [],
+    events: [],
+    bindings: [{ target: 'p1t1', property: 'fraction', value: '{remaining}/5' }],
+    tests: plan.tests,
+  })
+  assert.deepEqual(
+    updated.bindings.filter((b) => b.target === 'p1t1'),
+    [{ target: 'p1t1', property: 'fraction', value: '{remaining}/5' }],
+  )
+})
 test('对象字段隔离、提交幂等、编辑安全、撤销及重新打开', () => {
   const state = session(validate('interactions', plan))
   const fire = (steps: Behavior['events'][0]['steps']) => state.fire({ button: 'x', feedback: 'ok', steps })

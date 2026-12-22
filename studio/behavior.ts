@@ -38,6 +38,21 @@ export function buttonKey(page: number, index: number) {
   return 'p' + (page + 1) + 'b' + (index + 1)
 }
 
+// One formula for the bar and its numeric label, even if a denominator changes.
+export function progressRatio(value: string) {
+  const [part, total = '1', extra] = value.split('/')
+  const fraction = Number(part) / Number(total)
+  if (
+    !part.trim() ||
+    !(Number(total) > 0) ||
+    !Number.isFinite(Number(total)) ||
+    extra !== undefined ||
+    !Number.isFinite(fraction)
+  )
+    throw Error('无效进度')
+  return Math.max(0, Math.min(1, fraction))
+}
+
 // The only expression is a key lookup, optionally scoped by another key.
 // Values (including user input) are never evaluated or reparsed as templates.
 export function session(plan: Behavior) {
@@ -198,6 +213,10 @@ export function bindPage(
     for (const r of rules) {
       if (r.when && !matches(r.when)) continue
       const t = texts.get(r.target)
+      if (r.property === 'fraction' && t) {
+        t.data = Math.round(progressRatio(format(r.value)) * 100) + '%'
+        continue
+      }
       if (r.property === 'text') {
         if (!t) throw Error('缺少文字 ' + r.target)
         t.data = format(r.value)
@@ -266,11 +285,7 @@ export function bindPage(
           else el.style.backgroundColor = c
         }
       } else if (r.property === 'fraction') {
-        const [part, total = '1', extra] = format(r.value).split('/')
-        const fraction = Number(part) / Number(total)
-        if (!part.trim() || !(Number(total) > 0) || extra !== undefined || !Number.isFinite(fraction))
-          throw Error('无效进度 ' + r.target)
-        el.style.width = Math.max(0, Math.min(1, fraction)) * 100 + '%'
+        el.style.width = progressRatio(format(r.value)) * 100 + '%'
       } else if (r.property === 'scale') {
         const scale = Number(format(r.value))
         if (!Number.isFinite(scale)) throw Error('无效尺寸 ' + r.target)

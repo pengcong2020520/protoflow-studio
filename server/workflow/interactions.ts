@@ -13,7 +13,7 @@ import type { Graph } from '../../shared/contracts'
 import { buttonKey, type Behavior, type slots } from '../../studio/behavior'
 
 const task = `按提供的页面设计一份可运行的原型交互数据。整个项目共用同一组对象和状态。只产生 JSON 数据，不写代码。所有字符串均为纯文本。
-进度条的填充部分使用 property=fraction，value 可写 {done}/{total}，零进度时不要混用当前序号。列表数量多于可见行时，必须允许通过筛选、翻页或处理后轮换访问所有记录。操作记录后，上下游所有摘要不得再将该项当作待办。
+进度条填充部件和纯百分比文字均用 property=fraction，value 写 {done}/{total}，部件设宽度，文字自动显示四舍五入的整数百分比，总数可变时同步更新分母，禁止查固定百分比表。零进度不要混用当前序号。列表数量多于可见行时，必须允许通过筛选、翻页或处理后轮换访问所有记录。操作记录后，上下游所有摘要不得再将该项当作待办。
 区分浏览、编辑草稿、确认应用、保存四种状态。只浏览其他选项再返回，不得覆盖之前确认的结果。源数据和变换后结果若不同，要绑定正确的阶段数据并用短文字区分。进度达到目标或超过时，更新引导方向。变长的状态请用短文案，不挤压标题。若提供 revision，是用户在上版实测后提出的问题，逐项修复并新增覆盖问题的测试，保留其余已有效的功能。
 所有示例对象切换时，不只改标题，要同步更新其所有可见上下文字段，草稿、进度及反馈。提交动作要有防止重复计数的条件。返回保留结果。操作引起外观变化时，给该对象每个相关图层逐一绑定 tint 或 scale；parts 给出名称、左上坐标、宽高和初始渐变。相同名称也可能是不同部件。重点检查同屏多视图、跨页预览及归档缩略图，避免只改文字或单层。未执行操作不得显示已完成。
 pages 中 p1 是首屏。buttons 的 to 不是空字符串时是自动跳转或返回，不写 events。其余每一个按钮都必须有且仅有一个 event，button 使用完整编号 p1b1 之类。texts 是可绑定的文字位置 p1t1 等（包括按钮内的文字）。parts 是可变化的图形部件。
@@ -129,7 +129,7 @@ export function checkPlan(pages: Screen[], plan: Behavior) {
   check(!pending.size, '缺少操作 ' + [...pending].join(','))
   for (const b of plan.bindings) {
     const type =
-      b.property === 'text'
+      b.property === 'text' || (b.property === 'fraction' && texts.has(b.target))
         ? texts
         : b.property === 'active' || b.property === 'disabled'
           ? indexes
@@ -154,7 +154,9 @@ export function checkPlan(pages: Screen[], plan: Behavior) {
     check(
       last &&
         Object.hasOwn(here.texts, test.target) &&
-        plan.bindings.some((b) => b.target === test.target && b.property === 'text'),
+        plan.bindings.some(
+          (b) => b.target === test.target && (b.property === 'text' || b.property === 'fraction'),
+        ),
       '测试缺少变更或终点文字绑定 ' + test.target,
     )
     if (last !== here.id) cross = true
@@ -298,7 +300,11 @@ export function revisePlan(base: Behavior, patch: Behavior): Behavior {
   return validate('interactions', {
     initial: merge(base.initial, patch.initial, (v) => v.key),
     events: merge(base.events, patch.events, (v) => v.button),
-    bindings: merge(base.bindings, patch.bindings, (v) => v.target + '-' + v.property),
+    bindings: merge(
+      base.bindings,
+      patch.bindings,
+      (v) => v.target + '-' + (v.property === 'fraction' && /^p\d+t/.test(v.target) ? 'text' : v.property),
+    ),
     tests: merge(base.tests, patch.tests, (v) => v.name).slice(-12),
   })
 }
