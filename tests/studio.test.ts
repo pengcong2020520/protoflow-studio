@@ -2,9 +2,20 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { delimiter, join } from 'node:path'
 import type { AddressInfo } from 'node:net'
-import { clearConnection, connectEngine, scanLocal, settings, run } from '../server/harness/registry'
+import {
+  clearConnection,
+  connectEngine,
+  scanLocal,
+  settings,
+  run,
+  upgradeSettings,
+} from '../server/harness/registry'
 import { customEndpoint } from '../server/harness/compatible'
+import { cliFailure, LocalCli, openCodeText } from '../server/harness/local-cli'
 import { validateDecisions } from '../server/studio'
 
 test('偏好提议每页只选一版，禁止越界、漏选或替换未授权页面', async () => {
@@ -130,11 +141,95 @@ test('根据实际首屏入口去重，排除页内动作、返回以及祖先�
   )
   assert.equal(matchStyle([sampleLooks[1]], sampleLooks), 1)
 })
-import { cliFailure } from '../server/harness/local-cli'
+test('OpenCode 使用隔离目录、禁用工具并通过 stdin 和附件传入设计请求', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'protoflow-opencode-test-'))
+  const original = process.env.PATH
+  t.after(() => {
+    if (original === undefined) delete process.env.PATH
+    else process.env.PATH = original
+    rmSync(dir, { recursive: true, force: true })
+  })
+  const images = ['one.png', 'two.png'].map((name) => {
+    writeFileSync(join(dir, name), name)
+    return join(dir, name)
+  })
+  writeFileSync(
+    join(dir, 'opencode'),
+    `#!/usr/bin/env node
+const fs = require('node:fs')
+const path = require('node:path')
+const assert = require('node:assert/strict')
+const args = process.argv.slice(2)
+assert.equal(args[0], 'run')
+assert.ok(args.includes('--pure') && !args.includes('--auto'))
+assert.equal(args[args.indexOf('--format') + 1], 'json')
+assert.equal(JSON.parse(process.env.OPENCODE_CONFIG_CONTENT).agent.protoflow.permission['*'], 'deny')
+assert.equal(fs.realpathSync(process.env.PWD), process.cwd())
+const files = args.filter((arg, i) => args[i - 1] === '--file')
+assert.deepEqual(files, ['ref0.png', 'ref1.png'])
+assert.deepEqual(files.map(f => fs.readFileSync(path.join(process.env.PWD, f), 'utf8')), ['one.png', 'two.png'])
+assert.match(fs.readFileSync(0, 'utf8'), /check-screenshots/)
+console.log(JSON.stringify({type:'text',part:{text:JSON.stringify({status:'ready'})}}))
+`,
+    { mode: 0o700 },
+  )
+  process.env.PATH = dir + delimiter + original
+  const result = await new LocalCli('opencode-cli').run({
+    agentId: 'intake-analyst',
+    schema: 'probe',
+    prompt: 'check-screenshots',
+    instructions: 'test',
+    images,
+    settings,
+    step: () => {},
+  })
+  assert.equal(result, '{"status":"ready"}')
+})
+test('扫描列出 OpenCode 和 agy，旧设置中的 Gemini CLI 在读取时迁移至 agy', async () => {
+  const { engines } = await scanLocal()
+  assert.ok('opencode-cli' in engines && 'agy-cli' in engines)
+  assert.ok(!('gemini-cli' in engines))
+  const saved = {
+    ...settings,
+    defaultAdapter: 'gemini-cli',
+    fallback: 'opencode-cli',
+    agentOverrides: { a: 'gemini-cli', b: 'codex-cli' },
+  } as const
+  assert.deepEqual(upgradeSettings(saved), {
+    ...saved,
+    defaultAdapter: 'agy-cli',
+    agentOverrides: { a: 'agy-cli', b: 'codex-cli' },
+  })
+  assert.equal(upgradeSettings({ ...settings, fallback: 'gemini-cli' }).fallback, 'agy-cli')
+  assert.equal(upgradeSettings({ ...settings, fallback: '' }).fallback, '')
+})
+test('OpenCode 只合并文本事件，忽略推理、工具和步骤元数据', () => {
+  const output = [
+    { type: 'step_start' },
+    { type: 'reasoning', part: { text: 'ignore' } },
+    { type: 'tool_use', part: { text: 'ignore' } },
+    { type: 'text', part: { text: '{"status":"' } },
+    { type: 'text', part: { text: 'ready"}' } },
+    { type: 'step_finish', part: { reason: 'stop' } },
+  ]
+  assert.equal(openCodeText(output.map((e) => JSON.stringify(e)).join('\r\n') + '\n'), '{"status":"ready"}')
+})
+test('OpenCode 失败或截断时拒绝部分结果，错误信息不泄漏上游原文', () => {
+  const partial = '{"type":"text","part":{"text":"{}"}}\n'
+  assert.throws(() => openCodeText('{"type":"step_start"}'), /未返回/)
+  assert.throws(() => openCodeText(partial + '{"type":"step_finish","part":{"reason":"length"}}'), /截断/)
+  assert.throws(() => openCodeText('invalid private-value'), /未响应/)
+  const error = JSON.stringify({ type: 'error', error: { data: { message: '403 private-value' } } })
+  assert.throws(
+    () => openCodeText(partial + error),
+    (e: Error) => e.message.includes('403') && !e.message.includes('private-value'),
+  )
+})
 test('连接失败提示区分服务拒绝、登录和额度问题，不返回上游响应', () => {
   const detail = cliFailure('pi', 'API Error 403 do-not-display')
   assert.match(detail, /403/)
   assert(!detail.includes('do-not-display'))
   assert.match(cliFailure('claude', '401'), /登录/)
   assert.match(cliFailure('kimi', 'rate limit'), /429/)
+  assert.match(cliFailure('opencode', 'Free usage limit reached. private-value'), /额度已用尽/)
 })

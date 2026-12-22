@@ -23,7 +23,7 @@ const engines: Record<Adapter, HarnessAdapter> = {
   'agy-cli': new Cli('agy'),
   'codex-cli': new Cli('codex'),
   'pi-sdk': pi,
-  'gemini-cli': new LocalCli('gemini-cli'),
+  'opencode-cli': new LocalCli('opencode-cli'),
   'claude-cli': new LocalCli('claude-cli'),
   'kimi-cli': new LocalCli('kimi-cli'),
   'pi-cli': new LocalCli('pi-cli'),
@@ -31,13 +31,33 @@ const engines: Record<Adapter, HarnessAdapter> = {
   mock,
 }
 const path = local + '/settings.json'
-export let settings = read<Settings>(path, {
-  defaultAdapter: 'agy-cli',
-  piProvider: 'openai-codex',
-  piModel: catalog['openai-codex'][0],
-  agentOverrides: {},
-  fallback: '',
-})
+type SavedAdapter = Adapter | 'gemini-cli'
+type SavedSettings = Pick<Settings, 'piProvider' | 'piModel'> & {
+  defaultAdapter: SavedAdapter
+  fallback: SavedAdapter | ''
+  agentOverrides: Record<string, SavedAdapter>
+}
+// Only translate old IDs when loading persisted settings. New connections must use a registered ID.
+export function upgradeSettings(input: SavedSettings): Settings {
+  const resolve = (id: SavedAdapter): Adapter => (id === 'gemini-cli' ? 'agy-cli' : id)
+  return {
+    ...input,
+    defaultAdapter: resolve(input.defaultAdapter),
+    fallback: input.fallback && resolve(input.fallback),
+    agentOverrides: Object.fromEntries(
+      Object.entries(input.agentOverrides).map(([agent, id]) => [agent, resolve(id)]),
+    ),
+  }
+}
+export let settings = upgradeSettings(
+  read<SavedSettings>(path, {
+    defaultAdapter: 'agy-cli',
+    piProvider: 'openai-codex',
+    piModel: catalog['openai-codex'][0],
+    agentOverrides: {},
+    fallback: '',
+  }),
+)
 export function configure(s: Settings) {
   check(
     Object.keys(s).every((k) =>

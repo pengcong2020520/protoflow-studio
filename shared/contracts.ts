@@ -116,7 +116,7 @@ export type Adapter =
   | 'pi-sdk'
   | 'codex-cli'
   | 'mock'
-  | 'gemini-cli'
+  | 'opencode-cli'
   | 'claude-cli'
   | 'kimi-cli'
   | 'pi-cli'

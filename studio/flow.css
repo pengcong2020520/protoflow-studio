@@ -371,9 +371,9 @@ dialog.engine-pane {
   background: #faeee6;
   color: #ae5d30;
 }
-.n-gemini-cli {
-  color: #4664c3;
-  background: #edefef;
+.n-opencode-cli {
+  color: #25272c;
+  background: #edeef0;
 }
 .n-pi-cli {
   color: #6e479c;

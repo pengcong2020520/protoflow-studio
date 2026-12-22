@@ -7,7 +7,7 @@ export const names = {
   'pi-sdk': 'Pi SDK',
   'codex-cli': 'Codex CLI',
   mock: '离线示例',
-  'gemini-cli': 'Gemini CLI',
+  'opencode-cli': 'OpenCode',
   'claude-cli': 'Claude Code',
   'kimi-cli': 'Kimi Code',
   'pi-cli': 'Pi CLI',

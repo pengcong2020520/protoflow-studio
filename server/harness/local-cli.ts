@@ -1,4 +1,4 @@
-import { executable } from './discovery'
+import { executable, localBins as bins } from './discovery'
 import { execFile } from 'node:child_process'
 import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -9,9 +9,12 @@ import { check } from '../config/loader'
 import type { HarnessAdapter, Request } from './types'
 
 const execute = promisify(execFile)
+const usageLimit = /\busage limit (?:reached|exceeded)\b|\binsufficient_quota\b/i
 // Provider output can include credentials, account names and private endpoint
 // URLs. Only expose a small set of actionable failure categories.
 export function cliFailure(bin: string, output: string) {
+  if (bin === 'opencode' && usageLimit.test(output))
+    return 'OpenCode 模型额度已用尽（429），请在 OpenCode 中切换模型或等待额度恢复'
   if (/\b403\b|access den(?:ied|y)|forbidden/i.test(output))
     return bin + ' 服务拒绝访问（403），请检查该 CLI 的账号权限和服务地址'
   if (/\b401\b|not logged in|unauthori[sz]ed|authentication required/i.test(output))
@@ -19,7 +22,43 @@ export function cliFailure(bin: string, output: string) {
   if (/quota|429|rate.limit/i.test(output)) return '429 引擎额度不足或请求过快'
   return bin + ' 未响应，请检查登录、版本与网络'
 }
-const bins = { 'gemini-cli': 'gemini', 'claude-cli': 'claude', 'kimi-cli': 'kimi', 'pi-cli': 'pi' } as const
+// OpenCode can emit a failure event even if the process exits successfully.
+// Only completed text parts belong in the JSON schema validator.
+export function openCodeText(output: string) {
+  const parts: string[] = []
+  for (const line of output.split(/\r?\n/)) {
+    if (!line.trim()) continue
+    let event
+    try {
+      event = JSON.parse(line)
+    } catch {
+      throw Error(cliFailure('opencode', line))
+    }
+    if (event?.type === 'error') throw Error(cliFailure('opencode', line))
+    if (event?.type === 'step_finish' && event.part?.reason === 'length')
+      throw Error('OpenCode 回复过长，内容被截断')
+    if (event?.type === 'text' && typeof event.part?.text === 'string') parts.push(event.part.text)
+  }
+  const text = parts.join('').trim()
+  check(text, 'OpenCode 未返回设计内容，请检查默认模型')
+  return text
+}
+
+function openCodeEnv(cwd: string) {
+  const permission = { '*': 'deny' }
+  return {
+    ...process.env,
+    // OpenCode resolves attachments relative to PWD, even when execFile sets cwd.
+    PWD: cwd,
+    OPENCODE_DISABLE_AUTOUPDATE: 'true',
+    OPENCODE_PERMISSION: JSON.stringify(permission),
+    OPENCODE_CONFIG_CONTENT: JSON.stringify({
+      permission,
+      share: 'disabled',
+      agent: { protoflow: { mode: 'primary', permission } },
+    }),
+  }
+}
 export class LocalCli implements HarnessAdapter {
   constructor(readonly id: keyof typeof bins) {}
   async doctor() {
@@ -89,15 +128,20 @@ export class LocalCli implements HarnessAdapter {
             input += ' \n只允许读取以下图片 ' + files.join(' ')
           }
           break
-        case 'gemini':
-          writeFileSync(join(cwd, 'policy.toml'), '[[rule]]\ndecision = "deny"\npriority = 999\n')
+        case 'opencode':
           args = [
-            '--policy',
-            join(cwd, 'policy.toml'),
-            '--output-format',
+            'run',
+            '--pure',
+            '--print-logs',
+            '--log-level',
+            'ERROR',
+            '--agent',
+            'protoflow',
+            '--format',
             'json',
-            '-p',
-            files.length ? files.map((f) => '@' + f).join(' ') : '请按输入的契约回复。',
+            '--title',
+            'ProtoFlow Studio',
+            ...files.flatMap((f) => ['--file', f]),
           ]
           break
         case 'kimi':
@@ -132,26 +176,45 @@ export class LocalCli implements HarnessAdapter {
           break
       }
       const result = await new Promise<string>((resolve, reject) => {
+        let quotaReached = false
         const child = execFile(
           executable(bin) ?? bin,
           args,
-          { cwd, timeout: req.schema === 'probe' ? 60000 : 300000, maxBuffer: 4 * 1024 * 1024 },
+          {
+            cwd,
+            env: bin === 'opencode' ? openCodeEnv(cwd) : process.env,
+            timeout: req.schema === 'probe' ? 60000 : 300000,
+            maxBuffer: 4 * 1024 * 1024,
+          },
           (error, out, err) => {
-            if (error) return reject(Error(cliFailure(bin, err + '\n' + out)))
+            if (error || quotaReached) return reject(Error(cliFailure(bin, err + '\n' + out)))
             resolve(out)
           },
         )
+        // OpenCode retries an exhausted free plan internally, often past the probe timeout.
+        // Stop on a definitive quota error. Never relay provider logs to the browser.
+        if (bin === 'opencode') {
+          let tail = ''
+          child.stderr?.setEncoding('utf8').on('data', (chunk) => {
+            if (!quotaReached && usageLimit.test(tail + chunk)) {
+              quotaReached = true
+              child.kill()
+            }
+            tail = chunk.slice(-64)
+          })
+        }
         child.stdin?.on('error', () => {})
         child.stdin?.end(input + '\n')
       })
       if (bin === 'pi' || bin === 'kimi') return result
+      if (bin === 'opencode') return openCodeText(result)
       let record
       try {
         record = JSON.parse(result)
       } catch {
         throw Error(bin + ' 未返回 JSON')
       }
-      const value = bin === 'claude' ? record.result : record.response
+      const value = record.result
       check(!record.is_error && value, cliFailure(bin, result))
       return value
     } finally {

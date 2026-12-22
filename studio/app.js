@@ -1260,11 +1260,19 @@ const names = {
   'agy-cli': 'agy CLI',
   'codex-cli': 'Codex',
   'claude-cli': 'Claude Code',
-  'gemini-cli': 'Gemini CLI',
+  'opencode-cli': 'OpenCode',
   'kimi-cli': 'Kimi Code',
   'pi-cli': 'Pi CLI',
   'pi-sdk': 'Pi SDK',
   compatible: '自定义 API',
+}
+const engineIcons = {
+  'agy-cli': 'Sparkles',
+  'codex-cli': 'CodeXml',
+  'claude-cli': 'Orbit',
+  'opencode-cli': 'SquareTerminal',
+  'kimi-cli': 'Shapes',
+  'pi-cli': 'Command',
 }
 function engineView(tab = 'agents', loading = false, error = '') {
   const current = engines?.settings.defaultAdapter
@@ -1273,7 +1281,7 @@ function engineView(tab = 'agents', loading = false, error = '') {
     .map(([id, name]) => {
       const d = engines?.engines[id],
         active = d?.authenticated && id === current
-      return `<div class="adapter"><div class="agent-mark n-${id}">${i(id === 'gemini-cli' ? 'Sparkles' : id === 'claude-cli' ? 'Orbit' : id === 'pi-cli' ? 'Command' : id === 'codex-cli' ? 'CodeXml' : id === 'kimi-cli' ? 'Shapes' : 'TriangleAlert', 18)}</div>
+      return `<div class="adapter"><div class="agent-mark n-${id}">${i(engineIcons[id], 18)}</div>
        <span><b>${name}</b><small>${loading ? '检查中…' : !network ? '离线文件' : d?.authenticated ? '已验证' : d?.available ? recentErrors[id] || '已安装，待验证' : d?.detail || '未扫描'}</small></span><span class="grow"></span>
        ${active ? '<span class="connected">' + i('CircleCheck', 15) + '使用中</span>' : btn('connect:' + id, loading ? '扫描中' : d?.available ? '验证并连接' : '未检测到', 'outline', !d?.available || loading ? 'disabled' : '')}</div>`
     })
@@ -1330,7 +1338,11 @@ async function connect(id, config) {
     flash('已验证并切换到 ' + prefs.engine)
   } catch (err) {
     if (id !== 'compatible') {
-      recentErrors[id] = err.message.includes('403') ? '服务拒绝访问（403）' : '验证未通过'
+      recentErrors[id] = err.message.includes('403')
+        ? '服务拒绝访问（403）'
+        : err.message.includes('额度已用尽')
+          ? '模型额度已用尽'
+          : '验证未通过'
     }
     if (status.isConnected) {
       const row = $('.engine-pane [data-act="connect:' + id + '"]')?.closest('.adapter')
