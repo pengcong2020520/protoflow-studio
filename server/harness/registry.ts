@@ -1,3 +1,4 @@
+import { localTools } from './discovery'
 import { existsSync } from 'node:fs'
 import { chromium } from 'playwright'
 import type { Adapter, Doctor, Schema, Settings, Status } from '../../shared/contracts'
@@ -6,11 +7,27 @@ import type { HarnessAdapter } from './types'
 import { catalog, oauthState } from './pi-oauth-manager'
 import { pi } from './pi-sdk.adapter'
 import { Cli } from './cli'
+import { LocalCli } from './local-cli'
+import { customEndpoint } from './compatible'
 import { mock } from './mock.adapter'
+const emptyAPI: HarnessAdapter = {
+  id: 'compatible',
+  async doctor() {
+    return { available: false, authenticated: false, detail: '请配置 API Key 和 Base URL' }
+  },
+  async run() {
+    throw Error('本次服务尚未连接 API')
+  },
+}
 const engines: Record<Adapter, HarnessAdapter> = {
   'agy-cli': new Cli('agy'),
   'codex-cli': new Cli('codex'),
   'pi-sdk': pi,
+  'gemini-cli': new LocalCli('gemini-cli'),
+  'claude-cli': new LocalCli('claude-cli'),
+  'kimi-cli': new LocalCli('kimi-cli'),
+  'pi-cli': new LocalCli('pi-cli'),
+  compatible: emptyAPI,
   mock,
 }
 const path = local + '/settings.json'
@@ -23,6 +40,12 @@ export let settings = read<Settings>(path, {
 })
 export function configure(s: Settings) {
   check(
+    Object.keys(s).every((k) =>
+      ['defaultAdapter', 'piProvider', 'piModel', 'agentOverrides', 'fallback'].includes(k),
+    ),
+    '配置字段无效',
+  )
+  check(
     Object.hasOwn(engines, s.defaultAdapter) &&
       (!s.fallback || (Object.hasOwn(engines, s.fallback) && s.fallback !== 'mock')),
     '无效引擎',
@@ -34,6 +57,38 @@ export function configure(s: Settings) {
   }
   save(path, s)
   settings = s
+}
+const verified = new Set<string>()
+export async function scanLocal() {
+  return {
+    settings: { defaultAdapter: settings.defaultAdapter },
+    engines: { ...localTools(verified), compatible: await engines.compatible.doctor(settings) },
+  }
+}
+export async function connectEngine(id: Adapter, config?: Parameters<typeof customEndpoint>[0]) {
+  check(Object.hasOwn(engines, id) && id !== 'mock', '请选择已安装的本地引擎或自定义 API')
+  const target = id === 'compatible' && config ? customEndpoint(config) : engines[id]
+  verified.delete(id)
+  const next = { ...settings, defaultAdapter: id, fallback: '' as const, agentOverrides: {} }
+  const result = await run(
+    'intake-analyst',
+    'probe',
+    '只返回 status 字段，其值必须为 ready。',
+    {},
+    [],
+    undefined,
+    next,
+    target,
+  )
+  check(result.status === 'ready', '验证失败，没有收到 ready')
+  if (id === 'compatible') engines.compatible = target
+  settings = next
+  verified.add(id)
+}
+export function clearConnection() {
+  engines.compatible = emptyAPI
+  verified.delete('compatible')
+  settings = { ...settings, defaultAdapter: 'agy-cli', fallback: '', agentOverrides: {} }
 }
 export const chromePath = [
   process.env.CHROME_PATH,
@@ -51,6 +106,9 @@ export async function doctor(): Promise<Doctor> {
         : await e.doctor(settings),
     ]),
   )
+  for (const [id, status] of statuses)
+    if (typeof id === 'string' && verified.has(id) && typeof status === 'object' && status.available)
+      status.authenticated = true
   return {
     agents: agents(),
     engines: Object.fromEntries(statuses) as Record<Adapter, Status>,
@@ -69,6 +127,7 @@ export async function run<K extends Schema>(
   images: string[] = [],
   step: (s: string) => void = () => {},
   s = settings,
+  probeAdapter?: HarnessAdapter,
 ) {
   const agent = definition(agentId)
   const instructions =
@@ -83,7 +142,7 @@ export async function run<K extends Schema>(
   const attempt = async (which: Adapter) => {
     step(agent.info.title + ' · ' + which + ' · ' + agent.info.skills.join(' / '))
     for (let n = 0; ; n++) {
-      const raw = await engines[which].run({
+      const raw = await (schema === 'probe' && probeAdapter ? probeAdapter : engines[which]).run({
         agentId,
         schema,
         prompt,

@@ -1,3 +1,4 @@
+import { executable } from './discovery'
 import { execFile, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
 import { createInterface } from 'node:readline'
@@ -14,11 +15,13 @@ export class Cli implements HarnessAdapter {
   }
   async doctor() {
     try {
-      const version = (await execute(this.bin, ['--version'], { timeout: 5000 })).stdout.trim()
+      const version = (
+        await execute(executable(this.bin) ?? this.bin, ['--version'], { timeout: 5000 })
+      ).stdout.trim()
       let authenticated = false
       try {
         const { stdout } = await execute(
-          this.bin,
+          executable(this.bin) ?? this.bin,
           this.bin === 'agy' ? ['usage', '--json'] : ['login', 'status'],
           { timeout: 9000 },
         )
@@ -81,7 +84,7 @@ export class Cli implements HarnessAdapter {
             ...images.flatMap((i) => ['-i', i]),
             '-',
           ]
-      const child = spawn(this.bin, args, { cwd, timeout: 310000, stdio: 'pipe' })
+      const child = spawn(executable(this.bin) ?? this.bin, args, { cwd, timeout: 310000, stdio: 'pipe' })
       const exit = new Promise<number | null>((resolve, reject) => {
         child.on('error', reject)
         child.on('close', resolve)

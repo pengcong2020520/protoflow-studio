@@ -1,3 +1,4 @@
+import { studio } from './studio'
 import { loadProjects } from './graph/store'
 import { createServer as httpServer } from 'node:http'
 import { board } from './board'
@@ -8,7 +9,8 @@ import { configure, doctor, run } from './harness/registry'
 import { login } from './harness/pi-oauth-manager'
 import { reload, check } from './config/loader'
 import { stream } from './workflow/sse-bus'
-const port = Number(process.env.PORT || 4318)
+const preview = process.argv.includes('--studio')
+const port = Number(process.env.PORT || (preview ? 4517 : 4318))
 const app = express()
 const server = httpServer(app)
 app.use((req, res, next) => {
@@ -26,6 +28,7 @@ app.use((req, res, next) => {
   next()
 })
 app.use(express.json({ limit: '256kb' }))
+if (preview) app.use('/api/studio', studio)
 app.get('/api/system/doctor', async (_, res) => {
   res.json(await doctor())
 })
@@ -53,7 +56,13 @@ app.use('/api', (_, res) => {
 app.use(((err, req, res, next) => {
   res.status(400).json({ error: err.message?.slice(0, 320) || '请求失败' })
 }) as express.ErrorRequestHandler)
-if (process.argv.includes('--production')) app.use(express.static(resolve('dist')))
+if (preview)
+  app.get(['/', '/ProtoFlow-Studio.html'], (_, res) =>
+    res
+      .set('Cache-Control', 'no-store')
+      .sendFile('ProtoFlow-Studio.html', { root: resolve('.local/studio') }),
+  )
+else if (process.argv.includes('--production')) app.use(express.static(resolve('dist')))
 else {
   const { createServer } = await import('vite')
   const vite = await createServer({

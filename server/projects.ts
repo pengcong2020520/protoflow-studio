@@ -86,6 +86,7 @@ projects.post('/:id/explore/generate', (req, res) => {
       prompt: req.body.prompt,
       visualFrom: req.body.visualFrom,
       fresh: req.body.fresh === true,
+      requireBranches: req.body.requireBranches === true,
     }),
   )
 })

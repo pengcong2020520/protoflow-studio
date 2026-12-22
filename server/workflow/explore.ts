@@ -1,3 +1,4 @@
+import { destinations } from '../../shared/destinations'
 import { directionCollision, labelKey, repeatedLayout } from './directions'
 import { reviewScreens } from './review'
 import { anchors } from '../graph/anchors'
@@ -29,6 +30,7 @@ export function explore(
     prompt?: string
     nodeId?: string
     repair?: boolean
+    requireBranches?: boolean
     visualFrom?: string
     fresh?: boolean
   } = {},
@@ -249,6 +251,15 @@ export function explore(
             : !usesPalette(card.htmlFragment, visual)
               ? '请落实指定的背景 var(--canvas) 与主按钮 var(--primary)。'
               : ''
+        if (opts.requireBranches) {
+          const buttons = new Set(
+            [...card.htmlFragment.matchAll(/<button\b[^>]*\bdata-action="([^"]+)"/gi)].map((b) => b[1]),
+          )
+          const targets = destinations(card).filter((a) => buttons.has(a.actionId))
+          if (new Set(targets.map((a) => a.actionId)).size < 2)
+            issue =
+              '请补齐至少两个不同的下级页面入口，每个都有独立的 button data-action、navigate 动作与 suggestedTargetTitle。'
+        }
         if (issue) {
           check(attempt === 0, '方案 ' + key + ' 仍不符合要求。' + issue)
           step('重新绘制 ' + key + ' · ' + issue)

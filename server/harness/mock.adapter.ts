@@ -6,6 +6,13 @@ export const mock: HarnessAdapter = {
     return { available: true, authenticated: true, detail: '离线示例 · 固定数据' }
   },
   async run(req) {
+    if (req.schema === 'studio-preferences') {
+      const input = JSON.parse(req.prompt.split('素材 JSON\n').at(-1)!)
+      return {
+        summary: '离线示例',
+        choices: input.options.map((o: { page: string }) => ({ page: o.page, index: 0, reason: '离线示例' })),
+      }
+    }
     if (req.schema === 'probe') return { status: 'ready' }
     return fixture(req)
   },

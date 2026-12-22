@@ -97,6 +97,10 @@ export const schemas = {
     summary: name,
     impacts: t.Array(impact),
   }),
+  'studio-preferences': obj({
+    summary: name,
+    choices: t.Array(obj({ page: name, index: t.Integer({ minimum: 0 }), reason: name })),
+  }),
   probe: obj({ status: name }),
 }
 export type Schema = keyof typeof schemas
@@ -107,7 +111,16 @@ export type Visual = Static<typeof visual>
 export type Direction = Static<typeof direction>
 export type Variant = Output<'variant'>
 export type Impact = Output<'ripple-proposal'>['impacts'][number]
-export type Adapter = 'agy-cli' | 'pi-sdk' | 'codex-cli' | 'mock'
+export type Adapter =
+  | 'agy-cli'
+  | 'pi-sdk'
+  | 'codex-cli'
+  | 'mock'
+  | 'gemini-cli'
+  | 'claude-cli'
+  | 'kimi-cli'
+  | 'pi-cli'
+  | 'compatible'
 export type Settings = {
   defaultAdapter: Adapter
   piProvider: string
