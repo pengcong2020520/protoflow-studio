@@ -3,7 +3,6 @@ import { randomInt } from 'node:crypto'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { capture } from './review'
-import { build } from 'esbuild'
 import { chromium, type Page } from 'playwright'
 import { check, validate } from '../config/loader'
 import { chromePath, run } from '../harness/registry'
@@ -30,19 +29,26 @@ interface Screen {
 }
 
 async function setup(page: Page, graph: Graph, primary: string) {
-  const built = await build({
-    stdin: {
-      contents: "import './studio/player.js'; import {slots} from './studio/behavior'; window.pfSlots=slots",
-      resolveDir: process.cwd(),
-    },
-    bundle: true,
-    format: 'iife',
-    write: false,
-    target: 'es2023',
-  })
+  const player = process.argv.includes('--desktop')
+    ? readFileSync('.local/desktop/check-player.js', 'utf8')
+    : (
+        await (
+          await import('esbuild')
+        ).build({
+          stdin: {
+            contents:
+              "import './studio/player.js'; import {slots} from './studio/behavior'; window.pfSlots=slots",
+            resolveDir: process.cwd(),
+          },
+          bundle: true,
+          format: 'iife',
+          write: false,
+          target: 'es2023',
+        })
+      ).outputFiles[0].text
   const css = ['studio/preview.css', 'studio/flow.css'].map((p) => readFileSync(p, 'utf8')).join('\n')
   await page.setContent('<!doctype html><meta charset="utf-8"><style>' + css + '</style>')
-  await page.addScriptTag({ content: built.outputFiles[0].text })
+  await page.addScriptTag({ content: player })
   const nodes = graph.nodes.map((n) => ({
     id: n.id,
     title: n.title,

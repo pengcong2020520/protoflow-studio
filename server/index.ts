@@ -1,6 +1,7 @@
-import { studio } from './studio'
+import { studio, requireConnection } from './studio'
 import { loadProjects } from './graph/store'
 import { createServer as httpServer } from 'node:http'
+import { randomBytes } from 'node:crypto'
 import { board } from './board'
 import { projects } from './projects'
 import express from 'express'
@@ -10,12 +11,16 @@ import { login } from './harness/pi-oauth-manager'
 import { reload, check } from './config/loader'
 import { stream } from './workflow/sse-bus'
 const preview = process.argv.includes('--studio')
-const port = Number(process.env.PORT || (preview ? 4517 : 4318))
+const desktop = preview && process.argv.includes('--desktop')
+export const desktopToken = desktop ? randomBytes(32).toString('hex') : undefined
+const port = desktop ? 0 : Number(process.env.PORT || (preview ? 4517 : 4318))
 const app = express()
 const server = httpServer(app)
 app.use((req, res, next) => {
-  const hosts = ['127.0.0.1:' + port, 'localhost:' + port]
+  const hosts = ['127.0.0.1:' + req.socket.localPort, 'localhost:' + req.socket.localPort]
+  res.set('X-Frame-Options', 'DENY').set('Referrer-Policy', 'no-referrer')
   if (
+    (desktop && req.headers['x-protoflow-session'] !== desktopToken) ||
     !hosts.includes(req.headers.host || '') ||
     (req.headers.origin && !hosts.map((h) => 'http://' + h).includes(req.headers.origin))
   )
@@ -29,7 +34,12 @@ app.use((req, res, next) => {
 })
 if (preview) app.use(['/api/studio/panorama', '/api/studio/interactions'], express.json({ limit: '2mb' }))
 app.use(express.json({ limit: '256kb' }))
-if (preview) app.use('/api/studio', studio)
+if (preview) {
+  app.use('/api/studio', studio)
+  // Studio does not expose the developer console, OAuth or routing controls.
+  app.use('/api/system', (_, res) => void res.sendStatus(404))
+  app.use('/api/projects', requireConnection)
+}
 app.get('/api/system/doctor', async (_, res) => {
   res.json(await doctor())
 })
@@ -61,7 +71,7 @@ if (preview)
   app.get(['/', '/ProtoFlow-Studio.html'], (_, res) =>
     res
       .set('Cache-Control', 'no-store')
-      .sendFile('ProtoFlow-Studio.html', { root: resolve('.local/studio') }),
+      .sendFile('ProtoFlow-Studio.html', { root: resolve(desktop ? '.local/desktop' : '.local/studio') }),
   )
 else if (process.argv.includes('--production')) app.use(express.static(resolve('dist')))
 else {
@@ -77,7 +87,13 @@ else {
   })
   app.use(vite.middlewares)
 }
-server.listen(port, '127.0.0.1', () => {
-  loadProjects()
-  console.log('ProtoFlow Studio http://127.0.0.1:' + port)
+export const listening = new Promise<string>((ready, reject) => {
+  server.once('error', reject)
+  server.listen(port, '127.0.0.1', () => {
+    loadProjects()
+    const address = server.address() as import('node:net').AddressInfo
+    const url = 'http://127.0.0.1:' + address.port
+    console.log('ProtoFlow Studio ' + url)
+    ready(url)
+  })
 })

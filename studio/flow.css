@@ -322,6 +322,9 @@ dialog.decision-modal {
 dialog.engine-pane {
   width: 524px;
 }
+body:not(.has-engine) .sidefoot .online-dot {
+  background: #b6c4c0;
+}
 .design-skill {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;

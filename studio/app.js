@@ -13,14 +13,15 @@ import { layout } from '../shared/layout'
 import { lint } from '../shared/lint'
 import { initialRules } from '../shared/project'
 import { pages, nearest, initialSteps, stories, liveBranches, setBranches, matchStyle } from './flow'
-const { collection, fragments, board: archive } = JSON.parse($('#data').textContent)
+const { collection, fragments, board: archive, mode: runtime } = JSON.parse($('#data').textContent)
 let board,
   camera,
   panBehavior,
   disposeEditor,
   engines,
   task = 0
-const network = location.protocol === 'http:' || location.protocol === 'https:'
+const network = location.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(location.hostname)
+let activeEngine = null
 async function api(path, body) {
   if (!network) throw Error('离线文件无法连接引擎。请打开本机预览。')
   const res = await fetch(
@@ -30,6 +31,7 @@ async function api(path, body) {
       : {},
   )
   const result = await res.json()
+  if (res.status === 409) updateEngine(null)
   if (!res.ok) throw Error(result.error || '请求失败')
   return result
 }
@@ -188,7 +190,7 @@ const prefs = {
   brand: false,
   img: '',
   fileName: '',
-  engine: network ? 'agy CLI' : '离线预览',
+  engine: network ? '连接' : '离线预览',
 }
 const states = {}
 for (const p of projects) states[p.id] = freshState()
@@ -260,7 +262,7 @@ function panel() {
    .sort((a, b) => (b.last || 0) - (a.last || 0))
    .map((p) => btn('open:' + p.id, iconProject(p) + '<span >' + esc(p.title) + '</span>', 'nav-item mini'))
    .join('')}</div>
- <div class="sidefoot">${btn('engine', i('Settings2') + '引擎设置 <span class="online-dot"></span>', 'nav-item')}${btn('guide', i('CircleHelp') + '使用指南', 'nav-item')}</div><div class="user">${avatar}<div><b>cleverless</b><small>个人空间</small></div>${tool('account', 'ChevronsUpDown', '个人空间信息')}</div></aside>`
+ <div class="sidefoot">${btn('engine', i('Settings2') + '引擎设置 <span class="online-dot"></span>', 'nav-item')}${btn('guide', i('CircleHelp') + '使用指南', 'nav-item')}</div><div class="user">${avatar}<div><b>本机用户</b><small>个人空间</small></div>${tool('account', 'ChevronsUpDown', '个人空间信息')}</div></aside>`
 }
 function composer() {
   return `<div class="new-project"><div class="copyzone"><h1>今天想设计什么？</h1>
@@ -1497,6 +1499,12 @@ function designStatus(design) {
       <span class="connected">${i('CircleCheck', 15)}已加载</span></div>`
     : ''
 }
+function updateEngine(id) {
+  activeEngine = id || null
+  prefs.engine = names[id] || '连接'
+  document.body.classList.toggle('has-engine', !!id)
+  $$('.connect span').forEach((el) => (el.textContent = prefs.engine))
+}
 function engineView(tab = 'agents', loading = false, error = '') {
   const current = engines?.settings.defaultAdapter
   const rules = designStatus(!loading && engines?.design)
@@ -1507,13 +1515,13 @@ function engineView(tab = 'agents', loading = false, error = '') {
         active = d?.authenticated && id === current
       return `<div class="adapter"><div class="agent-mark n-${id}">${i(engineIcons[id], 18)}</div>
        <span><b>${name}</b><small>${loading ? '检查中…' : !network ? '离线文件' : d?.authenticated ? '已验证' : d?.available ? recentErrors[id] || '已安装，待验证' : d?.detail || '未扫描'}</small></span><span class="grow"></span>
-       ${active ? '<span class="connected">' + i('CircleCheck', 15) + '使用中</span>' : btn('connect:' + id, loading ? '扫描中' : d?.available ? '验证并连接' : '未检测到', 'outline', !d?.available || loading ? 'disabled' : '')}</div>`
+       ${active ? btn('disconnect', '断开连接', 'outline') : btn('connect:' + id, loading ? '扫描中' : d?.available ? '验证并连接' : '未检测到', 'outline', !d?.available || loading ? 'disabled' : '')}</div>`
     })
     .join('')
   const body =
     tab === 'agents'
-      ? `<div class="scan-info">${i('Monitor', 16)}本地运行端<span class="grow"></span>${btn('scan', i('RefreshCw', 15) + (loading ? '扫描中' : '重新扫描'), 'soft', loading ? 'disabled' : '')}</div>
-  <div class="adapters">${items}</div><p class="muted">只扫描运行 Studio 服务的电脑。连接时会发送一次简短的测试请求。</p>`
+      ? `<div class="scan-info">${i('Monitor', 16)}这台电脑<span class="grow"></span>${btn('scan', i('RefreshCw', 15) + (loading ? '扫描中' : '重新扫描'), 'soft', loading ? 'disabled' : '')}</div>
+  <div class="adapters">${items}</div><p class="muted">连接时向选中的服务发送一次简短测试，可能消耗额度。没有可用的 Agent 时，可切换到自定义 API。</p>`
       : `<form id="provider" autocomplete="off"><p class="muted">连接兼容 OpenAI Chat Completions 的服务。密钥只保留在本地服务内存中，断开或重启后清除。</p>
   ${engines?.engines.compatible?.authenticated ? '<div class="taste">' + esc(engines.engines.compatible.detail) + '<span class="grow"></span>' + btn('disconnect', '断开', 'soft') + '</div>' : ''}
   <label class="field">Base URL<input name="baseUrl" type="url" required placeholder="https://api.example.com/v1"></label>
@@ -1523,7 +1531,7 @@ function engineView(tab = 'agents', loading = false, error = '') {
   show(
     modalTitle('连接引擎') +
       `<div class="tabs engine-tabs">${btn('engine', i('Monitor', 16) + '本地 Agent', 'tab ' + (tab === 'agents' ? 'active' : ''))}${btn('custom', i('KeyRound', 16) + '自定义 API', 'tab ' + (tab === 'api' ? 'active' : ''))}</div>${body}
- ${rules}<div class="error" role="status">${esc(error || (!network ? '当前为离线文件，请打开本机预览连接。' : ''))}</div>`,
+ ${rules}<div class="error" role="status">${esc(error || (!network ? '当前为离线文件，请打开本机预览连接。' : engines?.browser === false ? '未找到 Chrome、Edge 或 Chromium。请安装其中一款并重启，才能进行页面截图与交互验证。' : ''))}</div>`,
     'engine-pane',
   )
   if ($('#provider'))
@@ -1534,15 +1542,24 @@ function engineView(tab = 'agents', loading = false, error = '') {
       connect('compatible', config)
     }
 }
-async function scan() {
+async function scan(auto = false) {
   engineView('agents', network)
   if (!network) return
   const marker = $('.adapters')
   try {
     engines = await api('studio/scan')
-    prefs.engine = names[engines.settings.defaultAdapter] || '引擎'
-    $$('.connect span').forEach((e) => (e.textContent = prefs.engine))
-    if (marker?.isConnected) engineView()
+    if (!marker?.isConnected) return
+    updateEngine(engines.settings.defaultAdapter)
+    engineView(activeEngine === 'compatible' ? 'api' : 'agents')
+    if (auto && !activeEngine) {
+      const available = Object.keys(engineIcons).filter((id) => engines.engines[id]?.available)
+      const choice = engines.preferred
+        ? available.find((id) => id === engines.preferred)
+        : available.length === 1
+          ? available[0]
+          : null
+      if (choice) await connect(choice)
+    }
   } catch (err) {
     if (marker?.isConnected) engineView('agents', false, '扫描失败，请检查本机服务。')
   }
@@ -1555,8 +1572,7 @@ async function connect(id, config) {
   try {
     await api('studio/connect', { id, config })
     delete recentErrors[id]
-    prefs.engine = names[id]
-    $$('.connect span').forEach((e) => (e.textContent = prefs.engine))
+    updateEngine(id)
     engines = null
     if (status.isConnected) hide()
     flash('已验证并切换到 ' + prefs.engine)
@@ -2093,7 +2109,7 @@ function rulesPanel() {
     }
     if (engines?.design) renderStatus(engines)
     else
-      api('studio/scan')
+      api('studio/status')
         .then(renderStatus)
         .catch(() => {})
   }
@@ -2134,6 +2150,8 @@ async function command(a) {
   const [x, t] = a.split(/:(.*)/s),
     s = state(),
     p = byId(t)
+  if (network && !activeEngine && ['live', 'auto', 'more', 'compose', 'repair-flow'].includes(x))
+    return scan(false)
   switch (x) {
     case 'hide':
       hide()
@@ -2230,7 +2248,7 @@ async function command(a) {
       break
     case 'engine':
     case 'scan':
-      await scan()
+      await scan(x === 'engine')
       break
     case 'connect':
       await connect(t)
@@ -2240,7 +2258,7 @@ async function command(a) {
       break
     case 'disconnect':
       await api('studio/disconnect', {})
-      prefs.engine = 'agy CLI'
+      updateEngine(null)
       await scan()
       break
     case 'live':
@@ -2286,7 +2304,7 @@ async function command(a) {
         '个人空间',
         '<div class="account">' +
           avatar +
-          '<b>cleverless</b></div><p class="text">原型预览中的个人空间。示例中的选择和画板修改保留在当前标签页。关闭前可从画板导出 HTML。</p>',
+          '<b>个人空间</b></div><p class="text">示例中的选择和画板修改保留在当前窗口。关闭前可从画板导出 HTML。</p>',
       )
       break
     case 'guide':
@@ -2296,10 +2314,12 @@ async function command(a) {
           [
             'demo:' + projects[0].id,
             '比较视觉方向',
-            '连续换两次，查看九版首屏与比对记录。',
+            '比较三种首屏，再选定视觉基调。',
             'GalleryHorizontalEnd',
           ],
-          ['openboard', '检查完整链路', '查看智聊的分支、连线与上下游页面。', 'Workflow'],
+          ...(archive
+            ? [['openboard', '检查完整链路', '查看智聊的分支、连线与上下游页面。', 'Workflow']]
+            : [['engine', '连接引擎', '使用这台电脑上的 Agent 或自定义 API', 'Monitor']]),
         ],
         '已有样张可离线体验。在线生成、验证和 AI 选择会调用当前引擎。原始示例保持不变。',
       )
@@ -2641,11 +2661,9 @@ function resume() {
 resume()
 window.addEventListener('pagehide', remember)
 if (network)
-  api('studio/scan')
+  api('studio/status')
     .then((r) => {
-      engines = r
-      prefs.engine = names[r.settings.defaultAdapter] || '引擎'
-      $$('.connect span').forEach((el) => (el.textContent = prefs.engine))
+      if (!activeEngine) updateEngine(r.settings.defaultAdapter)
     })
     .catch(() => {})
 

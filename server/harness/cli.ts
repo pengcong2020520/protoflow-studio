@@ -1,4 +1,4 @@
-import { executable } from './discovery'
+import { launchTool } from './discovery'
 import { execFile, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
 import { createInterface } from 'node:readline'
@@ -15,15 +15,16 @@ export class Cli implements HarnessAdapter {
   }
   async doctor() {
     try {
+      const { command, args } = launchTool(this.bin)
       const version = (
-        await execute(executable(this.bin) ?? this.bin, ['--version'], { timeout: 5000 })
+        await execute(command, [...args, '--version'], { timeout: 5000, windowsHide: true })
       ).stdout.trim()
       let authenticated = false
       try {
         const { stdout } = await execute(
-          executable(this.bin) ?? this.bin,
-          this.bin === 'agy' ? ['usage', '--json'] : ['login', 'status'],
-          { timeout: 9000 },
+          command,
+          [...args, ...(this.bin === 'agy' ? ['usage', '--json'] : ['login', 'status'])],
+          { timeout: 9000, windowsHide: true },
         )
         authenticated = this.bin === 'codex' || JSON.parse(stdout).status === 'SUCCESS'
       } catch {}
@@ -84,7 +85,13 @@ export class Cli implements HarnessAdapter {
             ...images.flatMap((i) => ['-i', i]),
             '-',
           ]
-      const child = spawn(executable(this.bin) ?? this.bin, args, { cwd, timeout: 310000, stdio: 'pipe' })
+      const tool = launchTool(this.bin)
+      const child = spawn(tool.command, [...tool.args, ...args], {
+        cwd,
+        timeout: req.schema === 'probe' ? 60000 : 310000,
+        stdio: 'pipe',
+        windowsHide: true,
+      })
       const exit = new Promise<number | null>((resolve, reject) => {
         child.on('error', reject)
         child.on('close', resolve)

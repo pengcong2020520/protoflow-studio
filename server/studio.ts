@@ -1,4 +1,4 @@
-import { Router } from 'express'
+import { Router, type RequestHandler } from 'express'
 import { demo } from '../shared/example'
 import type { Project } from '../shared/project'
 import { create, persist } from './graph/store'
@@ -6,7 +6,7 @@ import { resolve } from 'node:path'
 import { check, read, validate } from './config/loader'
 import { reviewPanorama } from './workflow/panorama-review'
 import { interactions } from './workflow/interactions'
-import { connectEngine, clearConnection, scanLocal, run } from './harness/registry'
+import { connectEngine, clearConnection, scanLocal, studioStatus, run } from './harness/registry'
 import type { Output } from '../shared/contracts'
 
 type CandidateSet = { page: string; candidates: unknown[] }
@@ -25,6 +25,26 @@ export function validateDecisions(sets: CandidateSet[], result: Output<'studio-p
   return result
 }
 export const studio = Router()
+studio.get('/status', (_, res) => {
+  res.json(studioStatus())
+})
+studio.get('/scan', async (_, res) => {
+  res.json(await scanLocal())
+})
+studio.post('/connect', async (req, res) => {
+  await connectEngine(req.body.id, req.body.config)
+  res.json({ ok: true })
+})
+studio.post('/disconnect', (_, res) => {
+  clearConnection()
+  res.json({ ok: true })
+})
+export const requireConnection: RequestHandler = (_, res, next) => {
+  if (!studioStatus().settings.defaultAdapter)
+    return void res.status(409).json({ error: '请先连接本机 Agent 或自定义 API' })
+  next()
+}
+studio.use(requireConnection)
 studio.post('/interactions', async (req, res) => {
   const graph = validate('panorama-graph', req.body.graph)
   const { revision } = req.body
@@ -62,17 +82,6 @@ studio.post('/replay', (req, res) => {
   p.rounds = structuredClone(source.rounds.filter((r) => r.complete))
   persist(p)
   res.json({ id: p.id })
-})
-studio.get('/scan', async (_, res) => {
-  res.json(await scanLocal())
-})
-studio.post('/connect', async (req, res) => {
-  await connectEngine(req.body.id, req.body.config)
-  res.json({ ok: true })
-})
-studio.post('/disconnect', (_, res) => {
-  clearConnection()
-  res.json({ ok: true })
 })
 studio.post('/decide', async (req, res) => {
   const { preferences, options, notes } = req.body

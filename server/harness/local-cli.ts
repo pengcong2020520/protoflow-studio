@@ -1,4 +1,4 @@
-import { executable, localBins as bins } from './discovery'
+import { launchTool, localBins as bins } from './discovery'
 import { execFile } from 'node:child_process'
 import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -63,7 +63,9 @@ export class LocalCli implements HarnessAdapter {
   constructor(readonly id: keyof typeof bins) {}
   async doctor() {
     try {
-      const result = await execute(executable(bins[this.id]) ?? bins[this.id], ['--version'], {
+      const tool = launchTool(bins[this.id])
+      const result = await execute(tool.command, [...tool.args, '--version'], {
+        windowsHide: true,
         timeout: 5000,
         cwd: tmpdir(),
         maxBuffer: 8192,
@@ -175,13 +177,15 @@ export class LocalCli implements HarnessAdapter {
           })
           break
       }
+      const tool = launchTool(bin)
       const result = await new Promise<string>((resolve, reject) => {
         let quotaReached = false
         const child = execFile(
-          executable(bin) ?? bin,
-          args,
+          tool.command,
+          [...tool.args, ...args],
           {
             cwd,
+            windowsHide: true,
             env: bin === 'opencode' ? openCodeEnv(cwd) : process.env,
             timeout: req.schema === 'probe' ? 60000 : 300000,
             maxBuffer: 4 * 1024 * 1024,

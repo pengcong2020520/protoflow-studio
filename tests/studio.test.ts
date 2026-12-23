@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import type { AddressInfo } from 'node:net'
@@ -10,13 +10,41 @@ import {
   clearConnection,
   connectEngine,
   scanLocal,
+  studioStatus,
   settings,
   run,
   upgradeSettings,
 } from '../server/harness/registry'
+import { findTool } from '../server/harness/discovery'
 import { customEndpoint } from '../server/harness/compatible'
 import { cliFailure, LocalCli, openCodeText } from '../server/harness/local-cli'
 import { validateDecisions } from '../server/studio'
+
+test('工作台冷启动不连接偏好引擎，拒绝无效的连接目标', async () => {
+  assert.equal(studioStatus().settings.defaultAdapter, null)
+  for (const id of ['mock', 'pi-sdk', '__proto__', '../custom']) {
+    await assert.rejects(connectEngine(id as never), /请选择/)
+  }
+  assert.equal((await scanLocal()).settings.defaultAdapter, null)
+})
+
+test('Windows 识别原生命令，以固定参数执行 npm 入口，跳过任意脚本和相对路径', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'protoflow CLI-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const add = (name: string) => {
+    const file = join(dir, name)
+    writeFileSync(file, '', { mode: 0o700 })
+    return file
+  }
+  add('codex.cmd')
+  const node = add('node.exe')
+  assert.equal(findTool('codex', ['.', dir], true), undefined)
+  mkdirSync(join(dir, 'node_modules/@openai/codex/bin'), { recursive: true })
+  const js = add('node_modules/@openai/codex/bin/codex.js')
+  assert.deepEqual(findTool('codex', [dir], true), { command: node, args: [js] })
+  const exe = add('codex.exe')
+  assert.deepEqual(findTool('codex', [dir], true), { command: exe, args: [] })
+})
 
 test('偏好提议每页只选一版，禁止越界、漏选或替换未授权页面', async () => {
   const options = [
@@ -88,12 +116,14 @@ test('Pi 自定义服务经回环 SSE 验证，失败不切换，凭据只在内
     await assert.rejects(connectEngine('compatible', { ...config, apiKey: 'other' }))
     assert.equal(settings.defaultAdapter, before)
     await connectEngine('compatible', config)
+    assert.equal(studioStatus().settings.defaultAdapter, 'compatible')
     assert.equal(calls, 1)
     assert.equal(settings.defaultAdapter, 'compatible')
     assert(!JSON.stringify([settings, await scanLocal()]).includes(marker))
     assert.equal((await run('intake-analyst', 'probe', 'ready')).status, 'ready')
     assert.equal(calls, 2)
     clearConnection()
+    assert.equal(studioStatus().settings.defaultAdapter, null)
     await assert.rejects(connectEngine('compatible'))
   } finally {
     clearConnection()
