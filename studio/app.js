@@ -1567,6 +1567,7 @@ function mountInspector(b, doc, surface, locked, draft) {
 }
 
 const recentErrors = {}
+let verifying = null
 const names = {
   'agy-cli': 'agy CLI',
   'codex-cli': 'Codex',
@@ -1594,26 +1595,31 @@ function designStatus(design) {
 }
 function updateEngine(id) {
   activeEngine = id || null
-  prefs.engine = names[id] || '连接'
+  prefs.engine = verifying ? names[verifying.id] + ' 验证中' : names[id] || '连接'
   document.body.classList.toggle('has-engine', !!id)
   $$('.connect span').forEach((el) => (el.textContent = prefs.engine))
 }
 function engineView(tab = 'agents', loading = false, error = '') {
   const current = engines?.settings.defaultAdapter
   const rules = designStatus(!loading && engines?.design)
+  const count = Object.keys(engineIcons).filter((id) => engines?.engines[id]?.available).length
+  const hint =
+    !loading && count > 1 && !current && !verifying
+      ? '检测到 ' + count + ' 个本地 Agent，请选择一个验证并连接'
+      : '这台电脑'
   const items = Object.entries(names)
     .filter(([id]) => !['compatible', 'pi-sdk'].includes(id))
     .map(([id, name]) => {
       const d = engines?.engines[id],
         active = d?.authenticated && id === current
       return `<div class="adapter"><div class="agent-mark n-${id}">${i(engineIcons[id], 18)}</div>
-       <span><b>${name}</b><small>${loading ? '检查中…' : !network ? '离线文件' : d?.authenticated ? '已验证' : d?.available ? recentErrors[id] || '已安装，待验证' : d?.detail || '未扫描'}</small></span><span class="grow"></span>
-       ${active ? btn('disconnect', '断开连接', 'outline') : btn('connect:' + id, loading ? '扫描中' : d?.available ? '验证并连接' : '未检测到', 'outline', !d?.available || loading ? 'disabled' : '')}</div>`
+       <span><b>${name}</b><small>${loading ? '检查中…' : !network ? '离线文件' : d?.authenticated ? '已验证' : d?.available ? esc(recentErrors[id] || '已安装，待验证') : esc(d?.detail || '未扫描')}</small></span><span class="grow"></span>
+       ${active ? btn('disconnect', '断开连接', 'outline') : btn('connect:' + id, loading ? '扫描中' : d?.available ? (recentErrors[id] ? '重试' : '验证并连接') : '未检测到', 'outline', !d?.available || loading ? 'disabled' : '')}</div>`
     })
     .join('')
   const body =
     tab === 'agents'
-      ? `<div class="scan-info">${i('Monitor', 16)}这台电脑<span class="grow"></span>${btn('scan', i('RefreshCw', 15) + (loading ? '扫描中' : '重新扫描'), 'soft', loading ? 'disabled' : '')}</div>
+      ? `<div class="scan-info">${i('Monitor', 16)}${hint}<span class="grow"></span>${btn('scan', i('RefreshCw', 15) + (loading ? '扫描中' : '重新扫描'), 'soft', loading ? 'disabled' : '')}</div>
   <div class="adapters">${items}</div><p class="muted">连接时向选中的服务发送一次简短测试，可能消耗额度。没有可用的 Agent 时，可切换到自定义 API。</p>`
       : `<form id="provider" autocomplete="off"><p class="muted">连接兼容 OpenAI Chat Completions 的服务。密钥只保留在本地服务内存中，断开或重启后清除。</p>
   ${engines?.engines.compatible?.authenticated ? '<div class="taste">' + esc(engines.engines.compatible.detail) + '<span class="grow"></span>' + btn('disconnect', '断开', 'soft') + '</div>' : ''}
@@ -1635,13 +1641,36 @@ function engineView(tab = 'agents', loading = false, error = '') {
       connect('compatible', config)
     }
 }
+function showVerification() {
+  if (!verifying || !modal.open || !modal.classList.contains('engine-pane')) return
+  const { id, started } = verifying
+  for (const button of $$('.engine-pane button:enabled:not([data-act="hide"])')) {
+    button.disabled = true
+    button.dataset.waiting = 'true'
+  }
+  const action = $('.engine-pane [data-act="connect:' + id + '"]')
+  const elapsed = Math.floor((Date.now() - started) / 1000)
+  if (action) {
+    action.textContent = '验证中'
+    $('small', action.closest('.adapter')).textContent = '等待本机响应 · ' + elapsed + ' 秒'
+  }
+  const status = $('.engine-pane .error')
+  status.classList.add('pending')
+  status.textContent = '正在验证 ' + names[id] + '，可以关闭面板继续设计。'
+}
 async function scan(auto = false) {
+  if (verifying) {
+    engineView(verifying.id === 'compatible' ? 'api' : 'agents')
+    showVerification()
+    return
+  }
   engineView('agents', network)
   if (!network) return
   const marker = $('.adapters')
   try {
-    engines = await api('studio/scan')
-    if (!marker?.isConnected) return
+    const scanned = await api('studio/scan')
+    if (!marker?.isConnected || verifying) return
+    engines = scanned
     updateEngine(engines.settings.defaultAdapter)
     engineView(activeEngine === 'compatible' ? 'api' : 'agents')
     if (auto && !activeEngine) {
@@ -1658,34 +1687,47 @@ async function scan(auto = false) {
   }
 }
 async function connect(id, config) {
-  const status = $('.engine-pane .error')
-  if (!status) return
-  $$('.engine-pane .adapters button,.engine-pane form button').forEach((e) => (e.disabled = true))
-  status.textContent = '正在向 ' + names[id] + ' 发出验证请求…'
+  if (verifying || !$('.engine-pane .error')) return
+  verifying = { id, started: Date.now() }
+  updateEngine(activeEngine)
+  showVerification()
+  const tick = setInterval(showVerification, 1000)
   try {
     await api('studio/connect', { id, config })
     delete recentErrors[id]
-    updateEngine(id)
+    activeEngine = id
     engines = null
-    if (status.isConnected) hide()
-    flash('已验证并切换到 ' + prefs.engine)
+    if (modal.open && modal.classList.contains('engine-pane')) hide()
+    flash('已验证并切换到 ' + names[id])
   } catch (err) {
-    if (id !== 'compatible') {
+    if (id !== 'compatible')
       recentErrors[id] = err.message.includes('403')
         ? '服务拒绝访问（403）'
-        : err.message.includes('额度已用尽')
-          ? '模型额度已用尽'
-          : '验证未通过'
-    }
-    if (status.isConnected) {
-      const row = $('.engine-pane [data-act="connect:' + id + '"]')?.closest('.adapter')
-      if (row && recentErrors[id]) $('small', row).textContent = recentErrors[id]
+        : err.message.includes('429')
+          ? '额度不足或请求过快'
+          : err.message.includes('超时')
+            ? '验证超时'
+            : err.message.includes('登录') || err.message.includes('agy login')
+              ? '请检查本机登录状态'
+              : '验证未通过'
+    if (modal.open && modal.classList.contains('engine-pane')) {
+      const row = $('.engine-pane [data-act="connect:' + id + '"]')
+      if (row && recentErrors[id]) {
+        $('small', row.closest('.adapter')).textContent = recentErrors[id]
+        row.textContent = '重试'
+      }
+      const status = $('.engine-pane .error')
+      status.classList.remove('pending')
       status.textContent = err.message
-      for (const b of $$('.engine-pane button[data-act^="connect:"],.engine-pane form button'))
-        b.disabled = b.dataset.act?.startsWith('connect:')
-          ? !engines?.engines[b.dataset.act.split(':')[1]]?.available
-          : false
-    }
+      for (const button of $$('.engine-pane button[data-waiting]')) {
+        button.disabled = false
+        delete button.dataset.waiting
+      }
+    } else flash(names[id] + ' 连接失败，' + err.message)
+  } finally {
+    clearInterval(tick)
+    verifying = null
+    updateEngine(activeEngine)
   }
 }
 

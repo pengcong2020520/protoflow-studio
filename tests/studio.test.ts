@@ -16,6 +16,7 @@ import {
   upgradeSettings,
 } from '../server/harness/registry'
 import { findTool } from '../server/harness/discovery'
+import { Cli } from '../server/harness/cli'
 import { customEndpoint } from '../server/harness/compatible'
 import { cliFailure, LocalCli, openCodeText } from '../server/harness/local-cli'
 import { validateDecisions } from '../server/studio'
@@ -214,6 +215,57 @@ console.log(JSON.stringify({type:'text',part:{text:JSON.stringify({status:'ready
     step: () => {},
   })
   assert.equal(result, '{"status":"ready"}')
+})
+test('agy 连接在隔离目录里验证，失败分类不暴露原始输出', async (t) => {
+  if (process.platform === 'win32') return t.skip()
+  const dir = mkdtempSync(join(tmpdir(), 'protoflow-agy-'))
+  const original = process.env.PATH
+  t.after(() => {
+    if (original === undefined) delete process.env.PATH
+    else process.env.PATH = original
+    rmSync(dir, { recursive: true, force: true })
+  })
+  writeFileSync(
+    join(dir, 'agy'),
+    `#!/usr/bin/env node
+const fs=require('node:fs')
+const assert=require('node:assert/strict')
+assert.equal(fs.realpathSync(process.env.PWD),process.cwd())
+assert.ok(process.argv.includes('--sandbox'))
+const line=JSON.parse(fs.readFileSync(0,'utf8'))
+assert.equal(line.event,'user')
+const code=line.message.content.split('\\n')[0]
+console.log(JSON.stringify({event:'result',result:code==='ready'
+  ?{status:'SUCCESS',structured_output:{status:'ready'}}
+  :{status:'ERROR',error:code+' private@example.test'}}))
+`,
+    { mode: 0o700 },
+  )
+  process.env.PATH = dir + delimiter + original
+  const probe = (instructions: string) =>
+    new Cli('agy').run({
+      agentId: 'intake-analyst',
+      schema: 'probe',
+      prompt: 'ready',
+      instructions,
+      images: [],
+      settings,
+      step: () => {},
+    })
+  assert.deepEqual(await probe('ready'), { status: 'ready' })
+  for (const [code, hint] of [
+    ['UNAUTHENTICATED', 'agy login'],
+    ['resource_exhausted', '429'],
+    ['403', '403'],
+    ['unknown flag', 'agy update'],
+    ['deadline exceeded', '超时'],
+    ['no such host', '网络'],
+  ]) {
+    await assert.rejects(
+      probe(code),
+      (e: Error) => e.message.includes(hint) && !e.message.includes('private@'),
+    )
+  }
 })
 test('扫描列出 OpenCode 和 agy，旧设置中的 Gemini CLI 在读取时迁移至 agy', async () => {
   const { engines } = await scanLocal()

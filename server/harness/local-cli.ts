@@ -17,9 +17,17 @@ export function cliFailure(bin: string, output: string) {
     return 'OpenCode 模型额度已用尽（429），请在 OpenCode 中切换模型或等待额度恢复'
   if (/\b403\b|access den(?:ied|y)|forbidden/i.test(output))
     return bin + ' 服务拒绝访问（403），请检查该 CLI 的账号权限和服务地址'
-  if (/\b401\b|not logged in|unauthori[sz]ed|authentication required/i.test(output))
-    return bin + ' 尚未授权，请先在本机 CLI 登录'
-  if (/quota|429|rate.limit/i.test(output)) return '429 引擎额度不足或请求过快'
+  if (
+    /\b401\b|not logged in|unauthori[sz]ed|authentication required|unauthenticated|login required|invalid_grant/i.test(
+      output,
+    )
+  )
+    return bin === 'agy'
+      ? 'agy 尚未授权，请在终端运行 agy login 后重试'
+      : bin + ' 尚未授权，请先在本机 CLI 登录'
+  if (/quota|429|rate.limit|resource_exhausted/i.test(output)) return '429 引擎额度不足或请求过快'
+  if (/EAI_AGAIN|ENOTFOUND|ECONNREFUSED|network is unreachable|no such host|connection refused/i.test(output))
+    return bin + ' 无法连接服务，请检查网络和代理后重试'
   return bin + ' 未响应，请检查登录、版本与网络'
 }
 // OpenCode can emit a failure event even if the process exits successfully.
