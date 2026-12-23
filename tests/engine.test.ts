@@ -1,4 +1,5 @@
 import { test } from 'node:test'
+import { readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import { agents, definition, validate } from '../server/config/loader'
 import { compileDesignSkill, designSkill } from '../server/config/design'
@@ -6,6 +7,15 @@ import { run, scanLocal, settings } from '../server/harness/registry'
 import { mock } from '../server/harness/mock.adapter'
 import { examples } from '../shared/example'
 import type { Request } from '../server/harness/types'
+test('Windows 换行和 Unix 换行加载同一套设计规则', () => {
+  const text = readFileSync('skills/' + designSkill + '/SKILL.md', 'utf8').replace(/\r\n/g, '\n')
+  const unix = compileDesignSkill(text)
+  const windows = compileDesignSkill(text.replace(/\n/g, '\r\n'))
+  for (const stage of ['visual-recipes', 'variant', 'interaction-review'] as const) {
+    assert.ok(unix(stage))
+    assert.equal(windows(stage), unix(stage))
+  }
+})
 test('五角色、八技能与契约校验', () => {
   assert.equal(agents().length, 5)
   assert.equal(new Set(agents().flatMap((a) => a.skills)).size, 8)

@@ -19,7 +19,7 @@ const phases = {
 } satisfies Partial<Record<Schema, string[]>>
 
 export function compileDesignSkill(text: string) {
-  const [common, ...parts] = text.trim().split(/^## /m)
+  const [common, ...parts] = text.replace(/\r\n?/g, '\n').trim().split(/^## /m)
   const sections = new Map(parts.map((part) => [part.split('\n')[0].trim(), part.trim()]))
   const expected = new Set(Object.values(phases).flat())
   if (
