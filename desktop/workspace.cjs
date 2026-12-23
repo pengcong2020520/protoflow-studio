@@ -1,0 +1,116 @@
+// Per-project checkpoints are independent of the window's random loopback port.
+// Only the trusted main frame can request a checkpoint. No caller-supplied paths.
+const fs = require('node:fs')
+const { join, dirname } = require('node:path')
+const { createHash, randomUUID } = require('node:crypto')
+const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/
+const hash = (data) => createHash('sha256').update(data).digest('hex')
+
+function atomic(file, data) {
+  const temp = file + '.' + randomUUID()
+  fs.mkdirSync(dirname(file), { recursive: true, mode: 0o700 })
+  try {
+    fs.writeFileSync(temp, data, { mode: 0o600, flag: 'wx', flush: true })
+    fs.renameSync(temp, file)
+  } finally {
+    fs.rmSync(temp, { force: true })
+  }
+}
+
+function workspace(root) {
+  const base = join(root, 'projects')
+  const index = join(root, '.local', 'desktop-index.json')
+  const known = new Map()
+  function projectFile(id) {
+    if (typeof id !== 'string' || (!uuid.test(id) && id !== 'habit')) throw Error('项目编号无效')
+    return join(base, id, 'studio.json')
+  }
+  function read(file, key) {
+    for (const suffix of ['', '.previous']) {
+      if (!fs.existsSync(file + suffix)) continue
+      try {
+        const raw = fs.readFileSync(file + suffix, 'utf8')
+        const { version, checksum, data } = JSON.parse(raw)
+        if (version !== 1 || typeof data !== 'string' || hash(data) !== checksum) continue
+        const value = JSON.parse(data)
+        if (key && (value.key !== key || !value.project?.id || !value.state?.steps?.style)) continue
+        known.set(file, { checksum, backup: !!suffix })
+        return { data, backup: !!suffix }
+      } catch {}
+    }
+    return null
+  }
+  function write(file, data) {
+    const checksum = hash(data)
+    const previous = known.get(file)
+    if (previous?.checksum === checksum && !previous.backup) return
+    if (previous && !previous.backup) {
+      const current = fs.readFileSync(file, 'utf8')
+      const envelope = JSON.parse(current)
+      if (hash(envelope.data) !== previous.checksum) throw Error('本地项目已在别处改变，请重新打开')
+      atomic(file + '.previous', current)
+    }
+    atomic(file, JSON.stringify({ version: 1, checksum, data }))
+    known.set(file, { checksum, backup: false })
+  }
+  return {
+    load() {
+      const entries = []
+      const unfinished = []
+      const legacy = []
+      const warnings = []
+      const view = read(index)
+      if (view?.backup || (!view && fs.existsSync(index))) warnings.push('工作区')
+      if (fs.existsSync(base))
+        for (const entry of fs.readdirSync(base, { withFileTypes: true })) {
+          const key = entry.name
+          if (!entry.isDirectory() || (!uuid.test(key) && key !== 'habit')) continue
+          const file = projectFile(key)
+          const item = read(file, key)
+          if (item) entries.push(item.data)
+          if (item?.backup || (!item && fs.existsSync(file))) warnings.push(key)
+          // A workflow can finish between two renderer polls, or belong to an
+          // older build which only persisted the model's rounds. Never infer
+          // which design a user selected from an unlabelled candidate list.
+          const pending = item && JSON.parse(item.data).state.pending
+          const source = join(base, key, 'project.json')
+          if ((item && !pending) || !fs.existsSync(source)) continue
+          try {
+            const p = JSON.parse(fs.readFileSync(source, 'utf8'))
+            if (p.id !== key || !Array.isArray(p.rounds)) continue
+            if (pending) {
+              const last = p.rounds.at(-1)
+              if (p.job?.id === pending.job && p.job.status === 'waiting' && last?.complete)
+                unfinished.push({ key, round: last })
+            } else if (!fs.existsSync(file)) {
+              const rounds = p.rounds.filter(
+                (r) =>
+                  r.complete &&
+                  r.cards?.length === 3 &&
+                  r.visuals &&
+                  !r.parent &&
+                  !r.nodeId &&
+                  (r.visualMode === 'compare' || r === p.rounds[0]),
+              )
+              if (rounds.length)
+                legacy.push({ key, title: p.name, brief: p.messages[0]?.text, brand: p.brand, rounds })
+            }
+          } catch {
+            warnings.push(key)
+          }
+        }
+      return { entries, view: view?.data, warnings, legacy, unfinished }
+    },
+    save({ entries, view }) {
+      for (const data of entries) {
+        const { key, project, state } = JSON.parse(data)
+        if (!state?.steps?.style || (key === 'habit' ? project.id !== key : project.source !== key))
+          throw Error('未保存无效项目')
+        write(projectFile(key), data)
+      }
+      JSON.parse(view)
+      write(index, view)
+    },
+  }
+}
+module.exports = { workspace }

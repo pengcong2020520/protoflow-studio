@@ -1110,3 +1110,18 @@ dialog.prototype-player::backdrop {
   color: var(--second);
   margin-top: 6px;
 }
+
+.home-engine {
+  display:flex;
+  align-items:center;
+  gap:14px;
+}
+.save-state {
+  color:var(--second);
+  font-size:12px;
+  white-space:nowrap;
+}
+.save-state.failed {color:#b02a20}
+@media (max-width: 1170px) {
+  .save-state:not(.failed){display:none}
+}
