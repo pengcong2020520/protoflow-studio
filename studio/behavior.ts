@@ -53,11 +53,31 @@ export function progressRatio(value: string) {
   return Math.max(0, Math.min(1, fraction))
 }
 
+type Entries = [string, string][]
+export type SessionState = { values: Entries; history: Entries[] }
+
 // The only expression is a key lookup, optionally scoped by another key.
 // Values (including user input) are never evaluated or reparsed as templates.
-export function session(plan: Behavior) {
-  let values = new Map(plan.initial.map((x) => [x.key, x.value]))
-  const history: Map<string, string>[] = []
+export function session(plan: Behavior, saved?: SessionState) {
+  function restore(rows: Entries) {
+    if (
+      !Array.isArray(rows) ||
+      rows.length > 1024 ||
+      rows.some(
+        (row) =>
+          !Array.isArray(row) ||
+          row.length !== 2 ||
+          row.some((x) => typeof x !== 'string' || x.length > 1200),
+      )
+    )
+      throw Error('演示记录无效')
+    const data = new Map(rows)
+    if (data.size !== rows.length || plan.initial.some((x) => !data.has(x.key))) throw Error('演示记录不完整')
+    return data
+  }
+  let values = saved ? restore(saved.values) : new Map(plan.initial.map((x) => [x.key, x.value]))
+  const history: Map<string, string>[] = saved ? saved.history.slice(-60).map(restore) : []
+  const snapshot = (): SessionState => ({ values: [...values], history: history.map((state) => [...state]) })
   const events = new Map(plan.events.map((e) => [e.button, e]))
   const format = (s: string, state = values) => {
     const stack = ['']
@@ -87,7 +107,9 @@ export function session(plan: Behavior) {
     const next = new Map(values)
     if (rule.edit) {
       if (input === undefined) throw Error('请输入内容')
-      next.set(editKey(rule), input.slice(0, 120))
+      const key = editKey(rule)
+      if (!key || (!next.has(key) && next.size >= 1024)) throw Error('状态键无效')
+      next.set(key, input.slice(0, 120))
     }
     let previous = false
     for (const step of rule.steps) {
@@ -122,7 +144,14 @@ export function session(plan: Behavior) {
     values = next
     return message
   }
-  return { events, fire, format, matches, read: (rule: EventRule) => values.get(editKey(rule)) ?? '' }
+  return {
+    events,
+    fire,
+    format,
+    matches,
+    snapshot,
+    read: (rule: EventRule) => values.get(editKey(rule)) ?? '',
+  }
 }
 
 type Runtime = ReturnType<typeof session>
