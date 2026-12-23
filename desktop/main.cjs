@@ -1,4 +1,5 @@
-const { app, BrowserWindow, dialog, session, Menu } = require('electron')
+const { app, BrowserWindow, dialog, session, Menu, ipcMain } = require('electron')
+const { workspace } = require('./workspace.cjs')
 const { join, delimiter } = require('node:path')
 const { homedir } = require('node:os')
 
@@ -29,6 +30,24 @@ async function start() {
   }
   const { listening, desktopToken } = await import('../.local/desktop/backend.mjs')
   const origin = await listening
+  const store = workspace(process.env.PROTOFLOW_DATA)
+  for (const action of ['load', 'save']) {
+    ipcMain.on('studio:' + action, (event, payload) => {
+      try {
+        const sender = event.senderFrame
+        if (
+          !sender ||
+          event.sender !== win.webContents ||
+          sender !== event.sender.mainFrame ||
+          new URL(sender.url).origin !== origin
+        )
+          throw Error('非法来源')
+        event.returnValue = { ok: true, data: store[action](payload) }
+      } catch {
+        event.returnValue = { ok: false }
+      }
+    })
+  }
   const local = session.fromPartition('studio')
   local.setPermissionRequestHandler((_contents, _permission, respond) => respond(false))
   local.setPermissionCheckHandler(() => false)
@@ -47,6 +66,7 @@ async function start() {
     show: false,
     autoHideMenuBar: true,
     webPreferences: {
+      preload: join(__dirname, 'preload.cjs'),
       session: local,
       nodeIntegration: false,
       contextIsolation: true,
@@ -59,6 +79,15 @@ async function start() {
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   win.webContents.on('will-navigate', (event) => event.preventDefault())
   win.webContents.on('will-redirect', (event) => event.preventDefault())
+  win.webContents.on('will-prevent-unload', (event) => {
+    const choice = dialog.showMessageBoxSync(win, {
+      type: 'warning',
+      buttons: ['返回工作台', '放弃未保存的修改并退出'],
+      cancelId: 0,
+      message: '本地保存失败，请检查可用空间与目录权限。',
+    })
+    if (choice === 1) event.preventDefault()
+  })
   win.on('closed', () => app.quit())
   Menu.setApplicationMenu(
     Menu.buildFromTemplate([

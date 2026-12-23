@@ -10,7 +10,7 @@ const windows = process.platform === 'win32'
 const bin = join(root, 'CLI with spaces')
 const profile = join(root, 'profile')
 const record = join(root, 'probes')
-const executablePath = resolve(process.argv[2])
+const executablePath = process.argv[2] && resolve(process.argv[2])
 const entry = windows ? join(bin, 'node_modules/@openai/codex/bin/codex.js') : join(bin, 'codex')
 mkdirSync(dirname(entry), { recursive: true })
 if (windows) writeFileSync(join(bin, 'codex.cmd'), '@exit /b 1')
@@ -32,14 +32,14 @@ async function check(reopen) {
   const app = await electron.launch({
     executablePath,
     env,
-    args: ['--user-data-dir=' + profile],
+    args: [...(executablePath ? [] : ['.']), '--user-data-dir=' + profile],
     timeout: 30000,
   })
   try {
     const page = await app.firstWindow({ timeout: 20000 })
     const button = (name) =>
       name === 'engine'
-        ? page.locator('.home-engine .connect')
+        ? page.locator('.connect:visible').first()
         : page.locator('[data-act="' + name + '"]:visible').first()
     page.setDefaultTimeout(15000)
     await button('engine').waitFor()
@@ -66,6 +66,13 @@ async function check(reopen) {
     assert.equal(await api('projects', 'POST'), 409)
     assert.equal(await api('studio/decide', 'POST'), 409)
     assert.equal(await button('engine').innerText(), '连接')
+    if (reopen) {
+      assert.equal(new URL(page.url()).hash, '#habit')
+      assert.equal(await page.locator('#note').inputValue(), '未发送的设计草稿')
+      const state = await page.evaluate(() => JSON.parse(window.studioWorkspace.load().data.entries[0]).state)
+      assert.equal(state.steps.style.selected, 1)
+      assert.equal(state.at, 'first')
+    }
     assert.equal(requests.includes('/api/studio/scan'), false)
     assert.equal(existsSync(record) ? readFileSync(record, 'utf8') : '', reopen ? 'probe\n' : '')
     const scanned = page.waitForResponse('**/api/studio/scan')
@@ -79,7 +86,12 @@ async function check(reopen) {
     await page.waitForFunction(() => document.querySelector('.connect span')?.innerText === 'Codex')
     assert.equal(await api('projects'), 200)
     assert.equal(readFileSync(record, 'utf8'), reopen ? 'probe\nprobe\n' : 'probe\n')
-    if (reopen) {
+    if (!reopen) {
+      await button('open:habit').click()
+      await button('pick:1').click()
+      await page.locator('#note').fill('未发送的设计草稿')
+      // Intentionally quit inside the debounce window.
+    } else {
       await button('engine').click()
       await button('disconnect').click()
       await button('connect:codex-cli').waitFor()
@@ -96,7 +108,7 @@ async function check(reopen) {
   }
 }
 try {
-  assert.ok(existsSync(executablePath))
+  if (executablePath) assert.ok(existsSync(executablePath))
   await check(false)
   await check(true)
 } finally {

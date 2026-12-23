@@ -5,6 +5,7 @@ import { select } from 'd3-selection'
 import { zoom as d3Zoom, zoomIdentity } from 'd3-zoom'
 import interact from 'interactjs'
 import { frameDoc } from '../shared/render'
+import { autosaver, encodeProject, decodeProject } from './checkpoint'
 import { fitDetails } from './detail'
 import { bindPage, session } from './behavior'
 import { alignPage, fitShortLabels, visualGuide, withReturn } from './theme'
@@ -22,6 +23,13 @@ let board,
   task = 0
 const network = location.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(location.hostname)
 let activeEngine = null
+const desktop = runtime === 'desktop' && window.studioWorkspace
+let recorder, captureEditor
+const scheduleSave = (id = current?.id) => recorder?.change(id)
+const saveBadge = () =>
+  desktop
+    ? '<button type="button" class="save-state" data-act="save-now" title="立即保存到本机">已保存到本机</button>'
+    : ''
 async function api(path, body) {
   if (!network) throw Error('离线文件无法连接引擎。请打开本机预览。')
   const res = await fetch(
@@ -126,6 +134,7 @@ function setActive(id) {
   hide()
   if (page !== 'study') route(pid())
   else study()
+  scheduleSave()
 }
 const engineBtn = () =>
   btn(
@@ -327,7 +336,7 @@ function home() {
   root.className = 'home'
   root.innerHTML = `${panel()}<div class="side-mask" data-act="side"></div>
  <section class="hub ${prefs.filter === 'home' ? 'fresh' : ''}">
- <div class="home-engine">${engineBtn()}</div><div class="mobnav">${tool('side', 'Menu', '打开菜单')}${brand}${engineBtn()}</div>
+ <div class="home-engine">${saveBadge()}${engineBtn()}</div><div class="mobnav">${tool('side', 'Menu', '打开菜单')}${brand}${engineBtn()}</div>
  <div class="inner">
  ${prefs.filter === 'home' ? composer() : ''}
  <div class="projects-area">
@@ -360,7 +369,7 @@ function topbar(isBoard = false) {
   return `<div class="topbar"><div class="top-left">
  ${btn('home', brand, 'home-link', 'title="返回项目空间" aria-label="返回项目空间"')}<span class="sep"></span>${btn('projects', iconProject(current) + '<span>' + esc(current.title) + '</span>' + i('ChevronDown', 14), 'soft pname', 'aria-label="切换项目"')}
  </div><div class="tabs">${tab('方案探索', 'study', 'PanelsTopLeft')}${tab('全景画板', 'board', 'Workflow')}</div>
- <div class="top-right">${engineBtn()}
+ <div class="top-right">${saveBadge()}${engineBtn()}
  ${isBoard ? btn('checks', i('CircleCheck', 16) + '规范检查', 'soft engine') + btn('play', i('Play', 15) + '<span>交互预览</span>', 'outline play-tour', 'aria-label="交互预览"') + btn('export', i('Download', 16) + '导出', 'primary') : btn('createboard', i('Workflow', 16) + '生成全景图', 'primary full-action', s.steps.first.selected === null ? 'disabled title="选好首屏后生成全景图"' : '') + btn('gallery', i('GalleryHorizontalEnd', 16) + '全部方案', 'soft mobile-gallery')}</div>
  </div>`
 }
@@ -471,6 +480,7 @@ function studyCard(c) {
 }
 function study() {
   page = 'study'
+  if (desktop) state().lastView = page
   const s = state(),
     t = stepNow(),
     r = t.round,
@@ -514,6 +524,7 @@ function study() {
 
 function gallery() {
   page = 'gallery'
+  if (desktop) state().lastView = page
   root.className = 'editor'
   const b = bundle(),
     ls = b.variants
@@ -528,12 +539,13 @@ function showAttachment() {
   if (!div) return
   const s = info()
   div.innerHTML = s.img
-    ? `<div class="file-pill"><img alt="参考图" src="${s.img}"><span>${esc(s.fileName || '参考图')}</span>${tool('discard', 'X', '移除参考图', '', 15)}</div>`
+    ? `<div class="file-pill"><img alt="参考图" src="${esc(s.img)}"><span>${esc(s.fileName || '参考图')}</span>${tool('discard', 'X', '移除参考图', '', 15)}</div>`
     : ''
   if ($('#note')) $('.send').disabled = !s.img && !s.draft.trim()
 }
 
 function locate() {
+  scheduleSave()
   if (page !== 'home') remember()
   clearTimeout(tipTimer)
   $('.flash').classList.remove('visible')
@@ -546,8 +558,13 @@ function locate() {
     return
   }
   current = byId(id)
+  scheduleSave()
   if (view === 'board' && activeGraph()) {
+    activeLane = state().viewport?.lane || 0
+    hand = !!state().viewport?.hand
     drawBoard()
+    const saved = state().editorDraft
+    if (desktop && saved && nodeFor(saved.id)) inspectNode(saved.id, saved)
     return
   }
   if (view === 'gallery') {
@@ -634,6 +651,7 @@ function drawBoard() {
   locks = new Set(state().locked)
   for (const n of activeGraph().nodes) fragments['edit-' + n.id] = frameHtml(n)
   page = 'board'
+  if (desktop) state().lastView = page
   root.className = 'editor board ' + (collapsed ? 'slim ' : '') + (navOpen ? 'side-active' : '')
   const pages = board.boxes
     .map(
@@ -817,9 +835,11 @@ async function finishBoard(draft, changes = []) {
   s.graph = graph
   s.consistency = { visual: draft.visual, reviewed: draft.reviewed, changes: changes.length, interaction }
   s.locked = []
+  delete s.viewport
   activeLane = 0
   pendingBoard = null
   route(pid() + '/board')
+  scheduleSave()
 }
 
 function snapshot(reason) {
@@ -899,6 +919,10 @@ function installPan() {
     )
     .on('zoom', ({ transform }) => {
       z = transform.k
+      if (desktop) {
+        state().viewport = { x: transform.x, y: transform.y, k: z, lane: activeLane, hand }
+        scheduleSave()
+      }
       paper.style.transform = 'translate(' + transform.x + 'px,' + transform.y + 'px) scale(' + z + ')'
       pan.style.backgroundPosition = transform.x + 'px ' + transform.y + 'px'
       pan.style.backgroundSize = 18 * Math.max(0.45, z) + 'px ' + 18 * Math.max(0.45, z) + 'px'
@@ -922,7 +946,10 @@ function installPan() {
     { passive: false, capture: true },
   )
   pan.classList.toggle('hand', hand)
-  zoom('width')
+  const view = state().viewport
+  if (desktop && view && [view.x, view.y, view.k].every(Number.isFinite) && view.k > 0)
+    camera.call(panBehavior.transform, zoomIdentity.translate(view.x, view.y).scale(view.k))
+  else zoom('width')
 }
 function zoom(target) {
   const el = $('.pan')
@@ -1160,7 +1187,7 @@ function exportBoard() {
   setTimeout(() => URL.revokeObjectURL(url), 2000)
 }
 
-function inspectNode(id) {
+function inspectNode(id, draft) {
   const b = nodeFor(id)
   if (!b) return
   activeNode = id
@@ -1168,12 +1195,13 @@ function inspectNode(id) {
   $('.outline-tree').innerHTML = tree()
   const el = $('.pan'),
     k = Math.min(1.05, (el.clientHeight - 85) / 706, (el.clientWidth - 65) / 375)
-  camera.call(
-    panBehavior.transform,
-    zoomIdentity
-      .translate(el.clientWidth / 2 - (b.x + 187.5) * k, el.clientHeight / 2 - (b.y + 353) * k)
-      .scale(k),
-  )
+  if (!draft)
+    camera.call(
+      panBehavior.transform,
+      zoomIdentity
+        .translate(el.clientWidth / 2 - (b.x + 187.5) * k, el.clientHeight / 2 - (b.y + 353) * k)
+        .scale(k),
+    )
   $$('.node').forEach((el) => el.classList.toggle('active', el.dataset.node === id))
   const links = board.routes
     .filter((r) => [r.edge.fromNodeId, r.edge.toNodeId].includes(id))
@@ -1203,9 +1231,9 @@ function inspectNode(id) {
   )
   const iframe = $('.edit-phone iframe'),
     surface = $('.editor-hit')
-  iframe.onload = () => mountInspector(b, iframe.contentDocument, surface, locked)
+  iframe.onload = () => mountInspector(b, iframe.contentDocument, surface, locked, draft)
 }
-function mountInspector(b, doc, surface, locked) {
+function mountInspector(b, doc, surface, locked, draft) {
   if (!surface.isConnected || !doc?.body?.firstElementChild) return
   const actionNames = () =>
     new Map(
@@ -1303,6 +1331,7 @@ function mountInspector(b, doc, surface, locked) {
     const bound = (v, a, b) => Math.max(Math.min(0, a), Math.min(Math.max(0, b), v))
     current.style.translate = `${Math.round(left + bound(x, -r.left, 375 - r.right))}px ${Math.round(top + bound(y, -r.top, 706 - r.bottom))}px`
     paint()
+    scheduleSave()
   }
   const hex = (str) =>
     '#' +
@@ -1465,7 +1494,39 @@ function mountInspector(b, doc, surface, locked) {
     }
   }
   modal.addEventListener('click', editAction)
+  const project = state()
+  function layerState(el, idx) {
+    return { idx, style: el.style.cssText, text: direct(el).map((t) => t.nodeValue) }
+  }
+  const baseline = desktop ? items.map((el, j) => JSON.stringify(layerState(el, j))) : []
+  if (desktop && draft && !locked && items[draft.idx]) {
+    for (const layer of draft.layers) {
+      const el = items[layer.idx]
+      if (!el) continue
+      el.style.cssText = layer.style
+      direct(el).forEach((t, j) => {
+        if (typeof layer.text[j] === 'string') t.nodeValue = layer.text[j]
+      })
+    }
+    idx = draft.idx
+    undo = draft.undo
+    redo = draft.redo
+    stack()
+  }
+  if (desktop)
+    captureEditor = () => {
+      project.editorDraft = {
+        id: b.id,
+        idx,
+        undo,
+        redo,
+        layers: items.map(layerState).filter((layer, j) => JSON.stringify(layer) !== baseline[j]),
+      }
+    }
   disposeEditor = () => {
+    captureEditor = null
+    delete project.editorDraft
+    scheduleSave()
     dragger.unset()
     modal.removeEventListener('keydown', editorKeys)
     modal.removeEventListener('click', editAction)
@@ -1692,6 +1753,7 @@ async function pick(n, confirmed = false) {
   t.round = Math.floor(n / 3)
   t.mobileChoice = n % 3
   t.auto = false
+  scheduleSave()
   t.reason = ''
   if (changed) s.summary = ''
   if (t.id === 'style') {
@@ -1852,6 +1914,7 @@ function progress(title, desc) {
   )
 }
 async function generate(t, token = ++task) {
+  if (desktop && !activeEngine) throw Error('已保留进度，请先点击右上角「连接」后继续生成。')
   const s = state(),
     first = t.id === 'first',
     style = t.id === 'style'
@@ -1899,6 +1962,7 @@ async function generate(t, token = ++task) {
     (await api(!current.live && collection[sample] ? 'studio/replay' : 'projects', { ...plan, sample })).id
   t.remote = id
   current.source = id
+  scheduleSave()
   if (token !== task) throw Error('已退出')
   const parentRef = !style && !first && current.live ? prev?.ref : ''
   const requiredPages = current.live || style ? [] : t.children.map((id) => s.steps[id].name)
@@ -1932,6 +1996,10 @@ async function generate(t, token = ++task) {
           target.variants.map((c) => c.title).join('、')
         : ''),
   })
+  if (desktop) {
+    s.pending = { job: start.id, step: t.id }
+    scheduleSave()
+  }
   let p
   do {
     await new Promise((resolve) => setTimeout(resolve, 1300))
@@ -1945,6 +2013,17 @@ async function generate(t, token = ++task) {
   const r = p.rounds.at(-1)
   if (!r?.complete) throw Error('未生成完整的三版，请重试')
   if (style) current.source = id
+  delete s.pending
+  const next = appendRound(target, r)
+  if (style) collection[pid()] = next
+  else s.series[t.id] = next
+  t.round = next.variants.length / 3 - 1
+  t.mobileChoice = 0
+  scheduleSave()
+  if (modal.open) modal.classList.remove('working')
+  hide()
+}
+function appendRound(target, r) {
   const variants = [...target.variants]
   for (const d of r.cards) {
     const index = variants.length,
@@ -1966,13 +2045,7 @@ async function generate(t, token = ++task) {
       why: d.designRationale,
     })
   }
-  const next = { variants, reviews: [...target.reviews, r.reviews] }
-  if (style) collection[pid()] = next
-  else s.series[t.id] = next
-  t.round = variants.length / 3 - 1
-  t.mobileChoice = 0
-  if (modal.open) modal.classList.remove('working')
-  hide()
+  return { variants, reviews: [...target.reviews, r.reviews] }
 }
 function liveStart() {
   const id = 'live' + Date.now(),
@@ -1991,6 +2064,7 @@ function liveStart() {
   states[id] = freshState()
   collection[id] = { variants: [], reviews: [] }
   current = p
+  scheduleSave()
   visit('style').catch(fail)
 }
 function fail(err) {
@@ -2153,6 +2227,10 @@ async function command(a) {
   if (network && !activeEngine && ['live', 'auto', 'more', 'compose', 'repair-flow'].includes(x))
     return scan(false)
   switch (x) {
+    case 'save-now':
+      scheduleSave()
+      recorder?.flush()
+      break
     case 'hide':
       hide()
       clearFocus()
@@ -2177,7 +2255,9 @@ async function command(a) {
         await visit('style')
         break
       }
-      route(t)
+      if (desktop && x === 'open' && ['board', 'gallery'].includes(states[t].lastView))
+        route(t + '/' + states[t].lastView)
+      else route(t)
       break
     case 'projects':
       rows(
@@ -2196,6 +2276,7 @@ async function command(a) {
       break
     case 'fav':
       p.star = !p.star
+      scheduleSave(p.id)
       drawCards()
       flash(p.star ? '已加入我的收藏' : '已取消收藏')
       break
@@ -2209,6 +2290,7 @@ async function command(a) {
     case 'trash':
     case 'restore':
       p.trash = x === 'trash'
+      scheduleSave(p.id)
       hide()
       home()
       flash(p.trash ? '已移到回收站' : '已恢复至项目空间')
@@ -2490,6 +2572,7 @@ async function command(a) {
       break
     case 'hand':
       hand = !hand
+      if (s.viewport) s.viewport.hand = hand
       $('.pan').classList.toggle('hand', hand)
       $('.zoomdock .hand').setAttribute('aria-pressed', String(hand))
       break
@@ -2526,6 +2609,18 @@ function attach(f) {
     return
   }
   let obj = info()
+  if (desktop) {
+    const reader = new FileReader()
+    reader.onload = () => {
+      obj.img = reader.result
+      obj.fileName = f.name
+      if (obj === info()) showAttachment()
+      scheduleSave()
+    }
+    reader.onerror = () => flash('参考图读取失败')
+    reader.readAsDataURL(f)
+    return
+  }
   if (obj.img) URL.revokeObjectURL(obj.img)
   obj.img = URL.createObjectURL(f)
   obj.fileName = f.name
@@ -2569,7 +2664,10 @@ document.addEventListener('keydown', (e) => {
 })
 document.addEventListener('click', (e) => {
   const hit = e.target.closest('[data-act]')
-  if (hit && !hit.disabled) command(hit.dataset.act).catch(fail)
+  if (hit && !hit.disabled)
+    command(hit.dataset.act)
+      .catch(fail)
+      .finally(() => scheduleSave())
 })
 document.addEventListener('paste', (e) => {
   if (modal.open || !$('[data-drop]')) return
@@ -2609,12 +2707,13 @@ let resize
 window.addEventListener('resize', () => {
   cancelAnimationFrame(resize)
   resize = requestAnimationFrame(() => {
-    if (page === 'board') zoom('width')
+    if (page === 'board' && !desktop) zoom('width')
   })
 })
 // Resume an interrupted review in the same tab. Keep engine credentials, the
 // prompt drafts and reference files out of the browser cache.
 function remember() {
+  if (desktop) return
   const s = state()
   if (!s || current.live || !network) return
   const { steps, at, graph, edits, locked, snapshots, summary, consistency } = s
@@ -2658,7 +2757,114 @@ function resume() {
       }
     } catch {}
 }
-resume()
+function restoreDesktop() {
+  const result = desktop.load()
+  if (!result?.ok) throw Error('无法读取工作区')
+  const { entries, view, warnings, legacy, unfinished } = result.data
+  for (const json of entries) {
+    try {
+      const { project: p, state: s, first, markup } = decodeProject(json)
+      if (p.live) projects.unshift(p)
+      else Object.assign(byId(p.id), p)
+      states[p.id] = s
+      collection[p.id] = first
+      if (s.pending) {
+        const step = s.steps[s.pending.step]
+        const done = unfinished.find((r) => r.key === p.source)
+        if (done && step) {
+          const bucket = step.id === 'style' ? collection : s.series
+          const key = step.id === 'style' ? p.id : step.id
+          const target = bucket[key] || { variants: [], reviews: [] }
+          if (!target.variants.some((v) => v.ref.startsWith(done.round.id + ':'))) {
+            bucket[key] = appendRound(target, done.round)
+            step.round = bucket[key].variants.length / 3 - 1
+          }
+        }
+        delete s.pending
+        setTimeout(() => scheduleSave(p.id), 0)
+        if (!done) setTimeout(() => flash('上次生成中断，已恢复已完成的设计。连接引擎后可以重试。'), 350)
+      }
+      for (const [id, html] of Object.entries(markup)) fragments[id] = html
+    } catch {
+      warnings.push('项目')
+    }
+  }
+  for (const old of legacy) {
+    try {
+      const id = 'live' + Date.now() + projects.length
+      collection[id] = old.rounds.reduce(appendRound, { variants: [], reviews: [] })
+      projects.push({
+        id,
+        title: String(old.title).replace(/ · 视觉方向$/, ''),
+        desc: old.brief?.split('\n')[0] || old.title,
+        brand: !!old.brand,
+        live: true,
+        source: old.key,
+        symbol: 'FolderClosed',
+        time: '旧版候选',
+      })
+      states[id] = freshState()
+      setTimeout(() => scheduleSave(id), 0)
+    } catch {
+      warnings.push(old.key)
+    }
+  }
+  const viewData = view && JSON.parse(view)
+  if (viewData) {
+    const { order, route, home } = viewData
+    projects.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id))
+    Object.assign(prefs, home, { engine: '连接' })
+    collapsed = !!viewData.collapsed
+    if (route && byId(route.split('/')[0])) history.replaceState(null, '', '#' + route)
+  }
+  recorder = autosaver(
+    desktop,
+    (pending) => {
+      captureEditor?.()
+      const entries = []
+      for (const id of pending) {
+        const p = byId(id)
+        if (!p || (p.live && !p.source)) continue
+        entries.push([id, encodeProject(p, states[id], collection[id], fragments)])
+      }
+      const { filter, sort, view, search, draft, img, fileName, brand } = prefs
+      const route = page === 'home' ? 'home' : pid() + (page === 'study' ? '' : '/' + page)
+      return {
+        entries,
+        view: JSON.stringify({
+          order: projects.map((p) => p.id),
+          route,
+          collapsed,
+          home: { filter, sort, view, search, draft, img, fileName, brand },
+        }),
+      }
+    },
+    (message, error = false) => {
+      for (const el of $$('.save-state')) {
+        el.textContent = message
+        el.classList.toggle('failed', error)
+      }
+      if (error) flash('本机保存失败，请检查可用空间后重试')
+    },
+  )
+  document.addEventListener('input', () => scheduleSave())
+  window.addEventListener('beforeunload', (event) => {
+    scheduleSave()
+    if (!recorder.flush()) {
+      event.preventDefault()
+      event.returnValue = false
+    }
+  })
+  if (warnings.length) setTimeout(() => flash('已尝试从上一份快照恢复，无法读取的项目已保留在本机'), 250)
+}
+if (runtime === 'desktop') {
+  try {
+    restoreDesktop()
+  } catch {
+    root.textContent = '工作区读取失败。请检查本机目录权限后重新打开，原文件已保留。'
+    throw Error('本地工作区未打开')
+  }
+} else resume()
 window.addEventListener('pagehide', remember)
 if (network)
   api('studio/status')
