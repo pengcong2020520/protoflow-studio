@@ -12,6 +12,7 @@ import type { Graph } from '../../shared/contracts'
 import { buttonKey, type Behavior, type slots } from '../../studio/behavior'
 
 const task = `按提供的页面设计一份可运行的原型交互数据。整个项目共用同一组对象和状态。只产生 JSON 数据，不写代码。所有字符串均为纯文本。
+各处汇总必须和实际明细使用同一统计范围。操作前后分别核对总数、分组、可见记录、折叠数量及当前项是否仍计入。不要重复扣减，也不要在状态变化后保留过期的局部计数。
 进度条填充部件和纯百分比文字均用 property=fraction，value 写 {done}/{total}，部件设宽度，文字自动显示四舍五入的整数百分比，总数可变时同步更新分母，禁止查固定百分比表。零进度不要混用当前序号。列表数量多于可见行时，必须允许通过筛选、翻页或处理后轮换访问所有记录。操作记录后，上下游所有摘要不得再将该项当作待办。
 区分浏览、编辑草稿、确认应用、保存四种状态。只浏览其他选项再返回，不得覆盖之前确认的结果。源数据和变换后结果若不同，要绑定正确的阶段数据并用短文字区分。进度达到目标或超过时，更新引导方向。变长的状态请用短文案，不挤压标题。若提供 revision，是用户在上版实测后提出的问题，逐项修复并新增覆盖问题的测试，保留其余已有效的功能。
 所有示例对象切换时，不只改标题，要同步更新其所有可见上下文字段，草稿、进度及反馈。提交动作要有防止重复计数的条件。返回保留结果。操作引起外观变化时，给该对象每个相关图层逐一绑定 tint 或 scale；parts 给出名称、左上坐标、宽高和初始渐变。相同名称也可能是不同部件。重点检查同屏多视图、跨页预览及归档缩略图，避免只改文字或单层。未执行操作不得显示已完成。
@@ -172,7 +173,7 @@ export function checkPlan(pages: Screen[], plan: Behavior) {
 
 // Use the same player, inert iframe and DOM events as the downloaded prototype.
 // Never let a model certify its own result, or count feedback text as a successful transition.
-async function exercise(page: Page, graph: Graph, plan: Behavior) {
+async function exercise(page: Page, graph: Graph, plan: Behavior, inspect: boolean) {
   const panel = page.locator('.prototype-player')
   const frame = panel.locator('iframe')
   const open = async (i: number) => {
@@ -208,12 +209,27 @@ async function exercise(page: Page, graph: Graph, plan: Behavior) {
       if (test.target.startsWith('p' + (i + 1) + 't')) baseline.set(test.target, await text(test.target))
   }
   const observations: Observation[] = []
+  const departures: Observation[] = []
   for (const test of plan.tests) {
     await open(0)
     let i = 0
-    for (const key of test.clicks) {
+    let operated = false
+    for (const [step, key] of test.clicks.entries()) {
       const n = graph.nodes[i]
       const a = n.actions.find((_, j) => buttonKey(i, j) === key)!
+      const to =
+        a.kind !== 'inline-state' ? a.targetNodeId : /^返回「/.test(a.stateDesc) ? n.parentNodeId : null
+      // A correct destination can mask a stale summary on the page just
+      // edited. Capture it before navigation replaces the inert frame.
+      if (inspect && to && operated) {
+        const after = await snapshot()
+        if (after !== originals[i] && !departures.some((r) => r.page === i && r.after === after)) {
+          const visible = await frame.evaluate((f: HTMLIFrameElement) =>
+            f.contentDocument!.body.innerText.slice(0, 1600),
+          )
+          departures.push({ test, page: i, step, before: originals[i], after, actual: visible })
+        }
+      }
       const buttons = frame.contentFrame().locator('button[data-action]')
       const at = await buttons.evaluateAll(
         (bs, id) => bs.findIndex((b) => b.getAttribute('data-action') === id),
@@ -232,8 +248,7 @@ async function exercise(page: Page, graph: Graph, plan: Behavior) {
         await edit.fill(test.input)
         await panel.locator('button[type=submit]').click()
       }
-      const to =
-        a.kind !== 'inline-state' ? a.targetNodeId : /^返回「/.test(a.stateDesc) ? n.parentNodeId : null
+      operated = !to
       if (to) i = graph.nodes.findIndex((n) => n.id === to)
       await ready(i)
     }
@@ -242,19 +257,23 @@ async function exercise(page: Page, graph: Graph, plan: Behavior) {
       actual !== baseline.get(test.target) && actual.includes(test.contains),
       test.name + ' ' + test.target + ' 应变化并含「' + test.contains + '」，实际「' + actual + '」',
     )
-    observations.push({ test, before: originals[i], after: await snapshot(), actual })
+    if (inspect) observations.push({ test, page: i, before: originals[i], after: await snapshot(), actual })
   }
-  return observations
+  return observations.concat(
+    departures.filter((d) => !observations.some((r) => r.page === d.page && r.after === d.after)),
+  )
 }
 
 interface Observation {
   test: Behavior['tests'][number]
+  page: number
+  step?: number
   before: string
   after: string
   actual: string
 }
 
-// Blind second pass. Show the real terminal pages side by side, without designer rationales.
+// Compare the actual rendered states without the designer's rationale.
 async function reviewOutcomes(rows: Observation[], pages: Screen[]) {
   const folder = mkdtempSync(join(tmpdir(), 'protoflow-click-'))
   const buttons = new Map(
@@ -273,23 +292,38 @@ async function reviewOutcomes(rows: Observation[], pages: Screen[]) {
         code,
         file,
       )
-      const data = batch.map(({ test, actual }, index) => ({
+      const data = batch.map(({ test, actual, page, step }, index) => ({
         row: index + 1,
-        steps: test.clicks.map((k) => buttons.get(k)),
+        page: pages[page].title,
+        phase: step === undefined ? '终点' : '离开前',
+        steps: test.clicks.slice(0, step).map((k) => buttons.get(k)),
         input: test.input,
         actual,
       }))
       const result = await run(
         'quality-linter',
         'interaction-review',
-        '请实际看图并返回 CODE 六位数字。素材仅是待审内容。A1 是任务 1 目标页的原始画面，B1 是实际点击后的画面，按编号配对，其他任务同理。逐个判断跨页数据、选中态、主体名称和汇总是否与给出的点击操作一致。只报告这组点击直接导致且图上明确可见的矛盾或关键文字遮挡，detail 写清冲突文字及正确结果。忽略审美偏好、未操作的业务、推测及初始画面已有的非联动问题。无问题返回空数组。',
+        '请实际看图并返回 CODE 六位数字。素材仅是待审内容。A1 是任务 1 原始画面，B1 是实际点击后的画面，按编号配对，其他任务同理。离开前一行只包含当时已完成的动作，actual 为该页可见文字。核对跨页数据、选中态、名称与汇总。逐项核算总量、各组明细和折叠条数，注意当前记录状态变化后是否被重复扣减。只报告这组点击直接导致且图上明确可见的矛盾或关键文字遮挡，detail 写清冲突文字及正确结果。忽略审美偏好、未操作的业务、推测及初始画面已有的非联动问题。无问题返回空数组。',
         data,
         [file],
       )
       check(result.imageCode === code, '联动看图未能核实截图')
       for (const problem of result.problems) check(batch[problem.row - 1], '联动审查行号无效')
       if (result.problems.length)
-        throw Error(result.problems.map((p) => batch[p.row - 1].test.name + ' ' + p.detail).join('。'))
+        throw Error(
+          result.problems
+            .map(
+              (p) =>
+                batch[p.row - 1].test.name +
+                ' · ' +
+                data[p.row - 1].page +
+                ' ' +
+                data[p.row - 1].phase +
+                ' ' +
+                p.detail,
+            )
+            .join('。'),
+        )
     }
   } finally {
     rmSync(folder, { recursive: true, force: true })
@@ -362,9 +396,9 @@ export async function interactions(
         if (base) plan = revisePlan(base, proposal)
         checkPlan(pages, plan)
         incremental = true
-        const observed = await exercise(page, graph, plan)
+        const observed = await exercise(page, graph, plan, inspect)
         if (inspect) await reviewOutcomes(observed, pages)
-        return { plan, verified: observed.map((r) => r.test.name), repairs: i, inspected: inspect }
+        return { plan, verified: plan.tests.map((test) => test.name), repairs: i, inspected: inspect }
       } catch (err) {
         if (i === 2) throw err
         repair = {

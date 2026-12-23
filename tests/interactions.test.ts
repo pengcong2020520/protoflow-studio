@@ -242,7 +242,7 @@ test('新草稿移除重复边框和嵌套面板，保留主按钮、单边线�
   }
 })
 
-test('反馈修复使用上次数据，校对发现矛盾时必须修复并重新走查', async (t) => {
+test('反馈修复复核跳转前的页面，即使终点正确也会修复局部矛盾并重新走查', async (t) => {
   if (!chromePath) return t.skip()
   let reviews = 0
   const offline = mock.run.bind(mock)
@@ -250,14 +250,21 @@ test('反馈修复使用上次数据，校对发现矛盾时必须修复并重�
   t.mock.method(mock, 'run', async (req: import('../server/harness/types').Request) => {
     if (req.schema === 'interaction-review') {
       const { imageCode } = (await offline(req)) as { imageCode: string }
-      return { imageCode, problems: reviews++ ? [] : [{ row: 1, detail: '剩余数量有误' }] }
+      const rows = JSON.parse(req.prompt.split('素材 JSON\n').at(-1)!)
+      const prior = rows.find((row: { phase: string }) => row.phase === '离开前')
+      assert.equal(prior.page, '图书')
+      assert.match(prior.actual, /已借阅/)
+      assert.ok(prior.steps.at(-1).includes('确认'))
+      assert.equal(prior.steps.length, 3)
+      assert.equal(rows[0].actual, '还可借 2 本')
+      return { imageCode, problems: reviews++ ? [] : [{ row: prior.row, detail: '剩余数量有误' }] }
     }
     const data = JSON.parse(req.prompt.split('素材 JSON\n').at(-1)!)
     assert.equal(data.revision.issue, issue)
     if (!reviews) assert.deepEqual(data.revision.plan, plan)
     else {
       assert.deepEqual(data.repair.plan, plan)
-      assert.match(data.repair.issue, /剩余数量有误/)
+      assert.match(data.repair.issue, /图书 离开前 剩余数量有误/)
     }
     return plan
   })
