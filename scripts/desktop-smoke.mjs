@@ -10,6 +10,7 @@ const windows = process.platform === 'win32'
 const bin = join(root, 'CLI with spaces')
 const profile = join(root, 'profile')
 const record = join(root, 'probes')
+const releaseProbe = join(root, 'continue')
 const executablePath = process.argv[2] && resolve(process.argv[2])
 const entry = windows ? join(bin, 'node_modules/@openai/codex/bin/codex.js') : join(bin, 'codex')
 mkdirSync(dirname(entry), { recursive: true })
@@ -20,6 +21,9 @@ writeFileSync(
 const input = require('node:fs').readFileSync(0,'utf8')
 if (!process.argv.includes('--output-schema') || !input.includes('ready')) process.exit(1)
 require('node:fs').appendFileSync(${JSON.stringify(record)}, 'probe\\n')
+const deadline=Date.now()+14000
+while (!require('node:fs').existsSync(${JSON.stringify(releaseProbe)}) && Date.now()<deadline)
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,20)
 console.log(JSON.stringify({ type:'item.completed', item:{type:'agent_message',text:'{"status":"ready"}'} }))
 `,
   { mode: 0o700 },
@@ -83,7 +87,16 @@ async function check(reopen) {
     assert.equal(engines['codex-cli'].available, true)
     const count = Object.entries(engines).filter(([id, e]) => id.endsWith('-cli') && e.available).length
     if (!reopen && count > 1) await button('connect:codex-cli').click()
+    if (!reopen) {
+      await page.waitForFunction(() => document.querySelector('.connect span')?.innerText.includes('验证中'))
+      await page.keyboard.press('Escape')
+      await button('engine').click()
+      assert.equal(await button('connect:codex-cli').isDisabled(), true)
+      assert.equal(await button('connect:codex-cli').innerText(), '验证中')
+      writeFileSync(releaseProbe, 'ok')
+    }
     await page.waitForFunction(() => document.querySelector('.connect span')?.innerText === 'Codex')
+    assert.equal(await page.locator('#modal[open]').count(), 0)
     assert.equal(await api('projects'), 200)
     assert.equal(readFileSync(record, 'utf8'), reopen ? 'probe\nprobe\n' : 'probe\n')
     if (!reopen) {
@@ -97,6 +110,24 @@ async function check(reopen) {
       await button('connect:codex-cli').waitFor()
       assert.equal(await api('projects'), 409)
       assert.equal(await button('engine').innerText(), '连接')
+      // Reproduce a session request arriving after its BrowserWindow was destroyed.
+      // Keep just the test process alive until the request has been rejected.
+      const late = await app.evaluate(async ({ app, BrowserWindow, session }) => {
+        const prevent = (event) => event.preventDefault()
+        app.on('before-quit', prevent)
+        const win = BrowserWindow.getAllWindows()[0]
+        const url = win.webContents.getURL()
+        win.destroy()
+        try {
+          await session.fromPartition('studio').fetch(url)
+          return 'unexpected response'
+        } catch (e) {
+          return win.isDestroyed() && /ERR_(?:ABORTED|BLOCKED_BY_CLIENT|FAILED)/.test(e.message)
+        } finally {
+          app.off('before-quit', prevent)
+        }
+      })
+      assert.equal(late, true)
     }
     console.log(
       reopen

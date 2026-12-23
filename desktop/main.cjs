@@ -31,13 +31,18 @@ async function start() {
   const { listening, desktopToken } = await import('../.local/desktop/backend.mjs')
   const origin = await listening
   const store = workspace(process.env.PROTOFLOW_DATA)
+  // The session outlives the BrowserWindow. A request can still be dispatched
+  // after closing the last window, when reading win.webContents would throw.
+  let ownerId = null
   for (const action of ['load', 'save']) {
     ipcMain.on('studio:' + action, (event, payload) => {
       try {
         const sender = event.senderFrame
         if (
           !sender ||
-          event.sender !== win.webContents ||
+          ownerId === null ||
+          event.sender.isDestroyed() ||
+          event.sender.id !== ownerId ||
           sender !== event.sender.mainFrame ||
           new URL(sender.url).origin !== origin
         )
@@ -52,7 +57,7 @@ async function start() {
   local.setPermissionRequestHandler((_contents, _permission, respond) => respond(false))
   local.setPermissionCheckHandler(() => false)
   local.webRequest.onBeforeSendHeaders({ urls: ['http://*/*', 'https://*/*'] }, (details, respond) => {
-    if (new URL(details.url).origin !== origin || details.webContentsId !== win?.webContents.id)
+    if (ownerId === null || details.webContentsId !== ownerId || new URL(details.url).origin !== origin)
       return respond({ cancel: true })
     respond({ requestHeaders: { ...details.requestHeaders, 'X-ProtoFlow-Session': desktopToken } })
   })
@@ -76,6 +81,10 @@ async function start() {
       devTools: !app.isPackaged,
     },
   })
+  ownerId = win.webContents.id
+  win.webContents.once('destroyed', () => {
+    ownerId = null
+  })
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   win.webContents.on('will-navigate', (event) => event.preventDefault())
   win.webContents.on('will-redirect', (event) => event.preventDefault())
@@ -88,7 +97,11 @@ async function start() {
     })
     if (choice === 1) event.preventDefault()
   })
-  win.on('closed', () => app.quit())
+  win.once('closed', () => {
+    ownerId = null
+    win = null
+    app.quit()
+  })
   Menu.setApplicationMenu(
     Menu.buildFromTemplate([
       ...(process.platform === 'darwin' ? [{ role: 'appMenu' }] : []),

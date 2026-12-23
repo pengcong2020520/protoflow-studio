@@ -1,11 +1,12 @@
 import { launchTool } from './discovery'
+import { cliFailure } from './local-cli'
 import { execFile, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
 import { createInterface } from 'node:readline'
 import { tmpdir } from 'node:os'
 import { copyFileSync, mkdtempSync, rmSync } from 'node:fs'
 import { join, extname } from 'node:path'
-import { schemaPath, check } from '../config/loader'
+import { schemaPath } from '../config/loader'
 import type { HarnessAdapter, Request } from './types'
 const execute = promisify(execFile)
 export class Cli implements HarnessAdapter {
@@ -69,7 +70,7 @@ export class Cli implements HarnessAdapter {
             '--add-dir',
             cwd,
             '--print-timeout',
-            '300s',
+            req.schema === 'probe' ? '60s' : '300s',
           ]
         : [
             'exec',
@@ -88,7 +89,8 @@ export class Cli implements HarnessAdapter {
       const tool = launchTool(this.bin)
       const child = spawn(tool.command, [...tool.args, ...args], {
         cwd,
-        timeout: req.schema === 'probe' ? 60000 : 310000,
+        env: { ...process.env, PWD: cwd },
+        timeout: req.schema === 'probe' ? 65000 : 310000,
         stdio: 'pipe',
         windowsHide: true,
       })
@@ -122,9 +124,13 @@ export class Cli implements HarnessAdapter {
         } catch {}
       })
       const code = await exit
-      if (/quota|429|rate.limit|resource_exhausted/i.test(err) && !output)
-        throw Error('429 引擎额度不足或请求过快')
-      check(code === 0 && output, this.bin + (code === null ? ' 超时' : ' 未返回有效结果，请检查登录与额度'))
+      if (code !== 0 || !output) {
+        if (code === null || /deadline exceeded|timed? ?out|timeout/i.test(err))
+          throw Error(this.bin + (req.schema === 'probe' ? ' 连接验证超时，请检查网络后重试' : ' 生成超时'))
+        if (agy && /unknown flag|flag provided but not defined|unrecognized option/i.test(err))
+          throw Error('agy CLI 不支持当前参数，请在终端运行 agy update 后重新连接')
+        throw Error(cliFailure(this.bin, err))
+      }
       return output
     } finally {
       rmSync(cwd, { recursive: true, force: true })

@@ -285,6 +285,10 @@
   line-height: 1.65;
   margin-top: 14px;
 }
+.engine-pane .error.pending {
+  color: var(--accent);
+}
+
 .error:empty {
   display: none;
 }
