@@ -9,6 +9,14 @@
 - `server/harness/` 负责执行。agy 1.6.1 使用 `--print=` 和双向 stream-json，提示词通过 stdin 的 user 消息传入。CLI 在独立临时目录运行，仅复制所需图片，调用结束后清理。Pi 通过 SDK 的提供商目录与凭据存储接口登录、刷新，Agent 不挂载文件工具。
 - 任务取最近三张适用的参考图，规划阶段采用已提取的摘要。摘要和会话记录存入本机项目。对外仅发送运行阶段和产物，不展示模型内部推理。
 
+## 桌面工作区
+
+Electron 主进程使用当前用户数据目录下的 `workspace`。仅工作台主窗口可以通过 preload 读取和写入检查点，窗口销毁后撤销请求权限。每次启动都需要用户主动连接引擎。连接状态与设计存档相互独立。
+
+- `studio/checkpoint.js` 保存候选原稿、选择树、画板、版本和编辑草稿。按项目合并短时间内的连续修改，正常退出前同步提交。
+- `desktop/workspace.cjs` 将项目检查点写入 `projects/<id>/studio.json`，将工作区顺序、视图和首页草稿写入 `.local/desktop-index.json`。文件带版本和校验和，用临时文件原子替换，上一份有效副本保留为 `.previous`。
+- `studio/behavior.ts` 和 `studio/player.js` 按项目恢复演示数据和导航历史。导出的原型仅携带初始联动方案。
+
 ## 项目与任务
 
 项目以 `projects/<id>/project.json` 为准。`refs` 保存本地文件索引，`rules` 保存开关，`messages` 保存会话，`rounds` 保存探索和单页候选。`graph.json` 是全景副本，`snapshots/<版本>.json` 保存各次提交的图谱。

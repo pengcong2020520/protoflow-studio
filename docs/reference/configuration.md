@@ -8,7 +8,7 @@
 
 使用「自定义 API」时输入 Base URL、API Key 和模型 ID，服务需兼容 OpenAI Chat Completions 流式响应和所需的图片输入。远程地址使用 HTTPS。本机回环地址支持 HTTP。密钥只保留在进程内存中，切换到 CLI、断开或退出即清除。
 
-截图检查依赖已安装的 Chrome、Edge 或 Chromium。需求与相关截图会发给你选择的服务。工作台把生成记录保存在本机应用数据目录下的 `workspace/projects` 中，界面中的临时选择和画板修改请在关窗前导出。
+截图检查依赖已安装的 Chrome、Edge 或 Chromium。需求与相关截图会发给你选择的服务。桌面版的设计和演示进度保存在[本机工作区](../guides/desktop.md)，引擎凭据由对应 CLI 自行管理。
 
 ## 浏览器开发版的引擎管理
 
