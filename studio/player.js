@@ -18,19 +18,50 @@ import { fitDetails } from './detail'
     const r = panel.getBoundingClientRect()
     if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) panel.close()
   }
+  let onDismiss
   panel.onclose = () => {
+    onDismiss?.()
+    onDismiss = null
     panel.querySelector('form')?.remove()
     surface.replaceChildren()
     back.onclick = null
     panel.remove()
   }
-  window.playPanorama = (nodes, start = 0) => {
-    const history = []
+  window.playPanorama = (nodes, start = 0, { saved, onChange } = {}) => {
     const byId = (id) => nodes.find((n) => n.id === id)
-    const controls = new Map()
+    const history = (saved?.history || []).map(byId).filter(Boolean)
+    const controls = new Map(saved?.controls)
     const plan = nodes[0].behavior
-    const runtime = plan && session(plan)
-    const draw = (n) => {
+    const runtime = plan && session(plan, saved?.runtime)
+    const reset = panel.querySelector('.player-reset') || document.createElement('button')
+    if (onChange) {
+      reset.className = 'player-reset'
+      reset.type = 'button'
+      reset.textContent = '重置'
+      reset.title = '恢复初始演示数据并返回首屏'
+      reset.onclick = () => window.playPanorama(nodes, 0, { onChange })
+      close.before(reset)
+    } else reset.remove()
+    let node
+    const checkpoint = (open = true) => {
+      if (!onChange) return
+      const field = panel.querySelector('form textarea')
+      onChange({
+        open,
+        node: node.id,
+        history: history.map((x) => x.id),
+        controls: [...controls],
+        runtime: runtime?.snapshot(),
+        feedback: feedback.textContent,
+        draft: field ? { button: field.dataset.button, value: field.value } : undefined,
+      })
+    }
+    onDismiss = () => {
+      checkpoint(false)
+      reset.onclick = null
+    }
+    const draw = (n, resume) => {
+      node = n
       surface.inert = false
       const page = nodes.indexOf(n)
       panel.dataset.page = String(page + 1)
@@ -43,7 +74,9 @@ import { fitDetails } from './detail'
       }
       back.onclick = goBack
       panel.querySelector('header b').textContent = n.title
-      feedback.textContent = plan ? '演示数据 · 关闭预览后重置' : '仅演示跳转和操作说明'
+      feedback.textContent =
+        resume?.feedback ??
+        (plan ? (onChange ? '演示进度自动保存到本机' : '演示数据 · 关闭预览后重置') : '仅演示跳转和操作说明')
       const iframe = document.createElement('iframe')
       iframe.title = n.title + ' · 交互预览'
       iframe.sandbox = 'allow-same-origin'
@@ -101,6 +134,7 @@ import { fitDetails } from './detail'
               try {
                 feedback.textContent = runtime.fire(rule, input) || a.label
                 update()
+                checkpoint()
               } catch (err) {
                 fail(err)
               }
@@ -113,6 +147,8 @@ import { fitDetails } from './detail'
               '<label><strong></strong><textarea maxlength="120" required></textarea></label><div><button type="button">取消</button><button type="submit" class="primary">确认</button></div>'
             form.querySelector('strong').textContent = a.label
             const field = form.querySelector('textarea')
+            field.dataset.button = rule.button
+            field.oninput = () => checkpoint()
             try {
               field.value = runtime.read(rule)
             } catch (err) {
@@ -124,6 +160,7 @@ import { fitDetails } from './detail'
               surface.inert = false
               form.remove()
               el.focus()
+              checkpoint()
             }
             form.querySelector('button').onclick = dismiss
             form.onkeydown = (e) => {
@@ -141,11 +178,13 @@ import { fitDetails } from './detail'
             panel.append(form)
             field.focus()
             field.select()
+            checkpoint()
             return
           }
           feedback.textContent = a.stateDesc || a.label
           controls.set(n.id, a.actionId)
           highlight()
+          checkpoint()
         }
         function highlight() {
           const id = controls.get(n.id)
@@ -156,14 +195,31 @@ import { fitDetails } from './detail'
         }
         style.textContent += 'button[data-preview-active]{outline:2px solid currentColor;outline-offset:-3px}'
         highlight()
+        const draft = resume?.draft
+        if (draft && runtime?.events.get(draft.button)?.edit) {
+          const action = n.actions.find(
+            (a, index) => buttonKey(page, index) === draft.button && a.kind === 'inline-state',
+          )
+          if (!action) return
+          const source = [...doc.querySelectorAll('button[data-action]')].find(
+            (el) => el.dataset.action === action.actionId,
+          )
+          source?.click()
+          const field = panel.querySelector('form textarea')
+          if (field) {
+            field.value = draft.value
+            checkpoint()
+          }
+        }
       }
       surface.replaceChildren(iframe)
+      if (!resume?.draft) checkpoint()
     }
     if (!panel.open) {
       document.body.append(panel)
       panel.showModal()
     }
-    draw(nodes[start])
+    draw(byId(saved?.node) || nodes[start], saved)
   }
   const store = document.getElementById('play-data')
   if (store) {

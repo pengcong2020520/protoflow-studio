@@ -997,6 +997,13 @@ dialog.prototype-player::backdrop {
 .prototype-player button:hover {
   background: var(--tint);
 }
+.prototype-player .player-reset {
+  width: auto;
+  padding: 0 7px;
+  flex: none;
+  color: var(--second);
+  font-size: 13px;
+}
 .prototype-player button:disabled {
   visibility: hidden;
 }

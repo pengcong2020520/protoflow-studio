@@ -7,7 +7,7 @@ import interact from 'interactjs'
 import { frameDoc } from '../shared/render'
 import { autosaver, encodeProject, decodeProject } from './checkpoint'
 import { fitDetails } from './detail'
-import { bindPage, session } from './behavior'
+import { bindPage, session, slots } from './behavior'
 import { alignPage, fitShortLabels, visualGuide, withReturn } from './theme'
 import { assemble, reviewCopy, withChanges } from './panorama'
 import { layout } from '../shared/layout'
@@ -565,6 +565,7 @@ function locate() {
     drawBoard()
     const saved = state().editorDraft
     if (desktop && saved && nodeFor(saved.id)) inspectNode(saved.id, saved)
+    else if (desktop && state().preview?.open) play()
     return
   }
   if (view === 'gallery') {
@@ -685,7 +686,7 @@ function drawBoard() {
           i,
           nodes[i].actions.map((a) => a.actionId),
           plan,
-          session(plan),
+          session(plan, state().preview?.runtime),
         )()
       } else if (!state().edits[id]) fitDetails(body)
       measureActions(id, el.contentDocument)
@@ -836,6 +837,7 @@ async function finishBoard(draft, changes = []) {
   s.consistency = { visual: draft.visual, reviewed: draft.reviewed, changes: changes.length, interaction }
   s.locked = []
   delete s.viewport
+  delete s.preview
   activeLane = 0
   pendingBoard = null
   route(pid() + '/board')
@@ -847,6 +849,8 @@ function snapshot(reason) {
   s.snapshots.unshift({
     reason,
     consistency: s.consistency,
+    preview: s.preview,
+    viewport: s.viewport && { ...s.viewport },
     edits: { ...s.edits },
     graph: structuredClone(activeGraph()),
     locked: [...s.locked],
@@ -864,6 +868,8 @@ function restore(index) {
     graph: structuredClone(prev.graph),
     locked: [...prev.locked],
     consistency: prev.consistency,
+    preview: prev.preview,
+    viewport: prev.viewport,
   })
   hide()
   activeNode = ''
@@ -1124,6 +1130,7 @@ async function repairFlow() {
     if (!currentRequest()) return
     snapshot('修复联动前')
     s.consistency = { ...record, interaction, stale: false }
+    delete s.preview
     // Reload the clean documents so a previous binding cannot leave a
     // removed label, hidden control or selection on the live canvas.
     for (const el of $$('.node iframe')) {
@@ -1151,6 +1158,21 @@ function previewNodes(includeDoc) {
     actions: n.actions,
     doc: includeDoc ? frameDoc(frameHtml(n)) : undefined,
   }))
+}
+function play() {
+  const project = state(),
+    id = pid()
+  const options = desktop
+    ? {
+        saved: project.preview,
+        onChange(progress) {
+          project.preview = progress
+          scheduleSave(id)
+          if (!progress.open && state() === project && page === 'board') drawBoard()
+        },
+      }
+    : undefined
+  window.playPanorama(previewNodes(true), 0, options)
 }
 function exportBoard() {
   const doc = document.implementation.createHTMLDocument(current.title)
@@ -1240,6 +1262,15 @@ function mountInspector(b, doc, surface, locked, draft) {
       Array.from(doc.querySelectorAll('[data-action]'), (el) => [el.dataset.action, el.textContent.trim()]),
     )
   const originalNames = actionNames()
+  // The editor never adds or removes elements. Slot positions stay stable for
+  // layout/paint edits. A manual change to live text needs a fresh binding.
+  const pageIndex = activeGraph().nodes.findIndex((n) => n.id === b.id)
+  const { texts } = slots(doc.body, 'p' + (pageIndex + 1))
+  const dynamicText = new Map()
+  for (const binding of state().consistency?.interaction?.plan?.bindings || []) {
+    const text = texts.get(binding.target)
+    if (text && ['text', 'fraction'].includes(binding.property)) dynamicText.set(text, text.data)
+  }
   const direct = (e) => Array.from(e.childNodes).filter((k) => k.nodeType === 3 && k.nodeValue.trim())
   const editable = (el) =>
     el instanceof doc.defaultView.HTMLElement && !['BR', 'HR', 'SCRIPT', 'STYLE'].includes(el.tagName)
@@ -1483,14 +1514,15 @@ function mountInspector(b, doc, surface, locked, draft) {
       measureActions(id, doc)
       // Keep the entire document inert, including generated icon paths.
       s.edits[id] = doc.body.innerHTML
-      if (s.consistency?.interaction) s.consistency = { ...s.consistency, stale: true }
+      if ([...dynamicText].some(([text, original]) => text.data !== original))
+        s.consistency = { ...s.consistency, stale: true }
       const node = $$('.node').find((n) => n.dataset.node === id)
       node.querySelector('iframe').srcdoc = frameDoc(s.edits[id])
       $('.outline-tree').innerHTML = tree()
       refreshPaths()
       hide()
       clearFocus()
-      flash('已保存修改，可在版本记录中还原')
+      flash(s.consistency?.stale ? '已更改联动文字，请在检查中修复联动' : '已保存修改，可在版本记录中还原')
     }
   }
   modal.addEventListener('click', editAction)
@@ -1823,7 +1855,9 @@ function reviewChoices(message = '') {
        ? '<label class="inspect-copy"><input type="checkbox" id="inspect-copy" checked><span>用 ' +
          esc(prefs.engine) +
          ' 看图校对跨页内容<small>发送所选页面截图和文字，修改建议由你确认。</small></span></label>' +
-         '<label class="inspect-copy"><input type="checkbox" id="link-actions" checked><span>生成跨页联动并实测<small>用所选页面与需求生成演示数据。启用看图时会一并核对操作前后截图。关闭预览后重置。</small></span></label>'
+         '<label class="inspect-copy"><input type="checkbox" id="link-actions" checked><span>生成跨页联动并实测<small>用所选页面与需求生成演示数据。启用看图时会一并核对操作前后截图。' +
+         (desktop ? '演示进度保存在本机。' : '关闭预览后重置。') +
+         '</small></span></label>'
        : '<p class="muted">离线模式只统一样式并检查跳转，不调用 AI 校对内容。</p>'
  }
  <div class="end">${pending.length && network && !current.live ? btn('offline', '离线试选', 'soft') : ''}${btn('hide', '返回', 'soft')}
@@ -2594,7 +2628,7 @@ async function command(a) {
       await repairFlow()
       break
     case 'play':
-      window.playPanorama(previewNodes(true))
+      play()
       break
     case 'export':
       if (state().consistency?.stale) flash('页面已修改，本次只导出跳转。重新生成并实测后可导出联动。')

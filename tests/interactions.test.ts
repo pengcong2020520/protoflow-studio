@@ -106,6 +106,20 @@ test('进度百分比和图形共用实时分母，增量替换旧文字时不�
     [{ target: 'p1t1', property: 'fraction', value: '{remaining}/5' }],
   )
 })
+test('跨页状态和撤销记录经过 JSON 往返仍可使用，不污染新演示', () => {
+  const before = session(plan)
+  before.fire(plan.events[0])
+  before.fire(plan.events[1], '本地草稿')
+  const saved = JSON.parse(JSON.stringify(before.snapshot()))
+  const restored = session(plan, saved)
+  assert.equal(restored.format('{remaining}/{note}'), '2/本地草稿')
+  restored.fire({ button: 'undo', feedback: '', steps: [{ op: 'undo', key: '_', value: '' }] })
+  assert.equal(restored.format('{remaining}/{note}'), '2/笔记')
+  assert.deepEqual(before.snapshot(), saved)
+  assert.equal(session(plan).format('{remaining}'), '3')
+  assert.throws(() => session(plan, { ...saved, values: [] }))
+  assert.throws(() => session(plan, { ...saved, history: [[['note', 2]]] }))
+})
 test('对象字段隔离、提交幂等、编辑安全、撤销及重新打开', () => {
   const state = session(validate('interactions', plan))
   const fire = (steps: Behavior['events'][0]['steps']) => state.fire({ button: 'x', feedback: 'ok', steps })
@@ -317,6 +331,71 @@ test('选中时复用同组单边线，不重画外框，不改变独立主操�
     assert.deepEqual(result[1].slice(0, 2), ['green', ''])
     assert.match(result[1][3]!, /green/)
     assert.equal(result[2][2], 'green')
+  } finally {
+    await browser.close()
+  }
+})
+
+test('预览恢复操作路径和未提交输入，关闭、重置与独立导出互不影响', async (t) => {
+  if (!chromePath) return t.skip()
+  const code = await build({ entryPoints: ['studio/player.js'], bundle: true, format: 'iife', write: false })
+  const browser = await chromium.launch({ executablePath: chromePath })
+  try {
+    const nodes = library().nodes.map((n, i) => ({
+      ...n,
+      doc: n.htmlFragment,
+      behavior: i ? undefined : plan,
+    }))
+    const open = async (saved?: unknown, portable = false) => {
+      const p = await browser.newPage()
+      p.setDefaultTimeout(4500)
+      await p.addScriptTag({ content: code.outputFiles[0].text })
+      await p.evaluate(
+        ({ nodes, saved, portable }) => {
+          const w = window as any
+          w.playPanorama(
+            nodes,
+            0,
+            portable
+              ? undefined
+              : {
+                  saved,
+                  onChange(s: unknown) {
+                    w.checkpoint = s
+                  },
+                },
+          )
+        },
+        { nodes, saved, portable },
+      )
+      await p.locator('.prototype-player iframe[data-ready]').waitFor()
+      return p
+    }
+    const before = await open()
+    const original = before.frameLocator('iframe')
+    await original.locator('[data-action="open"]').click()
+    await original.locator('[data-action="k0"]').click()
+    await original.locator('[data-action="k1"]').click()
+    await before.locator('textarea').fill('收藏第 17 页')
+    const data = await before.evaluate(() => (window as any).checkpoint)
+    await before.close()
+    const after = await open(data)
+    assert.equal(await after.locator('textarea').inputValue(), '收藏第 17 页')
+    await after.locator('button[type="submit"]').click()
+    const frame = after.frameLocator('iframe')
+    assert.equal(await frame.locator('[data-action="k1"]').innerText(), '收藏第 17 页')
+    await frame.locator('[data-action="k2"]').click()
+    assert.equal(await frame.locator('span').innerText(), '还可借 2 本')
+    await after.locator('.player-close').click()
+    await after.waitForFunction(() => !(window as any).checkpoint.open)
+    const closed = await after.evaluate(() => (window as any).checkpoint)
+    const again = await open(closed)
+    assert.equal(await again.frameLocator('iframe').locator('span').innerText(), '还可借 2 本')
+    const standalone = await open(undefined, true)
+    assert.equal(await standalone.frameLocator('iframe').locator('span').innerText(), '还可借 3 本')
+    assert.equal(await standalone.locator('.player-reset').count(), 0)
+    await again.locator('.player-reset').click()
+    assert.equal(await again.frameLocator('iframe').locator('span').innerText(), '还可借 3 本')
   } finally {
     await browser.close()
   }
