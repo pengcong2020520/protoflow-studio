@@ -1,0 +1,40 @@
+{
+  "additionalProperties": false,
+  "type": "object",
+  "required": [
+    "summary",
+    "choices"
+  ],
+  "properties": {
+    "summary": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "choices": {
+      "type": "array",
+      "items": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "page",
+          "index",
+          "reason"
+        ],
+        "properties": {
+          "page": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "index": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "reason": {
+            "minLength": 1,
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

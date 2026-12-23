@@ -1,0 +1,53 @@
+{
+  "additionalProperties": false,
+  "type": "object",
+  "required": [
+    "imageCode",
+    "changes"
+  ],
+  "properties": {
+    "imageCode": {
+      "pattern": "^[0-9]{6}$",
+      "type": "string"
+    },
+    "changes": {
+      "maxItems": 48,
+      "type": "array",
+      "items": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "page",
+          "index",
+          "before",
+          "after",
+          "reason"
+        ],
+        "properties": {
+          "page": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "index": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "before": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "after": {
+            "minLength": 1,
+            "maxLength": 160,
+            "type": "string"
+          },
+          "reason": {
+            "minLength": 1,
+            "maxLength": 90,
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

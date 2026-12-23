@@ -1,8 +1,9 @@
 {
   "id": "quality-linter",
   "title": "规范体检",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "skills": [
-    "mobile-ui-html-spec"
+    "mobile-ui-html-spec",
+    "cleverless-prototype-design"
   ]
 }

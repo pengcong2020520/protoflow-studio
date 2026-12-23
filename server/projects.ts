@@ -7,6 +7,7 @@ import { check } from './config/loader'
 import { create, get, list, persist, dir } from './graph/store'
 import { free, intake } from './workflow/engine'
 import { explore } from './workflow/explore'
+import { visualOf } from '../shared/visual'
 import { findCard, initialRules } from '../shared/project'
 export const projects = Router()
 export function text(v: unknown, max = 12000) {
@@ -21,7 +22,7 @@ projects.post('/', (req, res) => {
   const rules = structuredClone(initialRules)
   if (Array.isArray(globalRules))
     for (const r of globalRules) rules.push({ id: randomUUID(), label: text(r, 80), enabled: true })
-  const p = create(text(name, 60), text(brief), rules)
+  const p = create(text(name, 60), text(brief), rules, req.body.brand === true)
   if (req.body.example) {
     p.rounds = structuredClone(demo.rounds)
     persist(p)
@@ -79,7 +80,16 @@ projects.get('/:id/references/:ref', (req, res) => {
   res.set('X-Content-Type-Options', 'nosniff').sendFile(r.file, { root: dir(p.id) + '/references' })
 })
 projects.post('/:id/explore/generate', (req, res) => {
-  res.json(explore(get(req.params.id), { parent: req.body.parentNodeId, prompt: req.body.prompt }))
+  res.json(
+    explore(get(req.params.id), {
+      parent: req.body.parentNodeId,
+      prompt: req.body.prompt,
+      visualFrom: req.body.visualFrom,
+      fresh: req.body.fresh === true,
+      requireBranches: req.body.requireBranches === true,
+      requiredPages: req.body.requiredPages,
+    }),
+  )
 })
 projects.post('/:id/explore/fuse', (req, res) => {
   const { selectedVariantIds, fusionPrompt, parentNodeId } = req.body
@@ -87,6 +97,7 @@ projects.post('/:id/explore/fuse', (req, res) => {
   res.json(
     explore(get(req.params.id), {
       fusion: selectedVariantIds,
+      visualFrom: req.body.visualFrom,
       prompt: text(fusionPrompt),
       parent: parentNodeId,
     }),
@@ -101,6 +112,17 @@ projects.post('/:id/explore/select', (req, res) => {
       p.rounds.some((r) => r.complete && !r.nodeId && variantId.startsWith(r.id + ':')),
     '请选择已完成的方案',
   )
+  if (req.body.styleOnly === true) {
+    check(
+      visualOf(p, variantId) && p.rounds.some((r) => !r.parent && variantId.startsWith(r.id + ':')),
+      '请选择首屏视觉',
+    )
+    p.visualSource = variantId
+    p.selected = ''
+    persist(p)
+    return res.json(explore(p, { parent: '', visualFrom: variantId }))
+  }
+  p.visualSource = undefined
   p.selected = variantId
   persist(p)
   res.json(expand ? explore(p) : p)

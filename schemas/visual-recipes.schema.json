@@ -1,0 +1,166 @@
+{
+  "additionalProperties": false,
+  "type": "object",
+  "required": [
+    "recipes"
+  ],
+  "properties": {
+    "recipes": {
+      "minItems": 3,
+      "maxItems": 3,
+      "type": "array",
+      "items": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "variantKey",
+          "title",
+          "recipe",
+          "designRationale",
+          "direction",
+          "visual"
+        ],
+        "properties": {
+          "variantKey": {
+            "type": "string",
+            "enum": [
+              "A",
+              "B",
+              "C"
+            ]
+          },
+          "title": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "recipe": {
+            "additionalProperties": false,
+            "type": "object",
+            "required": [
+              "layoutSkeleton",
+              "infoDimension",
+              "interactionModel"
+            ],
+            "properties": {
+              "layoutSkeleton": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "infoDimension": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "interactionModel": {
+                "minLength": 1,
+                "type": "string"
+              }
+            }
+          },
+          "designRationale": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "direction": {
+            "additionalProperties": false,
+            "type": "object",
+            "required": [
+              "layout",
+              "style",
+              "brief"
+            ],
+            "properties": {
+              "layout": {
+                "minLength": 1,
+                "maxLength": 24,
+                "type": "string"
+              },
+              "style": {
+                "minLength": 1,
+                "maxLength": 24,
+                "type": "string"
+              },
+              "brief": {
+                "minLength": 1,
+                "type": "string"
+              }
+            }
+          },
+          "visual": {
+            "additionalProperties": false,
+            "type": "object",
+            "required": [
+              "name",
+              "canvas",
+              "ink",
+              "surface",
+              "primary",
+              "onPrimary",
+              "accent",
+              "display",
+              "corners",
+              "motif",
+              "treatment"
+            ],
+            "properties": {
+              "name": {
+                "minLength": 1,
+                "maxLength": 14,
+                "type": "string"
+              },
+              "canvas": {
+                "pattern": "^#[0-9A-Fa-f]{6}$",
+                "type": "string"
+              },
+              "ink": {
+                "pattern": "^#[0-9A-Fa-f]{6}$",
+                "type": "string"
+              },
+              "surface": {
+                "pattern": "^#[0-9A-Fa-f]{6}$",
+                "type": "string"
+              },
+              "primary": {
+                "pattern": "^#[0-9A-Fa-f]{6}$",
+                "type": "string"
+              },
+              "onPrimary": {
+                "pattern": "^#[0-9A-Fa-f]{6}$",
+                "type": "string"
+              },
+              "accent": {
+                "pattern": "^#[0-9A-Fa-f]{6}$",
+                "type": "string"
+              },
+              "display": {
+                "type": "string",
+                "enum": [
+                  "serif",
+                  "sans",
+                  "mono",
+                  "rounded"
+                ]
+              },
+              "corners": {
+                "type": "string",
+                "enum": [
+                  "square",
+                  "small",
+                  "large",
+                  "pill"
+                ]
+              },
+              "motif": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "treatment": {
+                "minLength": 1,
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -9,7 +9,8 @@ import {
   ShieldCheck,
   Undo2,
 } from 'lucide-react'
-import { layout, short, W, H } from '../../shared/layout'
+import { Diagram } from '../../shared/Diagram'
+import { layout, W, H } from '../../shared/layout'
 import { busy, type Project } from '../../shared/project'
 import { lint } from '../../shared/lint'
 import { Modal } from './Settings'
@@ -166,10 +167,19 @@ export function Board({
             className="sheet"
             style={{ width: grid.width, height: grid.height, transform: 'scale(' + scale + ')' }}
           >
+            <Diagram title={p.name} grid={grid} selected={selected} />
+            {grid.routes.map((r) => (
+              <button
+                key={r.edge.id}
+                type="button"
+                className="route-label"
+                aria-label={'定位目标页 · ' + r.edge.label}
+                onClick={() => focus(r.edge.toNodeId)}
+                style={{ left: r.labelX - r.labelWidth / 2, top: r.labelY - 13, width: r.labelWidth }}
+              />
+            ))}
             {grid.lanes.map((l) => (
-              <section className="lane" key={l.id} style={{ top: l.top, height: l.height }}>
-                <span>{l.code}</span>
-                {l.title}
+              <section className="lane" key={l.id} style={{ top: l.top + 20 }} aria-label={l.title}>
                 <button
                   disabled={loading}
                   className={'ml-5 ' + (l.locked ? 'active' : '')}
@@ -191,24 +201,6 @@ export function Board({
                 </button>
               </section>
             ))}
-            <svg width={grid.width} height={grid.height} className="absolute pointer-events-none">
-              <defs>
-                <marker id="tip" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto">
-                  <path d="M0 0L6 3L0 6Z" fill="#dc684a" />
-                </marker>
-              </defs>
-              {grid.routes.map((r) => (
-                <g
-                  key={r.edge.id}
-                  opacity={!selected || [r.edge.fromNodeId, r.edge.toNodeId].includes(selected) ? 1 : 0.15}
-                >
-                  <path d={r.d} stroke="#dc684a" strokeWidth="2" fill="none" markerEnd="url(#tip)" />
-                  <text x={r.labelX} y={r.labelY} fill="#ad482f" fontSize="13" textAnchor="middle">
-                    {short(r.edge.label)}
-                  </text>
-                </g>
-              ))}
-            </svg>
             {grid.boxes.map(({ x, y, n }) => (
               <button
                 key={n.id}
@@ -217,8 +209,8 @@ export function Board({
                 style={{ left: x, top: y, width: W, height: H }}
                 onClick={() => focus(n.id)}
               >
-                <b>
-                  {n.code}　{n.title}
+                <b className="frame-tag">
+                  <span>{n.code}</span>　{n.title}
                 </b>
                 <Preview html={n.htmlFragment} title={n.title} />
               </button>

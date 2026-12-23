@@ -2,7 +2,17 @@ import { useState, useEffect, type ReactNode } from 'react'
 import { X, LoaderCircle, CircleCheck, Settings2 } from 'lucide-react'
 import type { Adapter, Doctor, Settings } from '../../shared/contracts'
 import { api } from './api'
-export const names = { 'agy-cli': 'agy CLI', 'pi-sdk': 'Pi SDK', 'codex-cli': 'Codex CLI', mock: '离线示例' }
+export const names = {
+  'agy-cli': 'agy CLI',
+  'pi-sdk': 'Pi SDK',
+  'codex-cli': 'Codex CLI',
+  mock: '离线示例',
+  'opencode-cli': 'OpenCode',
+  'claude-cli': 'Claude Code',
+  'kimi-cli': 'Kimi Code',
+  'pi-cli': 'Pi CLI',
+  compatible: '自定义 API',
+}
 export function Modal({ title, children, close }: { title: string; children: ReactNode; close: () => void }) {
   useEffect(() => {
     const esc = (e: KeyboardEvent) => {
@@ -188,7 +198,7 @@ export function Engines({ info, update }: { info?: Doctor; update: (d: Doctor) =
                   重载 Agent 配置
                 </button>
               </details>
-              <p className="my-4 muted">Chrome 导出环境 · {info.chrome ? '就绪' : '未找到'}</p>
+              <p className="my-4 muted">Chrome 截图与导出环境 · {info.chrome ? '就绪' : '未找到'}</p>
             </fieldset>
           )}
           <div className="row">

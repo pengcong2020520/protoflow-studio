@@ -1,0 +1,45 @@
+name: Windows desktop
+on:
+  push:
+    paths:
+      - desktop/**
+      - studio/**
+      - server/**
+      - shared/**
+      - agents/**
+      - skills/**
+      - schemas/**
+      - package*.json
+      - scripts/desktop-smoke.mjs
+      - .github/workflows/desktop.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  installer:
+    runs-on: windows-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run package:desktop -- --win
+      - name: Install for the current runner and verify the installed executable
+        shell: pwsh
+        run: |
+          $destination = Join-Path $env:RUNNER_TEMP 'ProtoFlow'
+          $installer = Resolve-Path '.local/installers/ProtoFlow-Studio-Setup.exe'
+          $result = Start-Process -FilePath $installer -ArgumentList '/S',"/D=$destination" -Wait -PassThru
+          if ($result.ExitCode -ne 0) { throw 'Installer failed' }
+          node scripts/desktop-smoke.mjs "$destination\ProtoFlow Studio.exe"
+          if ($LASTEXITCODE -ne 0) { throw 'Installed app did not pass' }
+          Get-FileHash $installer -Algorithm SHA256 | Format-List
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ProtoFlow-Windows-x64
+          path: .local/installers/ProtoFlow-Studio-Setup.exe
+          if-no-files-found: error
+          retention-days: 7
