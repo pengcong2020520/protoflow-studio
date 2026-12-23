@@ -4,7 +4,7 @@
   "description": "ProtoFlow Studio 全景交互原型工作台",
   "author": "ProtoFlow Studio",
   "main": "desktop/main.cjs",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "engines": {
     "node": ">=24"
