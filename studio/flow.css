@@ -1560,3 +1560,100 @@ dialog.prototype-player::backdrop {
   color: var(--accent);
   background: #effaf6;
 }
+.note-item {
+  margin-top: 14px;
+}
+.note-item .bubble {
+  position: relative;
+  margin-top: 0;
+  padding-right: 26px;
+}
+.extra-notes .bubble img {
+  display: block;
+  max-width: 100%;
+  max-height: 120px;
+  border-radius: 8px;
+  margin-top: 8px;
+  object-fit: cover;
+}
+.note-del {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border-radius: 6px;
+  color: #7c8e88;
+  opacity: 0;
+  transition: opacity 0.14s ease, background 0.14s ease, color 0.14s ease;
+}
+.note-item:hover .note-del,
+.note-item:focus-within .note-del {
+  opacity: 1;
+}
+.note-del:hover {
+  background: rgba(15, 36, 28, 0.08);
+  color: #a93b2a;
+}
+.note-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px 8px;
+  margin-top: 5px;
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+.note-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--second);
+}
+.note-status .pulse-dot {
+  width: 6px;
+  height: 6px;
+}
+.note-status.running {
+  color: var(--accent);
+}
+.note-status.applied {
+  color: #0e725e;
+}
+.note-status.warn {
+  color: #9a6513;
+}
+.note-status.err {
+  color: #a93b2a;
+}
+.note-act {
+  min-height: 22px;
+  padding: 1px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--line2);
+  background: #fff;
+  color: #465752;
+  font-size: 11.5px;
+  font-weight: 500;
+}
+.note-act:hover {
+  background: #f2f7f5;
+  color: #16493d;
+}
+.note-act.primary-link {
+  border-color: #b7dfd2;
+  background: #f0faf6;
+  color: var(--accent);
+  font-weight: 560;
+}
+.note-act.primary-link:hover {
+  background: #e1f5ee;
+}
+.small-prompt .send-hint {
+  margin-left: 6px;
+  font-size: 11.5px;
+  color: #7c8d87;
+  user-select: none;
+}

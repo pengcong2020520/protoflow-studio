@@ -1,6 +1,6 @@
 import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
@@ -456,4 +456,105 @@ test('等待过程进度文案不包含引擎标识、技能名、Schema 或代�
   while (busy(p)) await wait(5)
   assert.equal(p.job?.status, 'waiting')
   for (const s of p.job!.steps) assert.doesNotMatch(s, forbidden, '重画包含技术文案: ' + s)
+})
+
+test('explore 与 redrawCard 将 userRequest 与参考图传入模型并在结束后清理临时文件', async (t) => {
+  const { redrawCard } = await import('../server/workflow/explore')
+  const { mock } = await import('../server/harness/mock.adapter')
+  configure({ ...settings, defaultAdapter: 'mock', agentOverrides: {}, fallback: '' })
+  const base = mock.run.bind(mock)
+  const seen: { schema: string; prompt: string; images: string[]; readable: boolean }[] = []
+  t.mock.method(mock, 'run', async (req: import('../server/harness/types').Request) => {
+    const readable =
+      req.images.length > 0 && req.images.every((img) => existsSync(img) && readFileSync(img).length > 0)
+    seen.push({ schema: req.schema, prompt: req.prompt, images: [...req.images], readable })
+    return base(req)
+  })
+  const pngBytes = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+    'base64',
+  )
+  const p = create('专注计时', '设计番茄钟专注页面')
+  const reqText = '屏幕中间放置大圆圈倒计时，底部提供停止与开始切换按钮'
+  explore(p, {
+    userRequest: reqText,
+    referenceImages: [{ ext: 'png', data: pngBytes }],
+  })
+  while (busy(p)) await wait(5)
+  assert.equal(p.job?.status, 'waiting', p.job?.steps.at(-1))
+
+  const planCall = seen.find((c) => c.schema === 'visual-recipes')
+  const variantCalls = seen.filter((c) => c.schema === 'variant')
+  assert.ok(planCall, '应调用 visual-recipes')
+  assert.ok(variantCalls.length >= 3, '应至少调用 3 次 variant')
+  for (const call of [planCall, ...variantCalls]) {
+    assert.ok(call.prompt.includes('最高优先级') || call.prompt.includes('严格落实用户最新明确要求'))
+    assert.ok(call.prompt.includes(reqText))
+    assert.equal(call.images.length, 1)
+    assert.equal(call.readable, true)
+    assert.equal(existsSync(call.images[0]), false, '参考图临时文件应在任务结束后清理')
+  }
+
+  seen.length = 0
+  const redrawText = '将主圆圈改为细线进度环并突出暂停文案'
+  const r = p.rounds[0]
+  redrawCard(p, {
+    roundId: r.id,
+    variantKey: 'A',
+    userRequest: redrawText,
+    referenceImages: [{ ext: 'png', data: pngBytes }],
+  })
+  while (busy(p)) await wait(5)
+  assert.equal(p.job?.status, 'waiting', p.job?.steps.at(-1))
+  const redrawCall = seen.find((c) => c.schema === 'visual-replacement')
+  assert.ok(redrawCall, '应调用 visual-replacement')
+  assert.ok(redrawCall.prompt.includes(redrawText))
+  assert.equal(redrawCall.images.length, 1)
+  assert.equal(redrawCall.readable, true)
+  assert.equal(existsSync(redrawCall.images[0]), false, '单卡重画参考图临时文件应被清理')
+})
+
+test('探索接口校验参考图格式与数量并接受合法 base64 图片', async (t) => {
+  const { once } = await import('node:events')
+  const express = (await import('express')).default
+  const { projects } = await import('../server/projects')
+  configure({ ...settings, defaultAdapter: 'mock', agentOverrides: {}, fallback: '' })
+  const app = express()
+  app.use(
+    ['/api/projects/:id/explore/generate', '/api/projects/:id/explore/redraw'],
+    express.json({ limit: '16mb' }),
+  )
+  app.use(express.json({ limit: '256kb' }))
+  app.use('/api/projects', projects)
+  app.use(((err, _req, res, _next) => {
+    res.status(400).json({ error: err.message })
+  }) as import('express').ErrorRequestHandler)
+  const server = app.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => server.close())
+  const port = (server.address() as import('node:net').AddressInfo).port
+  const baseUrl = `http://127.0.0.1:${port}/api/projects`
+  const p = create('接口参考图测试', '验证上传限制')
+  const validPng =
+    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
+
+  const post = async (body: unknown) =>
+    fetch(`${baseUrl}/${p.id}/explore/generate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+
+  const badMime = await post({ referenceImages: ['data:text/plain;base64,SGVsbG8='] })
+  assert.equal(badMime.status, 400)
+  const tooMany = await post({ referenceImages: [validPng, validPng, validPng] })
+  assert.equal(tooMany.status, 400)
+
+  const ok = await post({
+    userRequest: '大圆圈倒计时',
+    referenceImages: [validPng],
+  })
+  assert.equal(ok.status, 200)
+  while (busy(p)) await wait(5)
+  assert.equal(p.job?.status, 'waiting', p.job?.steps.at(-1))
 })

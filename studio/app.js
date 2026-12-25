@@ -214,15 +214,44 @@ function stopIdleTimer() {
 }
 function cancelActiveRequest(stateObj) {
   if (stateObj?.remoteId && stateObj?.jobId)
-    api('projects/' + stateObj.remoteId + '/jobs/' + stateObj.jobId + '/cancel', {}).catch(() => {})
+    return api('projects/' + stateObj.remoteId + '/jobs/' + stateObj.jobId + '/cancel', {}).catch(() => {})
+  return Promise.resolve()
 }
 function cancelPrefetch() {
   stopIdleTimer()
-  if (liveStream?.mode !== 'prefetch') return
+  if (liveStream?.mode !== 'prefetch') return Promise.resolve()
   const old = liveStream
   liveStream = null
-  cancelActiveRequest(old)
+  const pending = cancelActiveRequest(old)
   if (page === 'study') refreshPrefetchControls()
+  return pending
+}
+async function stopRunningJob(projectOnly = true) {
+  const projId = pid()
+  if (liveStream && (!projectOnly || liveStream.projectId === projId)) {
+    const cur = liveStream
+    liveStream = null
+    if (cur.noteId) {
+      const note = state().notes.find((m) => m.id === cur.noteId)
+      if (note && note.status === 'generating') note.status = 'cancelled'
+    }
+    await cancelActiveRequest(cur)
+  }
+  if (redrawing && (!projectOnly || redrawing.projectId === projId)) {
+    const cur = redrawing
+    redrawing = null
+    await cancelActiveRequest(cur)
+  }
+}
+function ensureNoteIds(s) {
+  if (!Array.isArray(s.notes)) s.notes = []
+  s.notes.forEach((m, idx) => {
+    if (!m.id) m.id = 'legacy-' + idx
+  })
+  return s.notes
+}
+function notesForStep(s, t = stepNow()) {
+  return ensureNoteIds(s).filter((m) => !m.stepId || m.stepId === t.id)
 }
 function friendlyStatus(text, fallback) {
   if (!text) return fallback
@@ -539,10 +568,43 @@ function discussion() {
          )
          .join('')}</div>`
  }
- <div class="extra-notes">${s.notes.map((m) => '<div class="bubble">' + esc(m.text) + (m.img ? '<img alt="补充参考" src="' + m.img + '">' : '') + '</div><small>已在此预览中暂存</small>').join('')}</div></div>
+ <div class="extra-notes">${notesForStep(s, t)
+   .map((m) => {
+     let metaHtml = ''
+     if (m.status === 'generating') {
+       metaHtml = `<span class="note-status running"><span class="pulse-dot"></span>正在按此要求重画「${esc(t.name)}」…</span>`
+     } else if (m.status === 'applied') {
+       metaHtml =
+         `<span class="note-status applied">${i('Check', 12)}已按此要求生成 3 版方案</span>` +
+         (Number.isInteger(m.round) && m.round !== t.round
+           ? btn('round:' + m.round, '查看第 ' + (m.round + 1) + ' 轮', 'note-act')
+           : '') +
+         btn('retry-note:' + m.id, '重新生成', 'note-act')
+     } else if (m.status === 'waiting-engine') {
+       metaHtml =
+         '<span class="note-status warn">等待连接引擎后自动重画</span>' +
+         btn('retry-note:' + m.id, '连接并重画', 'note-act primary-link')
+     } else if (m.status === 'cancelled') {
+       metaHtml =
+         '<span class="note-status">已停止生成</span>' +
+         btn('retry-note:' + m.id, '重试', 'note-act primary-link')
+     } else if (m.status === 'error') {
+       metaHtml =
+         `<span class="note-status err" title="${esc(m.error || '')}">${esc((m.error || '生成失败').slice(0, 42))}</span>` +
+         btn('retry-note:' + m.id, '重试', 'note-act primary-link')
+     } else if (m.status === 'offline') {
+       metaHtml = '<span class="note-status">离线预览无法调用模型，请在桌面端重试</span>'
+     } else {
+       metaHtml =
+         '<span class="note-status warn">尚未应用到当前方案</span>' +
+         btn('retry-note:' + m.id, '按此要求重画', 'note-act primary-link')
+     }
+     return `<div class="note-item"><div class="bubble">${tool('remove-note:' + m.id, 'X', '移除此条要求', 'note-del', 13)}${esc(m.text)}${m.img ? '<img alt="补充参考" src="' + esc(m.img) + '">' : ''}</div><div class="note-meta">${metaHtml}</div></div>`
+   })
+   .join('')}</div></div>
  <div class="compose-mini">
  ${btn('rules', i('ShieldCheck', 16) + '全局规则<span class="rule-count">' + s.rules.filter(Boolean).length + '</span><span class="grow"></span>' + i('Settings2', 15), 'soft rules')}
- <div class="small-prompt" data-drop><textarea id="note" aria-label="补充需求" placeholder="补充需求，或粘贴参考图…" maxlength="1200">${esc(s.draft)}</textarea><div class="file-preview"></div><div class="promptbar">${tool('attach', 'Paperclip', '添加参考图')}<span class="grow"></span>${tool('send', 'ArrowUp', '添加到对话', 'send', 18, s.draft.trim() || s.img ? '' : 'disabled')}</div></div>
+ <div class="small-prompt" data-drop><textarea id="note" aria-label="补充需求" placeholder="告诉 AI 怎么改「${esc(t.name)}」（布局、控件、交互），发送即重画本页…" maxlength="1200">${esc(s.draft)}</textarea><div class="file-preview"></div><div class="promptbar">${tool('attach', 'Paperclip', '添加参考图')}<span class="send-hint">Enter 发送并重画</span><span class="grow"></span>${tool('send', 'ArrowUp', '发送并按此要求重画「' + esc(t.name) + '」', 'send', 18, s.draft.trim() || s.img ? '' : 'disabled')}</div></div>
  </div></div>`
 }
 function dots(v) {
@@ -695,7 +757,7 @@ function study() {
  ${emptyStageHtml || '<div class="study">' + cardsHtml + '</div>'}
  </div></section>`
   showAttachment()
-  if (s.notes.length) $('.dialog-feed').scrollTop = $('.dialog-feed').scrollHeight
+  if (notesForStep(s, t).length) $('.dialog-feed').scrollTop = $('.dialog-feed').scrollHeight
   pollAsyncReview(t)
   schedulePrefetch()
 }
@@ -2144,7 +2206,9 @@ async function autoSelect(online) {
         ? await api('studio/decide', {
             preferences: preference.map(summarize),
             options,
-            notes: s.notes.map((m) => m.text),
+            notes: s.notes
+              .map((m) => (m.text ? (m.stepName ? '[' + m.stepName + '] ' + m.text : m.text) : ''))
+              .filter(Boolean),
           })
         : {
             summary: '本地试选依据基础风格和亲自选过的页面，比较色彩、字体和控件形状。未调用模型。',
@@ -2204,10 +2268,19 @@ function buildExplorePayload(t) {
     base = selectedAt(s.steps.style),
     parent = s.steps[t.parent]
   const prev = parent && selectedAt(parent)
-  const hints = s.notes
-    .map((m) => m.text)
-    .slice(-8)
-    .join('。')
+  const pageNotes = notesForStep(s, t)
+  const textNotes = pageNotes.map((m) => (m.text || '').trim()).filter(Boolean)
+  const latestNote = textNotes.at(-1) || ''
+  const earlierNotes = textNotes.slice(-5, -1)
+  const userRequest = latestNote
+    ? earlierNotes.length
+      ? latestNote + '\n补充要求：' + earlierNotes.join('；')
+      : latestNote
+    : ''
+  const referenceImages = pageNotes
+    .map((m) => m.img)
+    .filter((src) => typeof src === 'string' && src.startsWith('data:image/'))
+    .slice(-2)
   const brandStyle = style && current.brand
   const taskName = brandStyle ? '统一风格首屏' : style ? '视觉方向' : first ? '首屏' : t.name
   const instructions =
@@ -2233,13 +2306,15 @@ function buildExplorePayload(t) {
           ancestry(t)
             .map((x) => x.name)
             .join(' > ')) +
-      '\n' +
-      hints,
+      (userRequest ? '\n用户最新明确要求：' + userRequest : ''),
     brand: brandStyle,
   }
   const parentRef = !style && !first && current.live ? prev?.ref : ''
   const requiredPages = current.live || style ? [] : t.children.map((id) => s.steps[id].name)
   const prompt =
+    (userRequest
+      ? '【用户对「' + t.name + '」的最新明确要求（最高优先级）】\n' + userRequest + '\n\n'
+      : '') +
     instructions +
     (style
       ? ''
@@ -2247,8 +2322,6 @@ function buildExplorePayload(t) {
     (requiredPages.length
       ? '\n每版必须保留已有下级入口，为 requiredPages 每项绘制独立可见的按钮并用 navigate 指向该页，suggestedTargetTitle 逐字使用对应标题。'
       : '') +
-    '\n' +
-    hints +
     (base && !style
       ? '\n三版沿用 visual 的整套规范，只探索排版、信息组织和操作方式。保持同一业务对象、数量、文案与状态。' +
         (first
@@ -2262,7 +2335,23 @@ function buildExplorePayload(t) {
         '\n避免已有布局 ' +
         target.variants.map((c) => c.title).join('、')
       : '')
-  return { s, first, style, target, base, parent, prev, brandStyle, taskName, plan, parentRef, requiredPages, prompt }
+  return {
+    s,
+    first,
+    style,
+    target,
+    base,
+    parent,
+    prev,
+    brandStyle,
+    taskName,
+    plan,
+    parentRef,
+    requiredPages,
+    prompt,
+    userRequest,
+    referenceImages,
+  }
 }
 async function ensureProjectId(plan) {
   if (current.source) return current.source
@@ -2295,20 +2384,55 @@ function applyRoundProgress(streamObj, r) {
     }
   }
 }
+async function applyChatNote(noteId, stepId) {
+  const s = state()
+  const note = ensureNoteIds(s).find((m) => m.id === noteId)
+  if (!note) return
+  const t = s.steps[stepId] || s.steps[note.stepId] || stepNow()
+  if (!note.stepId) {
+    note.stepId = t.id
+    note.stepName = t.name
+  }
+  if (!network) {
+    note.status = 'offline'
+    scheduleSave()
+    study()
+    flash('离线预览无法调用模型，请在桌面端连接引擎后重试')
+    return
+  }
+  if (!activeEngine) {
+    note.status = 'waiting-engine'
+    scheduleSave()
+    study()
+    requireEngineFor('按新要求重画「' + t.name + '」', () => applyChatNote(note.id, t.id))
+    return
+  }
+  await stopRunningJob()
+  note.status = 'generating'
+  delete note.error
+  scheduleSave()
+  if (s.at !== t.id) setActive(t.id)
+  else study()
+  await generate(t, ++task, { noteId: note.id, freshPrompt: true })
+}
 async function generate(t, token = ++task, opts = {}) {
   const blocking = opts.blocking === true
   const prefetch = opts.prefetch === true
+  const freshPrompt = opts.freshPrompt === true
+  const noteId = opts.noteId || ''
   if (desktop && !activeEngine) throw Error('已保留进度，请先点击右上角「连接」后继续生成。')
-  if (!blocking && !prefetch && isPrefetchingHere(t)) {
+  if (!blocking && !prefetch && !freshPrompt && isPrefetchingHere(t)) {
     liveStream.mode = 'generate'
     liveStream.taskName = t.id === 'style' && !current.brand ? '视觉方向' : t.id === 'first' ? '首屏' : t.name
     setActive(t.id)
     refreshStreamDom()
     return
   }
-  if (!blocking && !prefetch) cancelPrefetch()
-  if (blocking) cancelPrefetch()
-  const { s, style, target, brandStyle, taskName, plan, parentRef, requiredPages, prompt } = buildExplorePayload(t)
+  if (!blocking && !prefetch) await cancelPrefetch()
+  if (blocking) await cancelPrefetch()
+  const { s, style, target, brandStyle, taskName, plan, parentRef, requiredPages, prompt, userRequest, referenceImages } =
+    buildExplorePayload(t)
+  const linkedNote = noteId ? ensureNoteIds(s).find((m) => m.id === noteId) : null
   const projId = pid()
   if (!prefetch) delete lastStepError[projId + ':' + t.id]
   if (blocking) {
@@ -2330,10 +2454,15 @@ async function generate(t, token = ++task, opts = {}) {
         stepId: t.id,
         remoteId,
         jobId: '',
+        noteId,
         mode: prefetch ? 'prefetch' : 'generate',
         roundId: '',
         taskName,
-        statusText: prefetch ? '后台预备下一轮…' : '正在构思三版方向…',
+        statusText: prefetch
+          ? '后台预备下一轮…'
+          : noteId
+            ? '正在按你的要求构思三版方案…'
+            : '正在构思三版方向…',
         cards: {},
         previews: {},
         doneCount: 0,
@@ -2356,6 +2485,8 @@ async function generate(t, token = ++task, opts = {}) {
       asyncReview: !blocking,
       prefetch,
       prompt,
+      userRequest,
+      referenceImages,
     })
     if (streamObj) {
       if (liveStream !== streamObj) {
@@ -2393,6 +2524,11 @@ async function generate(t, token = ++task, opts = {}) {
     } while (['queued', 'running'].includes(p.job?.status))
     if (streamObj && liveStream !== streamObj) return
     if (p.job?.status === 'cancelled') {
+      if (linkedNote) {
+        linkedNote.status = 'cancelled'
+        scheduleSave(projId)
+        if (page === 'study' && pid() === projId && stepNow().id === t.id) study()
+      }
       if (!prefetch) flash('已停止生成')
       return
     }
@@ -2416,6 +2552,11 @@ async function generate(t, token = ++task, opts = {}) {
     if (!wasPrefetch) {
       t.round = next.variants.length / 3 - 1
       t.mobileChoice = 0
+      if (linkedNote) {
+        linkedNote.status = 'applied'
+        linkedNote.round = t.round
+        delete linkedNote.error
+      }
     }
     scheduleSave(projId)
     if (blocking) {
@@ -2425,6 +2566,11 @@ async function generate(t, token = ++task, opts = {}) {
       study()
     }
   } catch (err) {
+    if (linkedNote) {
+      linkedNote.status = 'error'
+      linkedNote.error = err.message || '生成失败，请重试'
+      scheduleSave(projId)
+    }
     if (!prefetch) lastStepError[projId + ':' + t.id] = err.message || '生成失败，请重试'
     if (streamObj && liveStream === streamObj) {
       liveStream = null
@@ -2451,7 +2597,7 @@ async function startRedraw(index) {
     flash('该样张不支持单独重画，请点「换一换」生成新方案')
     return
   }
-  const { plan, requiredPages } = buildExplorePayload(t)
+  const { plan, requiredPages, userRequest, referenceImages } = buildExplorePayload(t)
   const remoteId = await ensureProjectId(plan)
   const detached = !current.live && first
   const jobState = {
@@ -2469,7 +2615,9 @@ async function startRedraw(index) {
     const start = await api('projects/' + remoteId + '/explore/redraw', {
       roundId,
       variantKey,
-      prompt: s.notes.map((m) => m.text).slice(-4).join('。'),
+      prompt: userRequest,
+      userRequest,
+      referenceImages,
       requireBranches: first,
       requiredPages: style ? undefined : requiredPages,
       visualFrom: !style && current.live ? selectedAt(s.steps.style)?.ref : undefined,
@@ -3076,6 +3224,11 @@ async function command(a) {
       if (isStreamingHere()) {
         const cur = liveStream
         liveStream = null
+        if (cur.noteId) {
+          const note = ensureNoteIds(s).find((m) => m.id === cur.noteId)
+          if (note && note.status === 'generating') note.status = 'cancelled'
+          scheduleSave()
+        }
         cancelActiveRequest(cur)
         study()
         flash('已停止生成')
@@ -3180,12 +3333,35 @@ async function command(a) {
       break
     case 'send':
       if (s.draft.trim() || s.img) {
-        s.notes.push({ text: s.draft.trim(), img: s.img })
+        const target = stepNow()
+        const note = {
+          id: 'note-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
+          stepId: target.id,
+          stepName: target.name,
+          text: s.draft.trim(),
+          img: s.img,
+          status: network ? 'pending' : 'offline',
+          at: Date.now(),
+        }
+        ensureNoteIds(s).push(note)
         s.draft = ''
         s.img = ''
-        study()
-        $('#note').focus()
+        s.fileName = ''
+        cancelPrefetch()
+        scheduleSave()
+        await applyChatNote(note.id, target.id)
+        $('#note')?.focus()
       }
+      break
+    case 'retry-note':
+      await applyChatNote(t, stepNow().id)
+      break
+    case 'remove-note':
+      s.notes = ensureNoteIds(s).filter((m) => m.id !== t)
+      cancelPrefetch()
+      scheduleSave()
+      study()
+      flash('已移除该条要求')
       break
 
     case 'node':
@@ -3247,7 +3423,7 @@ function attach(f) {
     return
   }
   let obj = info()
-  if (desktop) {
+  if (desktop || network) {
     const reader = new FileReader()
     reader.onload = () => {
       obj.img = reader.result
