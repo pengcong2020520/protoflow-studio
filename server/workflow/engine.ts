@@ -3,7 +3,49 @@ import { busy, branch, type Project, type Job } from '../../shared/project'
 import { dir, persist } from '../graph/store'
 import { check } from '../config/loader'
 import { run, settings } from '../harness/registry'
-import type { Schema } from '../../shared/contracts'
+import type { Schema, Variant } from '../../shared/contracts'
+
+const activeJobs = new Map<
+  string,
+  { jobId: string; priority: 'foreground' | 'prefetch'; controller: AbortController }
+>()
+const bgReviews = new Map<string, AbortController>()
+
+export function registerBackgroundReview(projectId: string, roundId: string) {
+  const key = projectId + ':' + roundId
+  bgReviews.get(key)?.abort()
+  const controller = new AbortController()
+  bgReviews.set(key, controller)
+  return controller
+}
+
+export function clearBackgroundReview(projectId: string, roundId: string, controller?: AbortController) {
+  const key = projectId + ':' + roundId
+  const cur = bgReviews.get(key)
+  if (!cur) return
+  if (controller && cur !== controller) return
+  if (!controller) cur.abort()
+  bgReviews.delete(key)
+}
+
+export function cancelJob(p: Project, jobId?: string) {
+  const active = activeJobs.get(p.id)
+  const matches = !jobId || p.job?.id === jobId
+  if (!matches) return { ok: true, cancelled: false }
+  let cancelled = false
+  if (active && (!jobId || active.jobId === jobId)) {
+    active.controller.abort()
+    activeJobs.delete(p.id)
+    cancelled = true
+  }
+  if (p.job && ['queued', 'running'].includes(p.job.status)) {
+    p.job.status = 'cancelled'
+    if (p.job.steps.at(-1) !== '已停止生成') p.job.steps.push('已停止生成')
+    persist(p)
+    cancelled = true
+  }
+  return { ok: true, cancelled }
+}
 
 export function context(p: Project, target = '') {
   return {
@@ -27,35 +69,67 @@ export function free(p: Project) {
 export function job(
   p: Project,
   type: string,
-  fn: (call: ReturnType<typeof runner>, step: (s: string) => void) => Promise<'waiting' | 'done'>,
+  fn: (
+    call: ReturnType<typeof runner>,
+    step: (s: string) => void,
+    signal: AbortSignal,
+  ) => Promise<'waiting' | 'done'>,
+  opts?: { priority?: 'foreground' | 'prefetch'; roundId?: string; targetKey?: Variant['variantKey'] },
 ) {
+  const priority = opts?.priority ?? 'foreground'
+  const current = activeJobs.get(p.id)
+  if (priority === 'foreground' && current?.priority === 'prefetch') cancelJob(p)
   free(p)
-  const j: Job = { id: randomUUID(), status: 'queued', type, steps: [] }
+  const controller = new AbortController()
+  const j: Job = {
+    id: randomUUID(),
+    status: 'queued',
+    type,
+    priority,
+    roundId: opts?.roundId,
+    targetKey: opts?.targetKey,
+    steps: [],
+  }
+  activeJobs.set(p.id, { jobId: j.id, priority, controller })
   const step = (s: string) => {
     if (j.status === 'running' && s !== j.steps.at(-1)) {
       j.steps.push(s)
       persist(p)
     }
   }
-  const call = runner(p, step)
+  const call = runner(p, step, controller.signal)
   p.job = j
   p.queued = 0
   persist(p)
   setImmediate(async () => {
+    if (controller.signal.aborted || j.status === 'cancelled') {
+      j.status = 'cancelled'
+      if (activeJobs.get(p.id)?.jobId === j.id) activeJobs.delete(p.id)
+      persist(p)
+      return
+    }
     j.status = 'running'
     persist(p)
     try {
-      j.status = await fn(call, step)
+      const next = await fn(call, step, controller.signal)
+      j.status = controller.signal.aborted ? 'cancelled' : next
     } catch (e) {
-      j.status = 'error'
-      j.steps.push(e instanceof Error ? e.message : '任务失败')
+      if (controller.signal.aborted || (e instanceof Error && e.name === 'AbortError')) {
+        j.status = 'cancelled'
+        if (j.steps.at(-1) !== '已停止生成') j.steps.push('已停止生成')
+      } else {
+        j.status = 'error'
+        j.steps.push(e instanceof Error ? e.message : '任务失败')
+      }
+    } finally {
+      if (activeJobs.get(p.id)?.jobId === j.id) activeJobs.delete(p.id)
+      persist(p)
     }
-    persist(p)
   })
   return j
 }
 
-function runner(p: Project, step: (s: string) => void) {
+export function runner(p: Project, step: (s: string) => void, signal?: AbortSignal) {
   const prefs = structuredClone(settings)
   const refs = p.refs.slice()
   return <K extends Schema>(
@@ -81,6 +155,8 @@ function runner(p: Project, step: (s: string) => void) {
           : [],
       step,
       prefs,
+      undefined,
+      signal,
     )
 }
 

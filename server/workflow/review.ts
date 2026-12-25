@@ -2,7 +2,7 @@ import { randomInt } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { chromium } from 'playwright'
+import { chromium, type Browser } from 'playwright'
 import type { Variant, Output } from '../../shared/contracts'
 import { H, W } from '../../shared/layout'
 import type { VisualReview } from '../../shared/project'
@@ -24,14 +24,19 @@ export async function capture(
   pages: { label: string; card: Pick<Variant, 'htmlFragment'> }[],
   code: string,
   file: string,
+  sharedBrowser?: Browser,
 ) {
   check(chromePath, '首屏看图去重需要 Chrome 或 Chromium')
-  const browser = await chromium.launch({
-    executablePath: chromePath,
-    args: ['--force-device-scale-factor=2'],
-  })
+  const ownBrowser = !sharedBrowser
+  const browser =
+    sharedBrowser ??
+    (await chromium.launch({
+      executablePath: chromePath,
+      args: ['--force-device-scale-factor=2'],
+    }))
+  let page: Awaited<ReturnType<Browser['newPage']>> | undefined
   try {
-    const page = await browser.newPage({
+    page = await browser.newPage({
       viewport: { width: 3 * W + 64, height: 80 + Math.ceil(pages.length / 3) * (H + 58) },
       deviceScaleFactor: 2,
       offline: true,
@@ -90,7 +95,8 @@ export async function capture(
     }
     throw Error('审查图中有空白首屏，请检查页面内容后重试')
   } finally {
-    await browser.close()
+    await page?.close().catch(() => {})
+    if (ownBrowser) await browser.close()
   }
 }
 
@@ -114,32 +120,57 @@ export function redrawKeys(checks: VisualReview['checks']) {
 }
 
 // Compare each new pair exactly once, even when the project outgrows one contact sheet.
+// When redrawing a subset, reuse verified non-similar checks for unchanged pairs.
 export async function reviewScreens(
   current: Variant[],
   history: Variant[],
   call: Call,
+  opts?: { previous?: VisualReview['checks']; changed?: Set<Variant['variantKey']>; browser?: Browser },
 ): Promise<VisualReview> {
   const checks: VisualReview['checks'] = []
+  const reusable = new Map<string, VisualReview['checks'][number]>()
+  if (opts?.previous?.length && opts.changed?.size) {
+    for (const c of opts.previous) {
+      if (
+        !c.similarLayout &&
+        !c.similarStyle &&
+        c.pair.split('/').every((id) => !opts.changed!.has(id as Variant['variantKey']))
+      )
+        reusable.set(c.pair, c)
+    }
+  }
   for (let i = 0; i === 0 || i < history.length; i += 6) {
     const older = history.slice(i, i + 6).map((card, j) => ({ label: 'H' + (i + j + 1), card }))
     const pages = [...current.map((card) => ({ label: card.variantKey, card })), ...older]
-    const pairs = [
+    const allPairs = [
       ...(i === 0 ? ['A/B', 'A/C', 'B/C'] : []),
       ...keys.flatMap((k) => older.map((h) => k + '/' + h.label)),
     ]
-    checks.push(...(await reviewBoard(pages, pairs, call)))
+    const pendingPairs = allPairs.filter((pair) => !reusable.has(pair))
+    if (!pendingPairs.length) {
+      for (const pair of allPairs) checks.push(reusable.get(pair)!)
+      continue
+    }
+    const fresh = await reviewBoard(pages, pendingPairs, call, opts?.browser)
+    const freshMap = new Map(fresh.map((item) => [item.pair, item]))
+    for (const pair of allPairs) checks.push(freshMap.get(pair) ?? reusable.get(pair)!)
   }
   return { checks, redraw: redrawKeys(checks) }
 }
 
-export async function reviewBoard(pages: { label: string; card: Variant }[], pairs: string[], call: Call) {
+export async function reviewBoard(
+  pages: { label: string; card: Variant }[],
+  pairs: string[],
+  call: Call,
+  browser?: Browser,
+) {
   check(pages.length <= 9 && pages.every((p) => /^(?:[ABC]|H[1-9][0-9]*)$/.test(p.label)), '审查页面编号无效')
   const dir = mkdtempSync(join(tmpdir(), 'protoflow-review-'))
   try {
     // The CLI renames the attachment to ref0.png. Pi receives only the image bytes.
     const code = String(randomInt(100000, 1000000))
     const file = join(dir, code + '.png')
-    await capture(pages, code, file)
+    await capture(pages, code, file, browser)
     for (let attempt = 0; ; attempt++) {
       const result = await call(
         'quality-linter',

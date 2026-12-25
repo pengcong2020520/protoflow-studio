@@ -195,3 +195,45 @@ test('复查反复发现同一位置相似时停止，不用失败轮次污染�
   assert.equal(await generate(p), 'waiting')
   assert.equal(p.rounds[1].reviews![0].checks.length, 3)
 })
+
+test('增量看图审查仅发送涉及变更卡片的组合，跳过无关历史分片并合并结果', async () => {
+  const history = [...examples, ...examples, ...examples] // 9 history cards => 2 sheets (H1-H6, H7-H9)
+  const initial = await reviewScreens(examples, history, (id, key, task, data, target, images) => {
+    assert.ok(Array.isArray(images))
+    return run(id, key, task, data, images)
+  })
+  assert.equal(initial.checks.length, 30)
+  const asked: string[][] = []
+  const incremental = await reviewScreens(
+    examples,
+    history,
+    async (_id, _key, _task, data, _target, images) => {
+      const pairs = (data as { pairs: string[] }).pairs
+      asked.push(pairs)
+      const [file] = images as string[]
+      const code = file.split('/').at(-1)!.replace(/\.png$/, '')
+      return {
+        imageCode: code,
+        checks: pairs.map((pair) => ({
+          pair,
+          similarLayout: false,
+          similarStyle: false,
+          evidence: '增量复核通过',
+        })),
+      } as never
+    },
+    { previous: initial.checks, changed: new Set(['C']) },
+  )
+  assert.equal(incremental.checks.length, 30)
+  const sent = asked.flat()
+  assert.equal(sent.length, 11) // C/A? No: A/C, B/C + C/H1..H9
+  assert.ok(sent.every((pair) => pair.split('/').includes('C')))
+  assert.equal(
+    incremental.checks.filter((c) => c.evidence === '增量复核通过').length,
+    11,
+  )
+  assert.equal(
+    incremental.checks.filter((c) => c.evidence === '离线模拟对照').length,
+    19,
+  )
+})

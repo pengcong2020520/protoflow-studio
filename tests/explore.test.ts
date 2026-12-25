@@ -267,3 +267,174 @@ test('实测不可读时只重画受影响的一版，保留其构图与视觉�
   assert.deepEqual(counts, { A: 1, B: 2, C: 1 })
   assert.ok(!project.rounds[0].cards[1].htmlFragment.includes('不可见文字'))
 })
+
+test('非阻塞小尺寸建议经 DOM 自愈后不触发整页模型重画', async (t) => {
+  const { chromePath } = await import('../server/harness/registry')
+  if (!chromePath) return t.skip('缺少 Chromium')
+  const { mock } = await import('../server/harness/mock.adapter')
+  const base = mock.run.bind(mock)
+  configure({ ...settings, defaultAdapter: 'mock', agentOverrides: {}, fallback: '' })
+  const project = create('自愈', '习惯打卡')
+  const counts = { A: 0, B: 0, C: 0 }
+  t.mock.method(mock, 'run', async (req: import('../server/harness/types').Request) => {
+    const value = await base(req)
+    if (req.schema !== 'variant') return value
+    const { plan } = JSON.parse(req.prompt.split('素材 JSON\n')[1])
+    const key = plan.variantKey as keyof typeof counts
+    counts[key]++
+    if (key !== 'C') return value
+    const original = value as import('../shared/contracts').Variant
+    return {
+      ...original,
+      htmlFragment: original.htmlFragment
+        .replace('<button data-action="go"', '<button data-action="go" style="height:16px;padding:0;border:0"')
+        .replace('今日习惯', '<span style="font-size:10px">标签一</span><span style="font-size:10px">标签二</span><span style="font-size:10px">标签三</span>'),
+    }
+  })
+  explore(project)
+  while (busy(project)) await wait(5)
+  assert.equal(project.job?.status, 'waiting', project.job?.steps.at(-1))
+  assert.deepEqual(counts, { A: 1, B: 1, C: 1 })
+})
+
+test('异步看图审查先放行三版卡片，随后在后台补全 reviews', async () => {
+  configure({ ...settings, defaultAdapter: 'mock', agentOverrides: {}, fallback: '' })
+  const p = create('异步审查', '习惯打卡')
+  explore(p, { asyncReview: true })
+  while (busy(p)) await wait(5)
+  assert.equal(p.job?.status, 'waiting', p.job?.steps.at(-1))
+  const r = p.rounds[0]
+  assert.equal(r.complete, true)
+  assert.equal(r.cards.length, 3)
+  assert.ok(r.reviewState === 'pending' || r.reviewState === 'done')
+  for (let i = 0; i < 60 && r.reviewState === 'pending'; i++) await wait(50)
+  assert.equal(r.reviewState, 'done')
+  assert.equal(r.reviews?.length, 1)
+  assert.equal(r.reviews![0].checks.length, 3)
+})
+
+test('单卡重画在风格对比和共享视觉两类轮次均只调用一次模型并保留其余两版', async (t) => {
+  const { redrawCard } = await import('../server/workflow/explore')
+  const { mock } = await import('../server/harness/mock.adapter')
+  const base = mock.run.bind(mock)
+  configure({ ...settings, defaultAdapter: 'mock', agentOverrides: {}, fallback: '' })
+  // Compare round
+  const p = create('单卡风格', '阅读打卡')
+  explore(p)
+  while (busy(p)) await wait(5)
+  assert.equal(p.job?.status, 'waiting')
+  const round = p.rounds[0]
+  const keptA = structuredClone(round.cards[0])
+  const keptC = structuredClone(round.cards[2])
+  let calls = 0
+  t.mock.method(mock, 'run', async (req: import('../server/harness/types').Request) => {
+    if (req.schema === 'visual-replacement') calls++
+    return base(req)
+  })
+  redrawCard(p, { roundId: round.id, variantKey: 'B' })
+  while (busy(p)) await wait(5)
+  assert.equal(p.job?.status, 'waiting', p.job?.steps.at(-1))
+  assert.equal(calls, 1)
+  assert.deepEqual(round.cards[0], keptA)
+  assert.deepEqual(round.cards[2], keptC)
+  t.mock.restoreAll()
+
+  // Shared visual round
+  const p2 = create('单卡布局', '已有品牌', undefined, true)
+  explore(p2)
+  while (busy(p2)) await wait(5)
+  assert.equal(p2.job?.status, 'waiting')
+  const r2 = p2.rounds[0]
+  const oldB = r2.cards[1].htmlFragment
+  const keepA = structuredClone(r2.cards[0])
+  let sharedCalls = 0
+  t.mock.method(mock, 'run', async (req: import('../server/harness/types').Request) => {
+    if (req.schema !== 'variant') return base(req)
+    sharedCalls++
+    const data = JSON.parse(req.prompt.split('素材 JSON\n')[1])
+    return {
+      variantKey: 'B',
+      title: '重画后的布局',
+      designRationale: '重画后的全新布局',
+      recipe: {
+        layoutSkeleton: 'redrawn-shared-b',
+        infoDimension: 'redrawn-info-b',
+        interactionModel: 'redrawn-action-b',
+      },
+      actions: [{ actionId: 'go', label: '继续', kind: 'inline-state', stateDesc: '更新', suggestedTargetTitle: '' }],
+      htmlFragment:
+        '<div style="width:375px;height:706px;background:' +
+        data.visual.canvas +
+        ';color:' +
+        data.visual.ink +
+        ';padding:24px"><section>重画内容</section><button data-action="go" style="height:44px;background:' +
+        data.visual.primary +
+        ';color:' +
+        data.visual.onPrimary +
+        '">继续</button></div>',
+    }
+  })
+  redrawCard(p2, { roundId: r2.id, variantKey: 'B' })
+  while (busy(p2)) await wait(5)
+  assert.equal(p2.job?.status, 'waiting', p2.job?.steps.at(-1))
+  assert.equal(sharedCalls, 1)
+  assert.deepEqual(r2.cards[0], keepA)
+  assert.notEqual(r2.cards[1].htmlFragment, oldB)
+})
+
+test('闲时预生成可被 cancelJob 或前台探索任务自动抢占中断', async (t) => {
+  const { cancelJob } = await import('../server/workflow/engine')
+  const { mock } = await import('../server/harness/mock.adapter')
+  const base = mock.run.bind(mock)
+  configure({ ...settings, defaultAdapter: 'mock', agentOverrides: {}, fallback: '' })
+  const p = create('预生成抢占', '习惯打卡')
+  let abortedCount = 0
+  t.mock.method(mock, 'run', async (req: import('../server/harness/types').Request) => {
+    if (req.schema === 'visual-recipes' && req.signal) {
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(resolve, 400)
+        req.signal!.addEventListener(
+          'abort',
+          () => {
+            clearTimeout(timer)
+            abortedCount++
+            reject(Object.assign(Error('已取消'), { name: 'AbortError' }))
+          },
+          { once: true },
+        )
+      })
+    }
+    return base(req)
+  })
+  const j1 = explore(p, { prefetch: true })
+  await wait(25)
+  assert.equal(cancelJob(p, j1.id).cancelled, true)
+  while (busy(p)) await wait(5)
+  assert.equal(p.job?.status, 'cancelled')
+  assert.equal(abortedCount, 1)
+
+  t.mock.restoreAll()
+  t.mock.method(mock, 'run', async (req: import('../server/harness/types').Request) => {
+    if (req.schema === 'visual-recipes' && !req.prompt.includes('FOREGROUND')) {
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(resolve, 400)
+        req.signal?.addEventListener(
+          'abort',
+          () => {
+            clearTimeout(timer)
+            abortedCount++
+            reject(Object.assign(Error('已取消'), { name: 'AbortError' }))
+          },
+          { once: true },
+        )
+      })
+    }
+    return base(req)
+  })
+  explore(p, { prefetch: true })
+  await wait(25)
+  explore(p, { prompt: 'FOREGROUND' })
+  while (busy(p)) await wait(5)
+  assert.equal(p.job?.status, 'waiting', p.job?.steps.at(-1))
+  assert.ok(abortedCount >= 2)
+})

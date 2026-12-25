@@ -7,6 +7,7 @@ export interface Request {
   images: string[]
   settings: Settings
   step: (s: string) => void
+  signal?: AbortSignal
 }
 export interface HarnessAdapter {
   id: Adapter

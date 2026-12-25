@@ -315,3 +315,64 @@ test('连接失败提示区分服务拒绝、登录和额度问题，不返回�
   assert.match(cliFailure('kimi', 'rate limit'), /429/)
   assert.match(cliFailure('opencode', 'Free usage limit reached. private-value'), /额度已用尽/)
 })
+
+test('agy 不传 json-schema 并附带 Schema 文本，支持 fenced JSON 与 AbortSignal 中止', async (t) => {
+  if (process.platform === 'win32') return t.skip()
+  const { parseJsonResponse } = await import('../server/harness/registry')
+  assert.deepEqual(parseJsonResponse('说明\n```json\n{"status":"ready"}\n```\n结束'), {
+    status: 'ready',
+  })
+  assert.deepEqual(parseJsonResponse('前缀 {"status":"ready"} 后缀'), { status: 'ready' })
+  const dir = mkdtempSync(join(tmpdir(), 'protoflow-agy-fast-'))
+  const original = process.env.PATH
+  t.after(() => {
+    if (original === undefined) delete process.env.PATH
+    else process.env.PATH = original
+    rmSync(dir, { recursive: true, force: true })
+  })
+  writeFileSync(
+    join(dir, 'agy'),
+    `#!/usr/bin/env node
+const fs = require('node:fs')
+const assert = require('node:assert/strict')
+assert.ok(!process.argv.includes('--json-schema'))
+const line = JSON.parse(fs.readFileSync(0, 'utf8'))
+const text = line.message.content
+if (text.startsWith('slow')) {
+  setTimeout(() => {}, 5000)
+} else {
+  assert.match(text, /"required":\\["status"\\]/)
+  console.log(JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: '\`\`\`json\\n{"status":"ready"}\\n\`\`\`' } }))
+}
+`,
+    { mode: 0o700 },
+  )
+  process.env.PATH = dir + delimiter + original
+  const cli = new Cli('agy')
+  const raw = await cli.run({
+    agentId: 'architect-diverger',
+    schema: 'probe',
+    prompt: 'ready',
+    instructions: 'fast',
+    images: [],
+    settings,
+    step: () => {},
+  })
+  assert.deepEqual(parseJsonResponse(raw), { status: 'ready' })
+
+  const ac = new AbortController()
+  setTimeout(() => ac.abort(), 80)
+  await assert.rejects(
+    cli.run({
+      agentId: 'architect-diverger',
+      schema: 'probe',
+      prompt: 'slow',
+      instructions: 'slow',
+      images: [],
+      settings,
+      step: () => {},
+      signal: ac.signal,
+    }),
+    (e: Error) => e.name === 'AbortError',
+  )
+})

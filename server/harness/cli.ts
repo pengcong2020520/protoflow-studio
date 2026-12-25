@@ -7,7 +7,9 @@ import { tmpdir } from 'node:os'
 import { copyFileSync, mkdtempSync, rmSync } from 'node:fs'
 import { join, extname } from 'node:path'
 import { schemaPath } from '../config/loader'
+import { schemas } from '../../shared/contracts'
 import type { HarnessAdapter, Request } from './types'
+const abortError = () => Object.assign(Error('已取消生成'), { name: 'AbortError' })
 const execute = promisify(execFile)
 export class Cli implements HarnessAdapter {
   constructor(readonly bin: 'agy' | 'codex') {}
@@ -39,8 +41,11 @@ export class Cli implements HarnessAdapter {
     }
   }
   async run(req: Request) {
+    if (req.signal?.aborted) throw abortError()
     // Models only receive ephemeral copies of the supplied images, never the project store.
     const cwd = mkdtempSync(join(tmpdir(), 'protoflow-'))
+    let onAbort: (() => void) | undefined
+    let forceKill: ReturnType<typeof setTimeout> | undefined
     try {
       const agy = this.bin === 'agy',
         schema = schemaPath(req.schema)
@@ -52,6 +57,12 @@ export class Cli implements HarnessAdapter {
       const prompt = [
         req.instructions,
         req.prompt,
+        ...(agy
+          ? [
+              '仅返回严格符合以下 JSON Schema 的纯 JSON，不要输出 Markdown 代码块或任何解释文字。',
+              JSON.stringify(schemas[req.schema]),
+            ]
+          : []),
         images.length ? '仅允许读取以下参考图片 ' + images.join(' ') : '请勿调用任何工具。',
       ].join('\n')
       const args = agy
@@ -65,8 +76,6 @@ export class Cli implements HarnessAdapter {
             '--sandbox',
             '--effort',
             'low',
-            '--json-schema',
-            schema,
             '--add-dir',
             cwd,
             '--print-timeout',
@@ -94,6 +103,17 @@ export class Cli implements HarnessAdapter {
         stdio: 'pipe',
         windowsHide: true,
       })
+      const stop = () => {
+        if (!child.killed) child.kill('SIGTERM')
+        forceKill ??= setTimeout(() => {
+          if (child.exitCode === null) child.kill('SIGKILL')
+        }, 1500)
+      }
+      if (req.signal) {
+        onAbort = stop
+        req.signal.addEventListener('abort', onAbort, { once: true })
+        if (req.signal.aborted) stop()
+      }
       const exit = new Promise<number | null>((resolve, reject) => {
         child.on('error', reject)
         child.on('close', resolve)
@@ -124,6 +144,7 @@ export class Cli implements HarnessAdapter {
         } catch {}
       })
       const code = await exit
+      if (req.signal?.aborted) throw abortError()
       if (code !== 0 || !output) {
         if (code === null || /deadline exceeded|timed? ?out|timeout/i.test(err))
           throw Error(this.bin + (req.schema === 'probe' ? ' 连接验证超时，请检查网络后重试' : ' 生成超时'))
@@ -133,6 +154,8 @@ export class Cli implements HarnessAdapter {
       }
       return output
     } finally {
+      if (onAbort && req.signal) req.signal.removeEventListener('abort', onAbort)
+      if (forceKill) clearTimeout(forceKill)
       rmSync(cwd, { recursive: true, force: true })
     }
   }
