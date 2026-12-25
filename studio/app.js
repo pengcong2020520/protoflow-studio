@@ -189,7 +189,9 @@ const prefs = {
 let liveStream = null,
   redrawing = null,
   idleTimer = null,
-  reviewTimer = null
+  reviewTimer = null,
+  pendingAfterConnect = null
+const lastStepError = {}
 const isStreamingHere = (t = stepNow()) =>
   liveStream &&
   liveStream.mode === 'generate' &&
@@ -264,6 +266,8 @@ function flash(text) {
 }
 function hide() {
   if (modal.open && modal.classList.contains('working')) task++
+  if (modal.open && modal.classList.contains('engine-pane') && !activeEngine && !verifying)
+    pendingAfterConnect = null
   disposeEditor?.()
   disposeEditor = null
   if ($('.flash', modal)) document.body.append($('.flash', modal))
@@ -605,6 +609,16 @@ function study() {
   const cardsHtml = streaming
     ? letters.map((k, j) => streamSlot(k, j, t)).join('')
     : roundItems().map(studyCard).join('')
+  const stepErr = lastStepError[pid() + ':' + t.id] || ''
+  const emptyStageHtml =
+    !streaming && !roundItems().length
+      ? `<div class="empty-stage">
+  <div class="empty-stage-ico">${i(stepErr ? 'CircleAlert' : 'Sparkles', 24)}</div>
+  <h3>${stepErr ? '「' + esc(t.name) + '」生成未完成' : '「' + esc(t.name) + '」尚未生成方案'}</h3>
+  <p${stepErr ? ' class="problem"' : ''}>${esc(stepErr || '点击下方按钮，使用当前引擎为这一页生成三套不同布局方案。')}</p>
+  <div class="empty-stage-actions">${btn('more', i('Sparkles', 16) + (stepErr ? '重新生成 3 版' : '立即生成 3 版'), 'primary')}${parent ? btn('visit:' + parent.id, i('ArrowLeft', 15) + '返回上一级', 'outline') : ''}</div>
+ </div>`
+      : ''
   const delegateBtn =
     s.steps.style.selected !== null
       ? btn(
@@ -638,7 +652,7 @@ function study() {
      : ''
  }
  <div class="mobile-tabs">${letters.map((l, j) => btn('switch:' + j, '方案 ' + l + (t.selected === r * 3 + j ? i('Check', 14) : ''), 'switchtab ' + ((t.mobileChoice || 0) === j ? 'on' : ''), 'aria-pressed="' + ((t.mobileChoice || 0) === j) + '"')).join('')}</div>
- <div class="study">${cardsHtml}</div>
+ ${emptyStageHtml || '<div class="study">' + cardsHtml + '</div>'}
  </div></section>`
   showAttachment()
   if (s.notes.length) $('.dialog-feed').scrollTop = $('.dialog-feed').scrollHeight
@@ -1718,6 +1732,13 @@ function designStatus(design) {
       <span class="connected">${i('CircleCheck', 15)}已加载</span></div>`
     : ''
 }
+function requireEngineFor(label, runFn) {
+  if (!network || activeEngine) return true
+  pendingAfterConnect = { label, run: runFn }
+  if (modal.open && !modal.classList.contains('engine-pane')) hide()
+  scan(true)
+  return false
+}
 function updateEngine(id) {
   if (!id) cancelPrefetch()
   activeEngine = id || null
@@ -1753,8 +1774,12 @@ function engineView(tab = 'agents', loading = false, error = '') {
   <label class="field">API Key<input name="apiKey" type="password" maxlength="2048" required autocomplete="new-password" placeholder="输入密钥"></label>
   <label class="field">模型 ID<input name="model" required maxlength="160" placeholder="填写服务商提供的模型 ID"></label>
   <div class="end"><button type="submit" class="primary" ${network ? '' : 'disabled'}>${i('PlugZap', 16)}验证并连接</button></div></form>`
+  const connectNote = pendingAfterConnect
+    ? `<div class="connect-context">${i('Sparkles', 15)}<span><strong>${esc(pendingAfterConnect.label)}</strong> 需要先连接引擎，连接成功后将自动继续。</span></div>`
+    : ''
   show(
     modalTitle('连接引擎') +
+      connectNote +
       `<div class="tabs engine-tabs">${btn('engine', i('Monitor', 16) + '本地 Agent', 'tab ' + (tab === 'agents' ? 'active' : ''))}${btn('custom', i('KeyRound', 16) + '自定义 API', 'tab ' + (tab === 'api' ? 'active' : ''))}</div>${body}
  ${rules}${network ? `<label class="prefetch-opt"><input type="checkbox" id="prefetch-opt" ${prefs.prefetch ? 'checked' : ''}><span>浏览方案时在后台静默预备下一轮，加快「换一换」响应</span></label>` : ''}<div class="error" role="status">${esc(error || (!network ? '当前为离线文件，请打开本机预览连接。' : engines?.browser === false ? '未找到 Chrome、Edge 或 Chromium。请安装其中一款并重启，才能进行页面截图与交互验证。' : ''))}</div>`,
     'engine-pane',
@@ -1830,8 +1855,11 @@ async function connect(id, config) {
     delete recentErrors[id]
     activeEngine = id
     engines = null
+    const pending = pendingAfterConnect
+    pendingAfterConnect = null
     if (modal.open && modal.classList.contains('engine-pane')) hide()
     flash('已验证并切换到 ' + names[id])
+    if (pending) setTimeout(() => pending.run().catch(fail), 0)
   } catch (err) {
     if (id !== 'compatible')
       recentErrors[id] = err.message.includes('403')
@@ -1917,6 +1945,7 @@ async function visit(id) {
       flash('这份离线稿没有该页的样张，请打开本机预览生成。')
       return
     }
+    if (!requireEngineFor('生成「' + t.name + '」', () => visit(id))) return
     await generate(t)
     return
   }
@@ -2241,6 +2270,7 @@ async function generate(t, token = ++task, opts = {}) {
   if (blocking) cancelPrefetch()
   const { s, style, target, brandStyle, taskName, plan, parentRef, requiredPages, prompt } = buildExplorePayload(t)
   const projId = pid()
+  if (!prefetch) delete lastStepError[projId + ':' + t.id]
   if (blocking) {
     progress(
       '正在生成三版' + taskName,
@@ -2355,9 +2385,12 @@ async function generate(t, token = ++task, opts = {}) {
       study()
     }
   } catch (err) {
+    if (!prefetch) lastStepError[projId + ':' + t.id] = err.message || '生成失败，请重试'
     if (streamObj && liveStream === streamObj) {
       liveStream = null
       if (page === 'study' && pid() === projId && stepNow().id === t.id) study()
+    } else if (!blocking && !prefetch && page === 'study' && pid() === projId && stepNow().id === t.id) {
+      study()
     }
     if (!prefetch) throw err
   }
@@ -2736,8 +2769,18 @@ async function command(a) {
   const [x, t] = a.split(/:(.*)/s),
     s = state(),
     p = byId(t)
-  if (network && !activeEngine && ['live', 'auto', 'more', 'redraw', 'compose', 'repair-flow'].includes(x))
-    return scan(false)
+  if (network && !activeEngine && ['live', 'auto', 'more', 'redraw', 'compose', 'repair-flow'].includes(x)) {
+    const labelMap = {
+      live: '从新需求生成三种风格',
+      auto: 'AI 自动选择剩余页面',
+      more: '生成「' + stepNow().name + '」新方案',
+      redraw: '单独重画当前方案',
+      compose: '生成全景原型图',
+      'repair-flow': '修复跨页联动',
+    }
+    requireEngineFor(labelMap[x] || '继续当前操作', () => command(a))
+    return
+  }
   switch (x) {
     case 'save-now':
       scheduleSave()
@@ -2978,7 +3021,7 @@ async function command(a) {
       } else if (activeEngine) {
         await generate(t)
       } else {
-        scan(false)
+        requireEngineFor('生成「' + t.name + '」新方案', () => command('next'))
       }
       break
     }

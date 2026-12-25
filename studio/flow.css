@@ -1265,6 +1265,68 @@ dialog.prototype-player::backdrop {
   accent-color: var(--accent);
   flex: none;
 }
+.connect-context {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: -8px 0 14px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid #b9dacf;
+  background: #f2faf7;
+  color: #16493d;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.connect-context .ico {
+  color: var(--accent);
+  flex: none;
+}
+.empty-stage {
+  width: 100%;
+  max-width: 520px;
+  margin: clamp(48px, 12vh, 110px) auto 0;
+  padding: 36px 28px;
+  border-radius: 18px;
+  border: 1px dashed #cddad5;
+  background: #fff;
+  box-shadow: 0 4px 18px rgba(25, 73, 54, 0.04);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 12px;
+}
+.empty-stage-ico {
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+  background: #edf7f3;
+  color: var(--accent);
+  display: grid;
+  place-items: center;
+}
+.empty-stage h3 {
+  margin: 0;
+  font-size: 17px;
+  color: #19312b;
+}
+.empty-stage p {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.65;
+  color: var(--second);
+  max-width: 400px;
+}
+.empty-stage p.problem {
+  color: #a93b2a;
+}
+.empty-stage-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+}
 .redraw-btn:hover:not(:disabled) {
   color: var(--accent);
   background: #edf7f3;
