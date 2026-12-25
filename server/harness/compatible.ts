@@ -35,6 +35,8 @@ async function runPi(
   piModel: string,
   transport?: typeof fetch,
 ) {
+  const abortError = () => Object.assign(Error('已取消生成'), { name: 'AbortError' })
+  if (req.signal?.aborted) throw abortError()
   const model = models.getModel(piProvider, piModel)
   check(model, '请选择可用的 Pi 模型')
   const agent = new AgentCtor({
@@ -54,6 +56,8 @@ async function runPi(
     }
   })
   const timer = setTimeout(() => agent.abort(), 300000)
+  const onAbort = () => agent.abort()
+  req.signal?.addEventListener('abort', onAbort, { once: true })
   try {
     await agent.prompt(
       req.prompt,
@@ -63,6 +67,7 @@ async function runPi(
         data: readFileSync(p).toString('base64'),
       })),
     )
+    if (req.signal?.aborted) throw abortError()
     const msg = agent.state.messages.at(-1)
     check(msg?.role === 'assistant', 'Pi 无响应')
     if (msg.errorMessage)
@@ -71,6 +76,7 @@ async function runPi(
       )
     return msg.content.map((b) => (b.type === 'text' ? b.text : '')).join('')
   } finally {
+    req.signal?.removeEventListener('abort', onAbort)
     clearTimeout(timer)
   }
 }

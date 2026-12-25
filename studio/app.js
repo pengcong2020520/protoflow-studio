@@ -184,6 +184,47 @@ const prefs = {
   img: '',
   fileName: '',
   engine: network ? '连接' : '离线预览',
+  prefetch: true,
+}
+let liveStream = null,
+  redrawing = null,
+  idleTimer = null,
+  reviewTimer = null
+const isStreamingHere = (t = stepNow()) =>
+  liveStream &&
+  liveStream.mode === 'generate' &&
+  liveStream.projectId === pid() &&
+  liveStream.stepId === t.id
+const hasNextRound = (t = stepNow()) => (t.round + 1) * 3 < series(t).variants.length
+const isPrefetchingHere = (t = stepNow()) =>
+  liveStream &&
+  liveStream.mode === 'prefetch' &&
+  liveStream.projectId === pid() &&
+  liveStream.stepId === t.id
+const isRedrawingCard = (c, t = stepNow()) =>
+  redrawing && redrawing.projectId === pid() && redrawing.stepId === t.id && redrawing.index === c.index
+function roundReviewState(t = stepNow(), r = t.round) {
+  return originals(t).reviewStates?.[r]
+}
+function stopIdleTimer() {
+  clearTimeout(idleTimer)
+  idleTimer = null
+}
+function cancelActiveRequest(stateObj) {
+  if (stateObj?.remoteId && stateObj?.jobId)
+    api('projects/' + stateObj.remoteId + '/jobs/' + stateObj.jobId + '/cancel', {}).catch(() => {})
+}
+function cancelPrefetch() {
+  stopIdleTimer()
+  if (liveStream?.mode !== 'prefetch') return
+  const old = liveStream
+  liveStream = null
+  cancelActiveRequest(old)
+  if (page === 'study') refreshPrefetchControls()
+}
+function stopReviewTimer() {
+  clearTimeout(reviewTimer)
+  reviewTimer = null
 }
 const states = {}
 for (const p of projects) states[p.id] = freshState()
@@ -446,12 +487,95 @@ function studyCard(c) {
     j = c.index % 3,
     on = selectedId(c.index),
     t = stepNow()
+  if (isRedrawingCard(c, t)) {
+    return `<article class="variant skeleton redrawing-slot ${(t.mobileChoice || 0) === j ? 'phone-visible ' : ''}">
+  <div class="v-name"><span class="varnum">${letters[j]}</span><h3 title="正在重画 ${letters[j]} 版">正在重画 ${letters[j]} 版…</h3><span class="grow"></span>${btn('stop-stream', '停止', 'soft stop-inline')}</div>
+  <div class="colors"><span class="skel-dot"></span><span>${esc(redrawing.statusText || '单独重新构思这一版')}</span></div>
+  <div class="mini-phone skel-phone"><div class="skel-shimmer"></div></div>
+  <div class="v-actions"><span class="skel-btn">重新绘制中…</span></div>
+ </article>`
+  }
+  const latestReview = bundle().reviews[Math.floor(c.index / 3)]?.at(-1)
+  const similarHit = network && latestReview?.redraw?.includes(c.key)
   return `<article class="variant ${(t.mobileChoice || 0) === j ? 'phone-visible ' : ''}${on ? 'picked' : ''}">
-  <div class="v-name"><span class="varnum">${letters[j]}</span><h3 title="${esc(c.title)}">${esc(t.id === 'style' ? caption(c) : c.title)}</h3><span class="grow"></span>${tool('enlarge:' + c.index, 'Maximize2', '放大' + letters[j] + '版', '', 16)}</div>
+  <div class="v-name"><span class="varnum">${letters[j]}</span><h3 title="${esc(c.title)}">${esc(t.id === 'style' ? caption(c) : c.title)}</h3><span class="grow"></span>${network ? tool('redraw:' + c.index, 'RefreshCw', '只换 ' + letters[j] + ' 版', 'redraw-btn', 15, redrawing || isStreamingHere(t) ? 'disabled' : '') : ''}${tool('enlarge:' + c.index, 'Maximize2', '放大' + letters[j] + '版', '', 16)}</div>
+  ${similarHit ? btn('redraw:' + c.index, i('ScanEye', 13) + '<span>与历史相似 · 只换这版</span>', 'similar-tip', redrawing || isStreamingHere(t) ? 'disabled' : '') : ''}
   ${btn('palette:' + c.index, dots(v) + '<span>' + (t.id === 'first' ? esc(caption(c)) : { serif: '衬线标题', sans: '无衬线', mono: '等宽数字', rounded: '圆体标题' }[v.display] + ' · ' + { square: '直角', small: '小圆角', large: '大圆角', pill: '胶囊' }[v.corners]) + '</span>' + i('ChevronRight', 12), 'colors', 'aria-label="查看' + letters[j] + '版视觉规范"')}
   ${btn('enlarge:' + c.index, picture(c.id, c.title), 'mini-phone', 'aria-label="查看' + letters[j] + '版 ' + esc(c.title) + '"')}
   <div class="v-actions">${btn('pick:' + c.index, (on ? i('Check', 16) + '已选用，继续' : actionLabel(t)) + i('ArrowRight', 15), on ? 'primary choose' : 'outline choose')}</div>
  </article>`
+}
+function streamSlot(key, j, t) {
+  const ready = liveStream?.cards?.[key]
+  if (ready) {
+    const v = ready.visual,
+      on = false
+    return `<article class="variant streamed ${(t.mobileChoice || 0) === j ? 'phone-visible ' : ''}${on ? 'picked' : ''}">
+  <div class="v-name"><span class="varnum">${letters[j]}</span><h3 title="${esc(ready.card.title)}">${esc(t.id === 'style' ? (v?.name || '').replace(/风$/, '') || ready.card.title : ready.card.title)}</h3><span class="grow"></span><span class="ready-tag">已就绪</span></div>
+  ${v ? `<div class="colors">${dots(v)}<span>${esc(t.id === 'style' ? v.name : { serif: '衬线标题', sans: '无衬线', mono: '等宽数字', rounded: '圆体标题' }[v.display] + ' · ' + { square: '直角', small: '小圆角', large: '大圆角', pill: '胶囊' }[v.corners])}</span></div>` : ''}
+  <div class="mini-phone streamed-phone">${frame(ready.card.htmlFragment, ready.card.title)}</div>
+  <div class="v-actions"><span class="skel-btn done">等待其余方案就绪…</span></div>
+ </article>`
+  }
+  const preview = liveStream?.previews?.[key]
+  return `<article class="variant skeleton ${(t.mobileChoice || 0) === j ? 'phone-visible ' : ''}">
+  <div class="v-name"><span class="varnum">${letters[j]}</span><h3 title="${esc(preview?.title || '构思中…')}">${esc(preview?.title || '正在构思方案 ' + key + '…')}</h3><span class="grow"></span><span class="skel-badge">绘制中</span></div>
+  <div class="colors">${preview?.visual ? dots(preview.visual) : '<span class="skel-dot"></span>'}<span>${esc(preview?.label || '等待规划方向')}</span></div>
+  <div class="mini-phone skel-phone"><div class="skel-shimmer"></div></div>
+  <div class="v-actions"><span class="skel-btn">生成完成后即可选用</span></div>
+ </article>`
+}
+function streamBarHtml(t = stepNow()) {
+  if (!isStreamingHere(t)) return ''
+  return `<div class="stream-bar" role="status" aria-live="polite"><span class="pulse-dot"></span><b>${esc(liveStream.taskName || '正在生成三版')}</b><span class="stream-text">${esc(liveStream.statusText || '准备中…')}</span><span class="grow"></span><span class="stream-count">${liveStream.doneCount || 0}/3</span>${btn('stop-stream', '停止', 'soft stop-inline')}</div>`
+}
+function prefetchToggleHtml(t = stepNow()) {
+  if (!network) return ''
+  const fetching = isPrefetchingHere(t)
+  const label = !prefs.prefetch
+    ? '自动预备：关'
+    : fetching
+      ? '预备中 ' + (liveStream.doneCount || 0) + '/3'
+      : '自动预备'
+  return btn(
+    'toggle-prefetch',
+    `<span class="pf-dot ${prefs.prefetch ? (fetching ? 'busy' : 'on') : ''}"></span><span>${label}</span>`,
+    'soft prefetch-toggle' + (prefs.prefetch ? ' active' : ''),
+    'title="浏览当前方案时在后台静默预备下一轮，点换一换秒切" aria-pressed="' + String(prefs.prefetch) + '"',
+  )
+}
+function nextBtnHtml(t = stepNow()) {
+  const ready = network && hasNextRound(t)
+  return btn(
+    'next',
+    i('Shuffle', 16) + '换一换' + (ready ? '<span class="ready-pill">秒切</span>' : ''),
+    'outline next' + (ready ? ' has-ready' : ''),
+    isStreamingHere(t) ? 'disabled' : '',
+  )
+}
+function refreshPrefetchControls() {
+  const t = stepNow()
+  const pf = $('.prefetch-toggle')
+  if (pf) pf.outerHTML = prefetchToggleHtml(t)
+  const nx = $('.actions .next')
+  if (nx) nx.outerHTML = nextBtnHtml(t)
+}
+function refreshStreamDom() {
+  if (page !== 'study') return
+  const t = stepNow()
+  const bar = $('.stream-bar')
+  if (bar && isStreamingHere(t)) {
+    bar.outerHTML = streamBarHtml(t)
+  } else if (!bar && isStreamingHere(t)) {
+    $('.study-heading')?.insertAdjacentHTML('afterend', streamBarHtml(t))
+  }
+  const grid = $('.study')
+  if (grid && isStreamingHere(t)) {
+    grid.innerHTML = letters.map((k, j) => streamSlot(k, j, t)).join('')
+  } else if (grid && redrawing && redrawing.projectId === pid() && redrawing.stepId === t.id) {
+    grid.innerHTML = roundItems().map(studyCard).join('')
+  }
+  refreshPrefetchControls()
 }
 function study() {
   page = 'study'
@@ -461,19 +585,24 @@ function study() {
     r = t.round,
     b = bundle(),
     reviews = b.reviews[r],
-    total = b.variants.length
+    reviewState = roundReviewState(t, r),
+    total = b.variants.length,
+    streaming = isStreamingHere(t)
   const parent = s.steps[t.parent],
     child = parent && parent.id !== 'style'
   root.className = 'editor exploring ' + (collapsed ? 'slim ' : '') + (navOpen ? 'side-active' : '')
   const missing = pages(s).filter((n) => !selectedAt(n))
+  const cardsHtml = streaming
+    ? letters.map((k, j) => streamSlot(k, j, t)).join('')
+    : roundItems().map(studyCard).join('')
   root.innerHTML =
     topbar() +
     `<section class="workspace">${discussion()}<div class="side-mask" data-act="collapse"></div><div class="stage">
  <div class="stage-step">${stageNav()}<span class="grow"></span>${s.steps.style.selected !== null ? btn('delegate', i(missing.length ? 'Sparkles' : 'ListTree', 16) + (missing.length ? '剩下交给 AI' : '查看全部选择'), 'outline delegate') : '<span class="hint">' + i('Palette', 15) + '先定风格，再定布局</span>'}</div>
  <div class="study-heading"><div class="titles">${tool('collapse', 'PanelLeftOpen', '展开设计对话', 'reveal-side')}${parent ? tool('visit:' + parent.id, 'ArrowLeft', '返回上一级', 'up') : ''}<h2>${esc(t.id === 'style' ? '视觉风格' : t.name)}</h2>${btn('rounds', '第 ' + (r + 1) + ' 轮' + i('ChevronDown', 13), 'turn')}
- ${reviews?.length ? btn('review', i('ScanEye', 15) + '已比对 ' + reviews.at(-1).checks.length + ' 对', 'review-link') : ''}</div>
- <div class="actions">${btn('gallery', i('GalleryHorizontalEnd', 16) + '全部 ' + total + ' 版', 'soft all')}<span class="sep"></span>
- ${btn('next', i('Shuffle', 16) + '换一换', 'outline next')}</div></div>
+ ${reviews?.length ? btn('review', i('ScanEye', 15) + '已比对 ' + reviews.at(-1).checks.length + ' 对' + (reviews.at(-1).redraw.length ? ' · 有相似' : ''), 'review-link') : reviewState === 'pending' ? '<span class="review-pending">' + i('ScanEye', 14) + '后台比对中…</span>' : ''}</div>
+ <div class="actions">${btn('gallery', i('GalleryHorizontalEnd', 16) + '全部 ' + total + ' 版', 'soft all')}<span class="sep"></span>${prefetchToggleHtml(t)}${nextBtnHtml(t)}</div></div>
+ ${streamBarHtml(t)}
  ${
    child
      ? '<div class="crumbs">' +
@@ -491,10 +620,12 @@ function study() {
      : ''
  }
  <div class="mobile-tabs">${letters.map((l, j) => btn('switch:' + j, '方案 ' + l + (t.selected === r * 3 + j ? i('Check', 14) : ''), 'switchtab ' + ((t.mobileChoice || 0) === j ? 'on' : ''), 'aria-pressed="' + ((t.mobileChoice || 0) === j) + '"')).join('')}</div>
- <div class="study">${roundItems().map(studyCard).join('')}</div>
+ <div class="study">${cardsHtml}</div>
  </div></section>`
   showAttachment()
   if (s.notes.length) $('.dialog-feed').scrollTop = $('.dialog-feed').scrollHeight
+  pollAsyncReview(t)
+  schedulePrefetch()
 }
 
 function gallery() {
@@ -520,6 +651,8 @@ function showAttachment() {
 }
 
 function locate() {
+  cancelPrefetch()
+  stopReviewTimer()
   scheduleSave()
   if (page !== 'home') remember()
   clearTimeout(tipTimer)
@@ -1568,6 +1701,7 @@ function designStatus(design) {
     : ''
 }
 function updateEngine(id) {
+  if (!id) cancelPrefetch()
   activeEngine = id || null
   prefs.engine = verifying ? names[verifying.id] + ' 验证中' : names[id] || '连接'
   document.body.classList.toggle('has-engine', !!id)
@@ -1752,12 +1886,14 @@ function browse(t = stepNow()) {
 async function visit(id) {
   const t = state().steps[id]
   if (!t) return
+  if (id !== state().at) cancelPrefetch()
   if (!series(t).variants.length) {
     if (!network) {
       flash('这份离线稿没有该页的样张，请打开本机预览生成。')
       return
     }
     await generate(t)
+    return
   }
   setActive(id)
 }
@@ -1803,7 +1939,10 @@ async function pick(n, confirmed = false) {
   t.auto = false
   scheduleSave()
   t.reason = ''
-  if (changed) s.summary = ''
+  if (changed) {
+    cancelPrefetch()
+    s.summary = ''
+  }
   if (t.id === 'style') {
     if (changed) {
       s.steps = { ...initialSteps(), style: t }
@@ -1895,7 +2034,7 @@ async function autoSelect(online) {
       const missing = pending.filter((t) => !series(t).variants.length)
       if (!online && missing.length) throw Error('缺少候选页面，需连接本机服务生成。')
       for (const t of missing) {
-        await generate(t, token)
+        await generate(t, token, { blocking: true })
         if (token !== task) return
       }
       const options = pending.map((t) => ({
@@ -1963,8 +2102,7 @@ function progress(title, desc) {
     'working',
   )
 }
-async function generate(t, token = ++task) {
-  if (desktop && !activeEngine) throw Error('已保留进度，请先点击右上角「连接」后继续生成。')
+function buildExplorePayload(t) {
   const s = state(),
     first = t.id === 'first',
     style = t.id === 'style'
@@ -1989,14 +2127,6 @@ async function generate(t, token = ++task) {
         t.name +
         '」。按业务需要设计下一级，如果任务已闭环，用 inline-state 完成，不要为了延长流程添加页面。不要重复之前的页面。上级操作 ' +
         (prev?.title || '')
-  progress(
-    '正在生成三版' + taskName,
-    brandStyle
-      ? '将沿用已有风格生成三套不同布局，并检查页面结构与可用性。'
-      : style
-        ? '会检查页面结构和可用性，并与已生成的样张看图比对去重。'
-        : '会检查页面结构、入口连线和可用性。',
-  )
   const plan = {
     name: (current.title + ' · ' + taskName).slice(0, 55),
     brief:
@@ -2013,73 +2143,368 @@ async function generate(t, token = ++task) {
       hints,
     brand: brandStyle,
   }
-  const remote = current.source
-  const sample = pid()
-  const id =
-    remote ||
-    (await api(!current.live && collection[sample] ? 'studio/replay' : 'projects', { ...plan, sample })).id
-  t.remote = id
-  current.source = id
-  scheduleSave()
-  if (token !== task) throw Error('已退出')
   const parentRef = !style && !first && current.live ? prev?.ref : ''
   const requiredPages = current.live || style ? [] : t.children.map((id) => s.steps[id].name)
-  const start = await api('projects/' + id + '/explore/generate', {
-    parentNodeId: parentRef || '',
-    requireBranches: first,
-    requiredPages: style ? undefined : requiredPages,
-    fresh: style && !plan.brand,
-    visualFrom: !style && !parentRef ? base?.ref : undefined,
-    prompt:
-      instructions +
-      (style
-        ? ''
-        : '\n每个目标页只能有一个跳转按钮，列表行用 inline-state 切换选中项，共用唯一的详情入口。') +
-      (requiredPages.length
-        ? '\n每版必须保留已有下级入口，为 requiredPages 每项绘制独立可见的按钮并用 navigate 指向该页，suggestedTargetTitle 逐字使用对应标题。'
-        : '') +
-      '\n' +
-      hints +
-      (base && !style
-        ? '\n三版沿用 visual 的整套规范，只探索排版、信息组织和操作方式。保持同一业务对象、数量、文案与状态。' +
-          (first
-            ? ''
-            : '\n首屏控件规范 ' +
-              JSON.stringify(visualGuide(base.v, fragments[selectedAt(s.steps.first).id])) +
-              '\n上级按钮 ' +
-              (t.actionId || t.via) +
-              '\n上级实稿 ' +
-              fragments[prev.id]) +
-          '\n避免已有布局 ' +
-          target.variants.map((c) => c.title).join('、')
-        : ''),
-  })
-  if (desktop) {
-    s.pending = { job: start.id, step: t.id }
-    scheduleSave()
-  }
-  let p
-  do {
-    await new Promise((resolve) => setTimeout(resolve, 1300))
-    if (token !== task) throw Error('已退出')
-    p = await api('projects/' + id)
-    if (p.job?.id !== start.id) throw Error('该轮次已变更，请重试')
-    const note = $('.working .modal-head p')
-    if (note) note.textContent = p.job?.steps.at(-1) || '正在生成…'
-  } while (['queued', 'running'].includes(p.job?.status))
-  if (p.job?.status === 'error') throw Error(p.job.steps.at(-1))
-  const r = p.rounds.at(-1)
-  if (!r?.complete) throw Error('未生成完整的三版，请重试')
-  if (style) current.source = id
-  delete s.pending
-  const next = appendRound(target, r)
-  if (style) collection[pid()] = next
-  else s.series[t.id] = next
-  t.round = next.variants.length / 3 - 1
-  t.mobileChoice = 0
+  const prompt =
+    instructions +
+    (style
+      ? ''
+      : '\n每个目标页只能有一个跳转按钮，列表行用 inline-state 切换选中项，共用唯一的详情入口。') +
+    (requiredPages.length
+      ? '\n每版必须保留已有下级入口，为 requiredPages 每项绘制独立可见的按钮并用 navigate 指向该页，suggestedTargetTitle 逐字使用对应标题。'
+      : '') +
+    '\n' +
+    hints +
+    (base && !style
+      ? '\n三版沿用 visual 的整套规范，只探索排版、信息组织和操作方式。保持同一业务对象、数量、文案与状态。' +
+        (first
+          ? ''
+          : '\n首屏控件规范 ' +
+            JSON.stringify(visualGuide(base.v, fragments[selectedAt(s.steps.first).id])) +
+            '\n上级按钮 ' +
+            (t.actionId || t.via) +
+            '\n上级实稿 ' +
+            fragments[prev.id]) +
+        '\n避免已有布局 ' +
+        target.variants.map((c) => c.title).join('、')
+      : '')
+  return { s, first, style, target, base, parent, prev, brandStyle, taskName, plan, parentRef, requiredPages, prompt }
+}
+async function ensureProjectId(plan) {
+  if (current.source) return current.source
+  const id = (await api(!current.live && collection[pid()] ? 'studio/replay' : 'projects', { ...plan, sample: pid() })).id
+  current.source = id
   scheduleSave()
-  if (modal.open) modal.classList.remove('working')
-  hide()
+  return id
+}
+function applyRoundProgress(streamObj, r) {
+  if (!r) return
+  streamObj.roundId = r.id
+  if (r.visuals) {
+    for (const k of letters) {
+      const v = r.visuals[k]
+      const d = r.directions?.[k]
+      if (v)
+        streamObj.previews[k] = {
+          title: d?.layout || v.name,
+          visual: v,
+          label: d?.style || v.name,
+        }
+    }
+  }
+  const cards = r.cards || []
+  streamObj.doneCount = cards.length
+  for (const c of cards) {
+    streamObj.cards[c.variantKey] = {
+      card: c,
+      visual: r.visuals?.[c.variantKey],
+    }
+  }
+}
+async function generate(t, token = ++task, opts = {}) {
+  const blocking = opts.blocking === true
+  const prefetch = opts.prefetch === true
+  if (desktop && !activeEngine) throw Error('已保留进度，请先点击右上角「连接」后继续生成。')
+  if (!blocking && !prefetch && isPrefetchingHere(t)) {
+    liveStream.mode = 'generate'
+    liveStream.taskName = t.id === 'style' && !current.brand ? '视觉方向' : t.id === 'first' ? '首屏' : t.name
+    setActive(t.id)
+    refreshStreamDom()
+    return
+  }
+  if (!blocking && !prefetch) cancelPrefetch()
+  if (blocking) cancelPrefetch()
+  const { s, style, target, brandStyle, taskName, plan, parentRef, requiredPages, prompt } = buildExplorePayload(t)
+  const projId = pid()
+  if (blocking) {
+    progress(
+      '正在生成三版' + taskName,
+      brandStyle
+        ? '将沿用已有风格生成三套不同布局，并检查页面结构与可用性。'
+        : style
+          ? '会检查页面结构和可用性，并与已生成的样张看图比对去重。'
+          : '会检查页面结构、入口连线和可用性。',
+    )
+  }
+  const remoteId = await ensureProjectId(plan)
+  t.remote = remoteId
+  if (blocking && token !== task) throw Error('已退出')
+  const streamObj = !blocking
+    ? {
+        projectId: projId,
+        stepId: t.id,
+        remoteId,
+        jobId: '',
+        mode: prefetch ? 'prefetch' : 'generate',
+        roundId: '',
+        taskName,
+        statusText: prefetch ? '后台预备下一轮…' : '正在构思三版方向…',
+        cards: {},
+        previews: {},
+        doneCount: 0,
+      }
+    : null
+  if (streamObj) {
+    liveStream = streamObj
+    if (!prefetch) {
+      setActive(t.id)
+      refreshStreamDom()
+    } else refreshPrefetchControls()
+  }
+  try {
+    const start = await api('projects/' + remoteId + '/explore/generate', {
+      parentNodeId: parentRef || '',
+      requireBranches: t.id === 'first',
+      requiredPages: style ? undefined : requiredPages,
+      fresh: style && !plan.brand,
+      visualFrom: !style && !parentRef ? selectedAt(s.steps.style)?.ref : undefined,
+      asyncReview: !blocking,
+      prefetch,
+      prompt,
+    })
+    if (streamObj) {
+      if (liveStream !== streamObj) {
+        cancelActiveRequest({ remoteId, jobId: start.id })
+        return
+      }
+      streamObj.jobId = start.id
+    }
+    if (desktop && !prefetch) {
+      s.pending = { job: start.id, step: t.id }
+      scheduleSave()
+    }
+    let p
+    do {
+      await new Promise((resolve) => setTimeout(resolve, blocking ? 1200 : 800))
+      if (blocking && token !== task) throw Error('已退出')
+      if (streamObj && liveStream !== streamObj) return
+      p = await api('projects/' + remoteId)
+      if (p.job?.id !== start.id) {
+        if (prefetch) return
+        throw Error('该轮次已变更，请重试')
+      }
+      const noteText = p.job?.steps.at(-1) || '正在生成…'
+      if (blocking) {
+        const note = $('.working .modal-head p')
+        if (note) note.textContent = noteText
+      } else if (streamObj) {
+        streamObj.statusText = noteText
+        const rNow = p.rounds.find((x) => x.id === p.job?.roundId) || p.rounds.at(-1)
+        if (rNow && (!streamObj.roundId || rNow.id === streamObj.roundId)) applyRoundProgress(streamObj, rNow)
+        if (streamObj.mode === 'generate' && page === 'study' && pid() === projId && stepNow().id === t.id)
+          refreshStreamDom()
+        else if (streamObj.mode === 'prefetch') refreshPrefetchControls()
+      }
+    } while (['queued', 'running'].includes(p.job?.status))
+    if (streamObj && liveStream !== streamObj) return
+    if (p.job?.status === 'cancelled') {
+      if (!prefetch) flash('已停止生成')
+      return
+    }
+    if (p.job?.status === 'error') {
+      if (prefetch) return
+      throw Error(p.job.steps.at(-1))
+    }
+    const r = p.rounds.find((x) => x.id === p.job?.roundId) || p.rounds.at(-1)
+    if (!r?.complete) {
+      if (prefetch) return
+      throw Error('未生成完整的三版，请重试')
+    }
+    if (style) current.source = remoteId
+    if (!prefetch) delete s.pending
+    const latestTarget = originals(t)
+    const next = appendRound(latestTarget, r)
+    if (style) collection[projId] = next
+    else s.series[t.id] = next
+    const wasPrefetch = streamObj?.mode === 'prefetch'
+    if (streamObj) liveStream = null
+    if (!wasPrefetch) {
+      t.round = next.variants.length / 3 - 1
+      t.mobileChoice = 0
+    } else if (page === 'study' && pid() === projId && stepNow().id === t.id) {
+      flash('下一轮已预备完成，点「换一换」即可秒切')
+    }
+    scheduleSave(projId)
+    if (blocking) {
+      if (modal.open) modal.classList.remove('working')
+      hide()
+    } else if (page === 'study' && pid() === projId && stepNow().id === t.id) {
+      study()
+    }
+  } catch (err) {
+    if (streamObj && liveStream === streamObj) {
+      liveStream = null
+      if (page === 'study' && pid() === projId && stepNow().id === t.id) study()
+    }
+    if (!prefetch) throw err
+  }
+}
+async function startRedraw(index) {
+  if (network && !activeEngine) return scan(false)
+  const s = state(),
+    t = stepNow(),
+    style = t.id === 'style',
+    first = t.id === 'first'
+  const rawList = originals(t)
+  const origCard = rawList.variants[index]
+  if (!origCard || redrawing || isStreamingHere(t)) return
+  cancelPrefetch()
+  const projId = pid()
+  const [roundId, variantKey] = (origCard.ref || '').split(':')
+  if (!roundId || !variantKey) {
+    flash('该样张不支持单独重画，请点「换一换」生成新方案')
+    return
+  }
+  const { plan, requiredPages } = buildExplorePayload(t)
+  const remoteId = await ensureProjectId(plan)
+  const detached = !current.live && first
+  const jobState = {
+    projectId: projId,
+    stepId: t.id,
+    remoteId,
+    index,
+    key: variantKey,
+    jobId: '',
+    statusText: '单独重新构思 ' + variantKey + ' 版…',
+  }
+  redrawing = jobState
+  refreshStreamDom()
+  try {
+    const start = await api('projects/' + remoteId + '/explore/redraw', {
+      roundId,
+      variantKey,
+      prompt: s.notes.map((m) => m.text).slice(-4).join('。'),
+      requireBranches: first,
+      requiredPages: style ? undefined : requiredPages,
+      visualFrom: !style && current.live ? selectedAt(s.steps.style)?.ref : undefined,
+      detached,
+    })
+    if (redrawing !== jobState) {
+      cancelActiveRequest({ remoteId, jobId: start.id })
+      return
+    }
+    jobState.jobId = start.id
+    let p
+    do {
+      await new Promise((resolve) => setTimeout(resolve, 800))
+      if (redrawing !== jobState) return
+      p = await api('projects/' + remoteId)
+      if (p.job?.id !== start.id) throw Error('任务已变更，请重试')
+      jobState.statusText = p.job?.steps.at(-1) || '正在重画…'
+      if (page === 'study' && pid() === projId && stepNow().id === t.id) refreshStreamDom()
+    } while (['queued', 'running'].includes(p.job?.status))
+    if (redrawing !== jobState) return
+    if (p.job?.status === 'cancelled') {
+      flash('已停止单卡重画')
+      return
+    }
+    if (p.job?.status === 'error') throw Error(p.job.steps.at(-1))
+    let updatedCard, updatedVisual, updatedDir, reviewState
+    if (detached && p.job?.redrawnCard) {
+      updatedCard = p.job.redrawnCard.card
+      updatedVisual = p.job.redrawnCard.visual
+      updatedDir = p.job.redrawnCard.direction
+    } else {
+      const round = p.rounds.find((x) => x.id === roundId)
+      updatedCard = round?.cards.find((c) => c.variantKey === variantKey)
+      updatedVisual = round?.visuals?.[variantKey]
+      updatedDir = round?.directions?.[variantKey]
+      reviewState = round?.reviewState
+    }
+    if (!updatedCard) throw Error('未收到重画结果')
+    const uid = roundId + '-' + variantKey + '-' + Date.now()
+    fragments[uid] = updatedCard.htmlFragment
+    const bucket = originals(t)
+    const oldItem = bucket.variants[index]
+    bucket.variants[index] = {
+      ...oldItem,
+      id: uid,
+      v: updatedVisual || oldItem.v,
+      styleSummary: updatedDir?.style || oldItem.styleSummary,
+      recipe: updatedCard.recipe,
+      layout: updatedDir?.layout || updatedCard.designRationale.split(/[。；]/)[0],
+      title: updatedCard.title,
+      actions: updatedCard.actions,
+      why: updatedCard.designRationale,
+    }
+    if (bucket.reviews?.[Math.floor(index / 3)]?.length) {
+      const last = bucket.reviews[Math.floor(index / 3)].at(-1)
+      last.redraw = last.redraw.filter((k) => k !== variantKey)
+    }
+    if (reviewState) {
+      bucket.reviewStates ??= []
+      bucket.reviewStates[Math.floor(index / 3)] = reviewState
+    }
+    s.themed?.clear()
+    scheduleSave(projId)
+    flash('方案 ' + letters[index % 3] + ' 已更新')
+  } finally {
+    if (redrawing === jobState) redrawing = null
+    if (page === 'study' && pid() === projId && stepNow().id === t.id) study()
+  }
+}
+function pollAsyncReview(t = stepNow()) {
+  stopReviewTimer()
+  if (!network || !current.source || page !== 'study') return
+  const rIdx = t.round
+  if (roundReviewState(t, rIdx) !== 'pending') return
+  const projId = pid(),
+    remoteId = current.source,
+    sampleRef = originals(t).variants[rIdx * 3]?.ref || '',
+    roundId = sampleRef.split(':')[0]
+  if (!roundId) return
+  reviewTimer = setTimeout(async () => {
+    try {
+      const p = await api('projects/' + remoteId)
+      const round = p.rounds.find((x) => x.id === roundId)
+      if (!round) return
+      if (round.reviewState === 'pending') {
+        if (page === 'study' && pid() === projId && stepNow().id === t.id) pollAsyncReview(t)
+        return
+      }
+      const bucket = originals(t)
+      bucket.reviewStates ??= []
+      bucket.reviewStates[rIdx] = round.reviewState || 'done'
+      if (round.reviews?.length) bucket.reviews[rIdx] = round.reviews
+      scheduleSave(projId)
+      if (page === 'study' && pid() === projId && stepNow().id === t.id && !liveStream && !redrawing)
+        study()
+    } catch {}
+  }, 2000)
+}
+function schedulePrefetch() {
+  stopIdleTimer()
+  if (
+    !network ||
+    !activeEngine ||
+    !prefs.prefetch ||
+    page !== 'study' ||
+    modal.open ||
+    liveStream ||
+    redrawing ||
+    !(current.live || current.source)
+  )
+    return
+  const t = stepNow()
+  if (!series(t).variants.length || hasNextRound(t)) return
+  const snapProject = pid(),
+    snapStep = t.id
+  idleTimer = setTimeout(() => {
+    if (
+      !network ||
+      !activeEngine ||
+      !prefs.prefetch ||
+      page !== 'study' ||
+      modal.open ||
+      liveStream ||
+      redrawing ||
+      pid() !== snapProject ||
+      stepNow().id !== snapStep ||
+      hasNextRound(stepNow())
+    )
+      return
+    generate(stepNow(), task, { prefetch: true }).catch(() => {})
+  }, 5000)
 }
 function appendRound(target, r) {
   const variants = [...target.variants]
@@ -2103,7 +2528,13 @@ function appendRound(target, r) {
       why: d.designRationale,
     })
   }
-  return { variants, reviews: [...target.reviews, r.reviews] }
+  const reviewStates = [...(target.reviewStates || [])]
+  if (r.reviewState) reviewStates[variants.length / 3 - 1] = r.reviewState
+  return {
+    variants,
+    reviews: [...target.reviews, r.reviews || []],
+    ...(reviewStates.length ? { reviewStates } : {}),
+  }
 }
 function liveStart() {
   const id = 'live' + Date.now(),
@@ -2282,7 +2713,7 @@ async function command(a) {
   const [x, t] = a.split(/:(.*)/s),
     s = state(),
     p = byId(t)
-  if (network && !activeEngine && ['live', 'auto', 'more', 'compose', 'repair-flow'].includes(x))
+  if (network && !activeEngine && ['live', 'auto', 'more', 'redraw', 'compose', 'repair-flow'].includes(x))
     return scan(false)
   switch (x) {
     case 'save-now':
@@ -2519,19 +2950,45 @@ async function command(a) {
       else if (!network) {
         command('rounds')
         flash('已看完这组样张，可以回看前面的轮次')
-      } else
-        show(
-          modalTitle('生成新一轮', '已看完当前样张。继续将使用当前引擎生成三版并检查重复，可能需要几分钟。') +
-            '<div class="end">' +
-            btn('rounds', '历史轮次', 'outline') +
-            btn('more', '继续生成', 'primary') +
-            '</div>',
-        )
+      } else if (isPrefetchingHere(t)) {
+        await generate(t)
+      } else if (activeEngine) {
+        await generate(t)
+      } else {
+        scan(false)
+      }
       break
     }
     case 'more':
+      hide()
       await generate(stepNow())
-      study()
+      break
+    case 'redraw':
+      await startRedraw(+t)
+      break
+    case 'stop-stream': {
+      if (isStreamingHere()) {
+        const cur = liveStream
+        liveStream = null
+        cancelActiveRequest(cur)
+        study()
+        flash('已停止生成')
+      } else if (redrawing) {
+        const cur = redrawing
+        redrawing = null
+        cancelActiveRequest(cur)
+        study()
+        flash('已停止单卡重画')
+      }
+      break
+    }
+    case 'toggle-prefetch':
+      prefs.prefetch = !prefs.prefetch
+      if (!prefs.prefetch) cancelPrefetch()
+      scheduleSave()
+      refreshPrefetchControls()
+      if (prefs.prefetch) schedulePrefetch()
+      flash(prefs.prefetch ? '已开启闲时自动预备下一轮' : '已关闭自动预备')
       break
     case 'gallery':
       route(pid() + '/gallery')
@@ -2862,7 +3319,7 @@ function restoreDesktop() {
   if (viewData) {
     const { order, route, home } = viewData
     projects.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id))
-    Object.assign(prefs, home, { engine: '连接' })
+    Object.assign(prefs, home, { engine: '连接', prefetch: home?.prefetch ?? true })
     collapsed = !!viewData.collapsed
     if (route && byId(route.split('/')[0])) history.replaceState(null, '', '#' + route)
   }
@@ -2876,7 +3333,7 @@ function restoreDesktop() {
         if (!p || (p.live && !p.source)) continue
         entries.push([id, encodeProject(p, states[id], collection[id], fragments)])
       }
-      const { filter, sort, view, search, draft, img, fileName, brand } = prefs
+      const { filter, sort, view, search, draft, img, fileName, brand, prefetch } = prefs
       const route = page === 'home' ? 'home' : pid() + (page === 'study' ? '' : '/' + page)
       return {
         entries,
@@ -2884,7 +3341,7 @@ function restoreDesktop() {
           order: projects.map((p) => p.id),
           route,
           collapsed,
-          home: { filter, sort, view, search, draft, img, fileName, brand },
+          home: { filter, sort, view, search, draft, img, fileName, brand, prefetch },
         }),
       }
     },
@@ -2898,6 +3355,8 @@ function restoreDesktop() {
   )
   document.addEventListener('input', () => scheduleSave())
   window.addEventListener('beforeunload', (event) => {
+    cancelPrefetch()
+    stopReviewTimer()
     scheduleSave()
     if (!recorder.flush()) {
       event.preventDefault()
@@ -2914,7 +3373,15 @@ if (runtime === 'desktop') {
     throw Error('本地工作区未打开')
   }
 } else resume()
-window.addEventListener('pagehide', remember)
+window.addEventListener('pagehide', () => {
+  cancelPrefetch()
+  stopReviewTimer()
+  remember()
+})
+for (const ev of ['pointerdown', 'keydown', 'input'])
+  document.addEventListener(ev, () => {
+    if (idleTimer) schedulePrefetch()
+  }, { passive: true })
 if (network)
   api('studio/status')
     .then((r) => {

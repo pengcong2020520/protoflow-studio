@@ -2,7 +2,8 @@ import { Router } from 'express'
 import { randomUUID } from 'node:crypto'
 import { check } from './config/loader'
 import { create, get, list } from './graph/store'
-import { explore } from './workflow/explore'
+import { explore, redrawCard } from './workflow/explore'
+import { cancelJob } from './workflow/engine'
 import { initialRules } from '../shared/project'
 
 export const projects = Router()
@@ -37,6 +38,29 @@ projects.post('/:id/explore/generate', (req, res) => {
       fresh: req.body.fresh === true,
       requireBranches: req.body.requireBranches === true,
       requiredPages: req.body.requiredPages,
+      asyncReview: req.body.asyncReview === true,
+      prefetch: req.body.prefetch === true,
     }),
   )
+})
+
+projects.post('/:id/explore/redraw', (req, res) => {
+  const { roundId, variantKey } = req.body
+  check(typeof roundId === 'string' && roundId.trim(), '轮次编号无效')
+  check(['A', 'B', 'C'].includes(variantKey), '方案编号无效')
+  res.json(
+    redrawCard(get(req.params.id), {
+      roundId,
+      variantKey,
+      prompt: typeof req.body.prompt === 'string' ? req.body.prompt : '',
+      requireBranches: req.body.requireBranches === true,
+      requiredPages: req.body.requiredPages,
+      visualFrom: typeof req.body.visualFrom === 'string' ? req.body.visualFrom : undefined,
+      detached: req.body.detached === true,
+    }),
+  )
+})
+
+projects.post('/:id/jobs/:jobId/cancel', (req, res) => {
+  res.json(cancelJob(get(req.params.id), req.params.jobId))
 })

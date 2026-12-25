@@ -2,7 +2,7 @@ import { readability } from './readability'
 import { grouping } from './grouping'
 import { refineContrast } from '../../shared/contrast'
 import type { FrameLayout } from '../../shared/project'
-import { chromium } from 'playwright'
+import { chromium, type Browser } from 'playwright'
 import { chromePath } from '../harness/registry'
 import type { PageNode, Variant } from '../../shared/contracts'
 import { H, W } from '../../shared/layout'
@@ -151,18 +151,124 @@ function measureFrame() {
   }
 }
 
+// Mild deterministic fixes for non-blocking readability advice (<24px touch
+// targets or <12px copy) so minor CSS misses never trigger a full CLI redraw.
+function polishSmallControls() {
+  const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>('button[data-action]'))
+  let changed = false
+  for (const button of buttons) {
+    const r = button.getBoundingClientRect()
+    if (!r.width || !r.height || (r.width >= 24 && r.height >= 24)) continue
+    const old = button.style.cssText
+    let before = 0
+    for (const b of buttons) {
+      const br = b.getBoundingClientRect()
+      if (
+        br.bottom > innerHeight + 1 ||
+        br.right > innerWidth + 1 ||
+        br.top < -1 ||
+        br.left < -1 ||
+        [0.1, 0.5, 0.9].some(
+          (t) => !b.contains(document.elementFromPoint(br.x + br.width / 2, br.y + br.height * t)),
+        )
+      )
+        before++
+    }
+    button.style.boxSizing = 'border-box'
+    if (r.width < 24) button.style.minWidth = '24px'
+    if (r.height < 24) button.style.minHeight = '24px'
+    let afterClipped = 0
+    for (const b of buttons) {
+      const br = b.getBoundingClientRect()
+      if (
+        br.bottom > innerHeight + 1 ||
+        br.right > innerWidth + 1 ||
+        br.top < -1 ||
+        br.left < -1 ||
+        [0.1, 0.5, 0.9].some(
+          (t) => !b.contains(document.elementFromPoint(br.x + br.width / 2, br.y + br.height * t)),
+        )
+      )
+        afterClipped++
+    }
+    const after = button.getBoundingClientRect()
+    if ((after.width >= 24 && after.height >= 24) || afterClipped <= before) changed = true
+    else button.style.cssText = old
+  }
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
+  const tinyEls = new Set<HTMLElement>()
+  while (walker.nextNode()) {
+    const el = walker.currentNode.parentElement
+    if (!el || el.closest('svg') || (walker.currentNode.textContent?.trim().length || 0) < 2) continue
+    const rect = el.getBoundingClientRect()
+    if (
+      !rect.width ||
+      !rect.height ||
+      rect.bottom <= 0 ||
+      rect.top >= innerHeight ||
+      rect.right <= 0 ||
+      rect.left >= innerWidth
+    )
+      continue
+    const style = getComputedStyle(el)
+    if (style.visibility !== 'visible' || style.opacity === '0') continue
+    if (parseFloat(style.fontSize) * (el.currentCSSZoom || 1) < 11.95) tinyEls.add(el)
+  }
+  for (const el of tinyEls) {
+    const zoom = el.currentCSSZoom || 1
+    const old = el.style.cssText
+    let before = 0
+    for (const b of buttons) {
+      const br = b.getBoundingClientRect()
+      if (
+        br.bottom > innerHeight + 1 ||
+        br.right > innerWidth + 1 ||
+        br.top < -1 ||
+        br.left < -1 ||
+        [0.1, 0.5, 0.9].some(
+          (t) => !b.contains(document.elementFromPoint(br.x + br.width / 2, br.y + br.height * t)),
+        )
+      )
+        before++
+    }
+    el.style.fontSize = Math.ceil(12 / zoom) + 'px'
+    let afterClipped = 0
+    for (const b of buttons) {
+      const br = b.getBoundingClientRect()
+      if (
+        br.bottom > innerHeight + 1 ||
+        br.right > innerWidth + 1 ||
+        br.top < -1 ||
+        br.left < -1 ||
+        [0.1, 0.5, 0.9].some(
+          (t) => !b.contains(document.elementFromPoint(br.x + br.width / 2, br.y + br.height * t)),
+        )
+      )
+        afterClipped++
+    }
+    if (afterClipped <= before) changed = true
+    else el.style.cssText = old
+  }
+  return changed
+}
+
 export async function anchors(
   nodes: (PageNode | Variant)[],
   onIssues?: (issues: ReturnType<typeof readability>) => void,
+  opts?: { browser?: Browser; autoPolish?: boolean },
 ) {
   const measured: FrameLayout[] = []
   if (!chromePath || !nodes.length) return measured
-  const browser = await chromium
-    .launch({ executablePath: chromePath, args: ['--force-device-scale-factor=2'] })
-    .catch(() => undefined)
+  const ownBrowser = !opts?.browser
+  const browser =
+    opts?.browser ??
+    (await chromium
+      .launch({ executablePath: chromePath, args: ['--force-device-scale-factor=2'] })
+      .catch(() => undefined))
   if (!browser) return measured
+  let page: Awaited<ReturnType<Browser['newPage']>> | undefined
   try {
-    const page = await browser.newPage({
+    page = await browser.newPage({
       viewport: { width: W, height: H },
       deviceScaleFactor: 2,
       offline: true,
@@ -172,13 +278,22 @@ export async function anchors(
     for (const n of nodes) {
       await page.setContent(frameDoc(clean(n.htmlFragment)), { timeout: 5000 })
       const flattened = onIssues && (await page.evaluate(grouping, true)).changed
-      const { html, positions, geometry } = await page.evaluate(measureFrame)
+      let { html, positions, geometry } = await page.evaluate(measureFrame)
       let rendered = html
       if (onIssues) {
-        if ((await page.evaluate(refineContrast, null)) || flattened)
-          rendered = await page.evaluate(() => document.body.innerHTML)
+        const contrasted = await page.evaluate(refineContrast, null)
+        if (contrasted || flattened) rendered = await page.evaluate(() => document.body.innerHTML)
+        let issues = await page.evaluate(readability)
+        if (opts?.autoPolish && !issues.blocking && issues.problems.length) {
+          if (await page.evaluate(polishSmallControls)) {
+            const updated = await page.evaluate(measureFrame)
+            positions = updated.positions
+            geometry = updated.geometry
+            rendered = await page.evaluate(() => document.body.innerHTML)
+            issues = await page.evaluate(readability)
+          }
+        }
         const groups = await page.evaluate(grouping, false)
-        const issues = await page.evaluate(readability)
         if (groups.nested || groups.crowded) {
           issues.problems.unshift('内容区存在嵌套面板或过多带框分组，请使用留白、对齐和单侧分隔线')
         }
@@ -195,7 +310,8 @@ export async function anchors(
     console.warn(String(e))
     // Retain the supplied anchor ratios if local rendering is unavailable.
   } finally {
-    await browser.close()
+    await page?.close().catch(() => {})
+    if (ownBrowser) await browser.close()
   }
   return measured
 }

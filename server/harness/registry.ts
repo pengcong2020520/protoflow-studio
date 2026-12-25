@@ -151,6 +151,25 @@ export const chromePath = [
   '/usr/bin/chromium',
 ].find((p) => p && existsSync(p))
 export const route = (agent: string, s = settings) => s.agentOverrides[agent] || s.defaultAdapter
+export function parseJsonResponse(raw: unknown) {
+  if (typeof raw !== 'string') return raw
+  const text = raw.trim()
+  const unwrapped = text.replace(/^```(?:json)?\s*|\s*```$/g, '')
+  try {
+    return JSON.parse(unwrapped)
+  } catch {
+    const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/)
+    if (fenced) {
+      try {
+        return JSON.parse(fenced[1].trim())
+      } catch {}
+    }
+    const start = text.indexOf('{')
+    const end = text.lastIndexOf('}')
+    if (start >= 0 && end > start) return JSON.parse(text.slice(start, end + 1))
+    throw Error('模型未返回有效 JSON')
+  }
+}
 export async function run<K extends Schema>(
   agentId: string,
   schema: K,
@@ -160,6 +179,7 @@ export async function run<K extends Schema>(
   step: (s: string) => void = () => {},
   s = settings,
   probeAdapter?: HarnessAdapter,
+  signal?: AbortSignal,
 ) {
   const agent = definition(agentId)
   const instructions =
@@ -176,6 +196,7 @@ export async function run<K extends Schema>(
   const attempt = async (which: Adapter) => {
     if (schema !== 'probe') step(agent.info.title + ' · ' + which + ' · ' + agent.info.skills.join(' / '))
     for (let n = 0; ; n++) {
+      if (signal?.aborted) throw Object.assign(Error('已取消生成'), { name: 'AbortError' })
       const raw = await (schema === 'probe' && probeAdapter ? probeAdapter : engines[which]).run({
         agentId,
         schema,
@@ -184,12 +205,11 @@ export async function run<K extends Schema>(
         images,
         settings: s,
         step,
+        signal,
       })
+      if (signal?.aborted) throw Object.assign(Error('已取消生成'), { name: 'AbortError' })
       try {
-        return validate(
-          schema,
-          typeof raw === 'string' ? JSON.parse(raw.trim().replace(/^```(?:json)?\s*|\s*```$/g, '')) : raw,
-        )
+        return validate(schema, parseJsonResponse(raw))
       } catch (error) {
         if (n || which === 'mock') throw error
         prompt += '\n上次输出不合规，请修正 ' + String(error).slice(0, 200)
@@ -200,6 +220,8 @@ export async function run<K extends Schema>(
     return await attempt(id)
   } catch (e) {
     if (
+      signal?.aborted ||
+      (e instanceof Error && e.name === 'AbortError') ||
       !s.fallback ||
       id === s.fallback ||
       !String(e).includes('429') ||

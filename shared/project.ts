@@ -16,6 +16,7 @@ export type Round = {
   geometry?: Partial<Record<Variant['variantKey'], FrameLayout>>
   directions?: Partial<Record<Variant['variantKey'], Direction & { key: string; display: string }>>
   reviews?: VisualReview[]
+  reviewState?: 'pending' | 'done' | 'failed'
   visuals?: Partial<Record<Variant['variantKey'], Visual>>
   cards: Variant[]
   complete: boolean
@@ -24,7 +25,15 @@ export type Rule = { id: string; label: string; enabled: boolean }
 export type Job = {
   id: string
   type: string
-  status: 'queued' | 'running' | 'waiting' | 'done' | 'error'
+  status: 'queued' | 'running' | 'waiting' | 'done' | 'error' | 'cancelled'
+  priority?: 'foreground' | 'prefetch'
+  roundId?: string
+  targetKey?: Variant['variantKey']
+  redrawnCard?: {
+    card: Variant
+    visual?: Visual
+    direction?: Direction & { key: string; display: string }
+  }
   steps: string[]
 }
 export type Project = {

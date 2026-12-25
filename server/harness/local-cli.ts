@@ -9,6 +9,7 @@ import { check } from '../config/loader'
 import type { HarnessAdapter, Request } from './types'
 
 const execute = promisify(execFile)
+const abortError = () => Object.assign(Error('已取消生成'), { name: 'AbortError' })
 const usageLimit = /\busage limit (?:reached|exceeded)\b|\binsufficient_quota\b/i
 // Provider output can include credentials, account names and private endpoint
 // URLs. Only expose a small set of actionable failure categories.
@@ -93,9 +94,11 @@ export class LocalCli implements HarnessAdapter {
     }
   }
   async run(req: Request) {
+    if (req.signal?.aborted) throw abortError()
     // No executable, arguments, working directory or agent definitions from the web client.
     const bin = bins[this.id]
     const cwd = mkdtempSync(join(tmpdir(), 'protoflow-design-'))
+    let onAbort: (() => void) | undefined
     try {
       const files = req.images.map((p, i) => {
         const name = 'ref' + i + extname(p)
@@ -199,10 +202,16 @@ export class LocalCli implements HarnessAdapter {
             maxBuffer: 4 * 1024 * 1024,
           },
           (error, out, err) => {
+            if (req.signal?.aborted) return reject(abortError())
             if (error || quotaReached) return reject(Error(cliFailure(bin, err + '\n' + out)))
             resolve(out)
           },
         )
+        if (req.signal) {
+          onAbort = () => child.kill('SIGTERM')
+          req.signal.addEventListener('abort', onAbort, { once: true })
+          if (req.signal.aborted) child.kill('SIGTERM')
+        }
         // OpenCode retries an exhausted free plan internally, often past the probe timeout.
         // Stop on a definitive quota error. Never relay provider logs to the browser.
         if (bin === 'opencode') {
@@ -230,6 +239,7 @@ export class LocalCli implements HarnessAdapter {
       check(!record.is_error && value, cliFailure(bin, result))
       return value
     } finally {
+      if (onAbort && req.signal) req.signal.removeEventListener('abort', onAbort)
       rmSync(cwd, { recursive: true, force: true })
     }
   }
