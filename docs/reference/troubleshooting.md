@@ -2,7 +2,7 @@
 
 | 现象 | 如何处理 | 成功标志 |
 | --- | --- | --- |
-| 下载链接显示 404 | 登录有此私有仓库权限的 GitHub 账号，打开 [Releases](https://github.com/pengcong2020520/protoflow-studio/releases) | 能看到 DMG、EXE 和校验文件 |
+| 下载链接显示 404 | 确认网络可访问 GitHub，并直接打开 [Releases](https://github.com/pengcong2020520/protoflow-studio/releases) 查看最新版本资产 | 能看到 DMG、EXE 和校验文件 |
 | agy 显示「已安装，待验证」 | 有多个本机工具时，首次点 agy 右侧的「验证并连接」。关闭面板也会继续验证 | 右上角显示 agy CLI |
 | agy 验证失败 | 同一系统用户在终端运行 `agy --version` 和 `agy usage --json`。按提示处理登录、版本、网络或额度问题后点「重试」 | 重新打开连接面板，agy 显示「已验证」 |
 | 旧版关窗时提示 Object has been destroyed | 退出旧进程并安装最新桌面版，保留原工作区 | 再次打开后可以验证并正常退出 |

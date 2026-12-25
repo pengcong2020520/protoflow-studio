@@ -15,9 +15,15 @@
 4. **结构化渲染与契约同步**：所有模型输出必须符合 `shared/contracts.ts` 与 `schemas/*.schema.json`；修改契约后必须运行 `npm run schemas` 保持同步；原型 HTML 经白名单清洗后在禁脚本/禁网络的沙箱 iframe 中渲染。
 5. **排版与连线质量**：自动泳道排版必须保证一条链路一排、子页正下方分叉、正交 SVG 箭头零交叉且终点不压 `.frame-tag` 标题文字。
 
-## 验证要求
+## 验证与交付流程
 每次改动后至少执行：
 - `npm run schemas && git diff --exit-code -- schemas`
 - `npm run build`
 - `npm test`
 - 涉及 `desktop/`、`studio/` 或 `server/index.ts` 时运行 `node scripts/desktop-smoke.mjs`
+
+向远端交付时严禁直推 `main`（已启用分支保护），必须走完整闭环：
+1. 从最新 `main` 切出独立特性分支（`feat/...`、`fix/...`、`docs/...`、`refactor/...`）；
+2. 本地验证并提交后推送分支，通过 `gh pr create` 创建 PR；
+3. 等待 GitHub Actions CI（`verify`）全部通过后合并 PR 并删除远端分支；
+4. 切回 `main` 执行 `git pull --ff-only` 同步最新代码到本地，并安全删除本地已合并分支。
