@@ -5,9 +5,12 @@ import { directionCollision, labelKey, repeatedLayout } from './directions'
 import { reviewScreens } from './review'
 import { anchors } from '../graph/anchors'
 import { randomUUID } from 'node:crypto'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { type Project, type Round, type VisualReview, findCard, branch } from '../../shared/project'
 import type { Direction, Variant, Visual } from '../../shared/contracts'
-import { persist } from '../graph/store'
+import { dir, persist } from '../graph/store'
 import { check, validate } from '../config/loader'
 import { activeVisual, visualOf } from '../../shared/visual'
 import {
@@ -20,6 +23,27 @@ import {
   redesignTask,
 } from './visual'
 import { clearBackgroundReview, context, job, registerBackgroundReview, runner } from './engine'
+
+export type ReferenceImage = { ext: 'png' | 'jpg' | 'webp'; data: Buffer }
+
+function materializeRefs(refs?: ReferenceImage[]) {
+  if (!refs?.length) return { files: [] as string[], cleanup: () => {} }
+  const folder = mkdtempSync(join(tmpdir(), 'protoflow-chatref-'))
+  const files = refs.map((item, idx) => {
+    const dest = join(folder, 'chat-' + idx + '.' + item.ext)
+    writeFileSync(dest, item.data)
+    return dest
+  })
+  return {
+    files,
+    cleanup: () => rmSync(folder, { recursive: true, force: true }),
+  }
+}
+
+function mergedImages(p: Project, extraFiles: string[]) {
+  if (!extraFiles.length) return undefined
+  return [...p.refs.map((r) => dir(p.id) + '/references/' + r.file), ...extraFiles].slice(-3)
+}
 
 function createBrowserPool() {
   let promise: Promise<Browser | undefined> | undefined
@@ -121,6 +145,8 @@ export function explore(
   opts: {
     parent?: string
     prompt?: string
+    userRequest?: string
+    referenceImages?: ReferenceImage[]
     requireBranches?: boolean
     requiredPages?: string[]
     visualFrom?: string
@@ -129,7 +155,16 @@ export function explore(
     prefetch?: boolean
   } = {},
 ) {
-  const { parent = p.selected, prompt = '', visualFrom, fresh, asyncReview = false, prefetch = false } = opts
+  const {
+    parent = p.selected,
+    prompt = '',
+    visualFrom,
+    fresh,
+    asyncReview = false,
+    prefetch = false,
+  } = opts
+  const userRequest = (opts.userRequest || '').trim()
+  const referenceImages = opts.referenceImages ?? []
   const required = opts.requiredPages ?? []
   check(
     Array.isArray(required) &&
@@ -168,6 +203,19 @@ export function explore(
     kind,
     async (call, step, signal) => {
       const pool = createBrowserPool()
+      const refFiles = materializeRefs(referenceImages)
+      const chatImages = mergedImages(p, refFiles.files)
+      const refTask = refFiles.files.length
+        ? '请参考附带的参考图片理解用户期望的构图与视觉元素。'
+        : ''
+      const planReqTask = userRequest
+        ? '用户对本页提出了明确要求（最高优先级），三套方案都必须严格落实要求中的核心视觉元素、交互状态与控件，不得忽略或替换为无关结构；同时三套方案需在辅助信息排布、操作细节和视觉重心上各具差异，保持三个不同的 layoutSkeleton、infoDimension 和 interactionModel。用户要求：' +
+          userRequest +
+          '。'
+        : ''
+      const drawReqTask = userRequest
+        ? '必须严格落实用户最新明确要求：' + userRequest + '，不可遗漏其中的核心组件、状态文案或交互操作。'
+        : ''
       try {
         // Only accepted batches enter the exclusion history.
         const excludedRecipes = p.rounds
@@ -180,6 +228,7 @@ export function explore(
           ...context(p),
           path,
           prompt,
+          userRequest: userRequest || undefined,
           excludedRecipes,
           visual: inherited,
           requiredPages: required.length ? required : undefined,
@@ -253,6 +302,8 @@ export function explore(
             (path.length
               ? '按 prompt 指定的上级入口规划下一层，不要改选其他操作。'
               : '按 prompt 指定的页面设计。') +
+            planReqTask +
+            refTask +
             '每套骨架必须不同，排除历史配方。designRationale 用简明中文写出主角、第一步动作和布局依据，聚焦这一页的职责。' +
             (feedback ? '上次校验未通过，' + feedback + '。请按需求独立重新构思，避免同义改名。' : '')
           let plans: Proposal[]
@@ -263,7 +314,7 @@ export function explore(
               task + '三套均沿用 visual，交互与布局各自独立。',
               planning,
               '',
-              false,
+              chatImages ?? false,
             )
             plans = result.recipes.map((r) => ({ ...r, visual: inherited }))
           } else {
@@ -273,7 +324,7 @@ export function explore(
               task + directionTask(compare) + describeVisual,
               planning,
               '',
-              true,
+              chatImages ?? true,
             )
             const brand =
               result.recipes.find((r) => r.variantKey === 'A')?.visual ?? result.recipes[0].visual
@@ -308,8 +359,10 @@ export function explore(
               const result = await call(
                 agent,
                 'visual-replacement',
-                redesignTask(key, issue),
+                redesignTask(key, issue) + drawReqTask + refTask,
                 { ...planning, current: plans, discarded, feedback, key },
+                '',
+                chatImages ?? true,
               )
               const { htmlFragment, actions, ...updated } = result.variant
               proposal = { ...updated, direction: result.direction, visual: result.visual }
@@ -321,6 +374,8 @@ export function explore(
                 'variant',
                 '只渲染指定 plan 的完整页面。HTML 使用内联样式，按钮使用 data-action，禁止遗漏动作。' +
                   paintTask +
+                  drawReqTask +
+                  refTask +
                   (compare
                     ? '按自己提出的 direction 落实版面、视觉和操作细节，忠实表现具体业务对象。不要省略核心操作或额外引入无关功能。所有按钮留出完整的点击区域。'
                     : '复用指定视觉，避免重复首屏构图。') +
@@ -332,6 +387,8 @@ export function explore(
                   plan,
                   direction: compare ? direction : undefined,
                 },
+                '',
+                chatImages ?? true,
               )
               variant = { ...v, ...plan }
             }
@@ -473,6 +530,7 @@ export function explore(
         round.complete = true
         return 'waiting'
       } finally {
+        refFiles.cleanup()
         await pool.close()
       }
     },
@@ -486,6 +544,8 @@ export function redrawCard(
     roundId: string
     variantKey: Variant['variantKey']
     prompt?: string
+    userRequest?: string
+    referenceImages?: ReferenceImage[]
     requireBranches?: boolean
     requiredPages?: string[]
     visualFrom?: string
@@ -493,6 +553,8 @@ export function redrawCard(
   },
 ) {
   const { roundId, variantKey: key, prompt = '', visualFrom, detached = false } = opts
+  const userRequest = (opts.userRequest || '').trim()
+  const referenceImages = opts.referenceImages ?? []
   const required = opts.requiredPages ?? []
   check(
     Array.isArray(required) &&
@@ -516,6 +578,14 @@ export function redrawCard(
     '单卡重画',
     async (call, step, signal) => {
       const pool = createBrowserPool()
+      const refFiles = materializeRefs(referenceImages)
+      const chatImages = mergedImages(p, refFiles.files)
+      const refTask = refFiles.files.length
+        ? '请参考附带的参考图片理解用户期望的构图与视觉元素。'
+        : ''
+      const drawReqTask = userRequest
+        ? '。必须严格落实用户最新明确要求：' + userRequest + '，不可遗漏其中的核心组件、状态文案或交互操作。'
+        : ''
       try {
         const excludedRecipes = p.rounds
           .filter((r) => r.complete)
@@ -527,6 +597,7 @@ export function redrawCard(
           ...context(p),
           path,
           prompt,
+          userRequest: userRequest || undefined,
           excludedRecipes,
           visual: lockedVisual,
           requiredPages: required.length ? required : undefined,
@@ -579,7 +650,9 @@ export function redrawCard(
               agent,
               'visual-replacement',
               redesignTask(key, issue) +
-                (prompt ? '。用户补充要求：' + prompt : ''),
+                (prompt ? '。用户补充要求：' + prompt : '') +
+                drawReqTask +
+                refTask,
               {
                 ...data,
                 compare: true,
@@ -593,6 +666,8 @@ export function redrawCard(
                   : [{ pair: key + '/OLD', similarLayout: true, similarStyle: true, evidence: '用户主动请求更换该版' }],
                 key,
               },
+              '',
+              chatImages ?? true,
             )
             nextVisual = result.visual
             nextDirection = result.direction
@@ -606,6 +681,8 @@ export function redrawCard(
                 '。必须沿用 visual 视觉规范，构图骨架与本轮其他两版及历史配方明显不同，填写全新的 title、recipe 与 designRationale。HTML 使用内联样式，按钮使用 data-action，禁止遗漏动作。' +
                 paintTask +
                 (prompt ? '。用户补充要求：' + prompt : '') +
+                drawReqTask +
+                refTask +
                 issue,
               {
                 ...data,
@@ -614,6 +691,8 @@ export function redrawCard(
                 current: others.map(({ htmlFragment, ...summary }) => summary),
                 key,
               },
+              '',
+              chatImages ?? true,
             )
             nextVisual = lockedVisual!
             card = { ...v, variantKey: key }
@@ -722,6 +801,7 @@ export function redrawCard(
         }
         throw Error('单卡重画未完成')
       } finally {
+        refFiles.cleanup()
         await pool.close()
       }
     },

@@ -30,6 +30,10 @@ app.use((req, res, next) => {
 })
 
 app.use(['/api/studio/panorama', '/api/studio/interactions'], express.json({ limit: '2mb' }))
+app.use(
+  ['/api/projects/:id/explore/generate', '/api/projects/:id/explore/redraw'],
+  express.json({ limit: '16mb' }),
+)
 app.use(express.json({ limit: '256kb' }))
 app.use('/api/studio', studio)
 // Keep legacy developer console endpoints explicitly closed.
