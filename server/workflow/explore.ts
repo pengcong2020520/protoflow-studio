@@ -369,7 +369,7 @@ export function explore(
             }
             if (issue) {
               check(attempt === 0, '方案 ' + key + ' 仍不符合要求。' + issue)
-              step('重新绘制 ' + key + ' · ' + issue)
+              step('正在优化方案 ' + key + ' 的版面与细节…')
               continue
             }
             check(!round.cards.some((c) => c.htmlFragment === card.htmlFragment), '卡片布局完全重复，请重试')
@@ -678,7 +678,7 @@ export function redrawCard(
           }
           if (issue) {
             check(attempt === 0, '方案 ' + key + ' 重画仍不符合要求。' + issue)
-            step('再次调整 ' + key + ' · ' + issue)
+            step('正在进一步优化方案 ' + key + ' 的排版与配色…')
             continue
           }
           const dirInfo = nextDirection

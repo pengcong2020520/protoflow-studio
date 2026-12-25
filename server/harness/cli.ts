@@ -8,7 +8,7 @@ import { copyFileSync, mkdtempSync, rmSync } from 'node:fs'
 import { join, extname } from 'node:path'
 import { schemaPath } from '../config/loader'
 import { schemas } from '../../shared/contracts'
-import type { HarnessAdapter, Request } from './types'
+import { stageLabel, type HarnessAdapter, type Request } from './types'
 const abortError = () => Object.assign(Error('已取消生成'), { name: 'AbortError' })
 const execute = promisify(execFile)
 export class Cli implements HarnessAdapter {
@@ -139,7 +139,7 @@ export class Cli implements HarnessAdapter {
           else if (e.type === 'error') err += e.message
           else if (Date.now() - last > 4000) {
             last = Date.now()
-            req.step('正在生成 · ' + req.schema)
+            req.step(stageLabel(req.schema))
           }
         } catch {}
       })

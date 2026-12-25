@@ -438,3 +438,22 @@ test('闲时预生成可被 cancelJob 或前台探索任务自动抢占中断', 
   assert.equal(p.job?.status, 'waiting', p.job?.steps.at(-1))
   assert.ok(abortedCount >= 2)
 })
+
+test('等待过程进度文案不包含引擎标识、技能名、Schema 或代码片段', async () => {
+  const { redrawCard } = await import('../server/workflow/explore')
+  configure({ ...settings, defaultAdapter: 'mock', agentOverrides: {}, fallback: '' })
+  const forbidden =
+    /(-cli\b|diverge-3-layouts|mobile-ui-html-spec|cleverless-prototype-design|visual-recipes|visual-replacement|visual-review|\bvariant\b|var\(--|data-action|正在生成\s*·)/i
+  const p = create('文案校验', '阅读打卡')
+  explore(p)
+  while (busy(p)) await wait(5)
+  assert.equal(p.job?.status, 'waiting')
+  assert.ok(p.job!.steps.length > 0)
+  for (const s of p.job!.steps) assert.doesNotMatch(s, forbidden, '包含技术文案: ' + s)
+
+  const r = p.rounds[0]
+  redrawCard(p, { roundId: r.id, variantKey: 'A' })
+  while (busy(p)) await wait(5)
+  assert.equal(p.job?.status, 'waiting')
+  for (const s of p.job!.steps) assert.doesNotMatch(s, forbidden, '重画包含技术文案: ' + s)
+})

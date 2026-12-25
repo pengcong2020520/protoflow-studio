@@ -5,7 +5,7 @@ import { chromium } from 'playwright'
 import type { Adapter, Schema, Settings } from '../../shared/contracts'
 import { agents, definition, local, read, save, validate, check } from '../config/loader'
 import { designSkill } from '../config/design'
-import type { HarnessAdapter } from './types'
+import { stageLabel, type HarnessAdapter } from './types'
 import { Cli } from './cli'
 import { LocalCli } from './local-cli'
 import { customEndpoint } from './compatible'
@@ -194,7 +194,7 @@ export async function run<K extends Schema>(
     check(id === 'mock' && !s.fallback, '离线回归只允许示例引擎')
   let prompt = task + '\n素材 JSON\n' + JSON.stringify(data)
   const attempt = async (which: Adapter) => {
-    if (schema !== 'probe') step(agent.info.title + ' · ' + which + ' · ' + agent.info.skills.join(' / '))
+    if (schema !== 'probe') step(stageLabel(schema))
     for (let n = 0; ; n++) {
       if (signal?.aborted) throw Object.assign(Error('已取消生成'), { name: 'AbortError' })
       const raw = await (schema === 'probe' && probeAdapter ? probeAdapter : engines[which]).run({
@@ -228,7 +228,7 @@ export async function run<K extends Schema>(
       !(await engines[s.fallback].doctor(s)).authenticated
     )
       throw e
-    step('请求限流，切换到 ' + s.fallback)
+    step('当前引擎繁忙，正在切换备用引擎…')
     return attempt(s.fallback)
   }
 }

@@ -222,6 +222,16 @@ function cancelPrefetch() {
   cancelActiveRequest(old)
   if (page === 'study') refreshPrefetchControls()
 }
+function friendlyStatus(text, fallback) {
+  if (!text) return fallback
+  if (
+    /(-cli\b|diverge-|mobile-ui-|cleverless-|var\(--|data-action|正在生成\s*·|studio-compatible|visual-recipes|visual-replacement|visual-review|panorama-graph|panorama-review|interaction-review)/i.test(
+      text,
+    )
+  )
+    return fallback
+  return text
+}
 function stopReviewTimer() {
   clearTimeout(reviewTimer)
   reviewTimer = null
@@ -2283,7 +2293,7 @@ async function generate(t, token = ++task, opts = {}) {
         if (prefetch) return
         throw Error('该轮次已变更，请重试')
       }
-      const noteText = p.job?.steps.at(-1) || '正在生成…'
+      const noteText = friendlyStatus(p.job?.steps.at(-1), prefetch ? '后台预备下一轮…' : '正在生成设计方案…')
       if (blocking) {
         const note = $('.working .modal-head p')
         if (note) note.textContent = noteText
@@ -2390,7 +2400,7 @@ async function startRedraw(index) {
       if (redrawing !== jobState) return
       p = await api('projects/' + remoteId)
       if (p.job?.id !== start.id) throw Error('任务已变更，请重试')
-      jobState.statusText = p.job?.steps.at(-1) || '正在重画…'
+      jobState.statusText = friendlyStatus(p.job?.steps.at(-1), '正在重新设计该版…')
       if (page === 'study' && pid() === projId && stepNow().id === t.id) refreshStreamDom()
     } while (['queued', 'running'].includes(p.job?.status))
     if (redrawing !== jobState) return
