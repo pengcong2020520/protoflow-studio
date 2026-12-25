@@ -1,12 +1,34 @@
-import { Agent } from '@earendil-works/pi-agent-core'
-import { createModels, createProvider, type Models } from '@earendil-works/pi-ai'
-import { openAICompletionsApi } from '@earendil-works/pi-ai/api/openai-completions.lazy'
 import { readFileSync } from 'node:fs'
+import type { Models } from '@earendil-works/pi-ai'
 import { schemas } from '../../shared/contracts'
 import { check } from '../config/loader'
 import type { HarnessAdapter, Request as HarnessRequest } from './types'
 
+// Load Pi Agent SDK only when the user actually connects via an LLM API key.
+// Local CLI connections (agy, codex, claude, opencode, kimi, pi) never import it.
+let sdk: Promise<{
+  Agent: typeof import('@earendil-works/pi-agent-core').Agent
+  createModels: typeof import('@earendil-works/pi-ai').createModels
+  createProvider: typeof import('@earendil-works/pi-ai').createProvider
+  openAICompletionsApi: typeof import('@earendil-works/pi-ai/api/openai-completions.lazy').openAICompletionsApi
+}> | null = null
+
+function loadPi() {
+  sdk ??= Promise.all([
+    import('@earendil-works/pi-agent-core'),
+    import('@earendil-works/pi-ai'),
+    import('@earendil-works/pi-ai/api/openai-completions.lazy'),
+  ]).then(([agent, ai, api]) => ({
+    Agent: agent.Agent,
+    createModels: ai.createModels,
+    createProvider: ai.createProvider,
+    openAICompletionsApi: api.openAICompletionsApi,
+  }))
+  return sdk
+}
+
 async function runPi(
+  AgentCtor: typeof import('@earendil-works/pi-agent-core').Agent,
   req: HarnessRequest,
   models: Models,
   piProvider: string,
@@ -15,7 +37,7 @@ async function runPi(
 ) {
   const model = models.getModel(piProvider, piModel)
   check(model, '请选择可用的 Pi 模型')
-  const agent = new Agent({
+  const agent = new AgentCtor({
     initialState: {
       model,
       tools: [],
@@ -70,41 +92,52 @@ export function customEndpoint(input: { baseUrl: string; apiKey: string; model: 
     '请使用不含凭据、查询或片段的 HTTPS 地址，开发机可用本地 HTTP',
   )
   const base = url.href.replace(/\/+$/, '')
-  const models = createModels()
   const provider = 'studio-compatible'
-  models.setProvider(
-    createProvider({
-      id: provider,
-      baseUrl: base,
-      api: openAICompletionsApi(),
-      auth: { apiKey: { name: 'API Key', resolve: async () => ({ auth: { apiKey } }) } },
-      models: [
-        {
-          id: model,
-          name: model,
-          api: 'openai-completions',
-          provider,
+  let ready: Promise<{ Agent: typeof import('@earendil-works/pi-agent-core').Agent; models: Models }> | null =
+    null
+  const init = () => {
+    ready ??= loadPi().then(({ Agent, createModels, createProvider, openAICompletionsApi }) => {
+      const models = createModels()
+      models.setProvider(
+        createProvider({
+          id: provider,
           baseUrl: base,
-          input: ['text', 'image'],
-          reasoning: false,
-          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-          contextWindow: 128000,
-          maxTokens: 16384,
-          compat: { supportsStore: false, supportsDeveloperRole: false },
-        },
-      ],
-    }),
-  )
+          api: openAICompletionsApi(),
+          auth: { apiKey: { name: 'API Key', resolve: async () => ({ auth: { apiKey } }) } },
+          models: [
+            {
+              id: model,
+              name: model,
+              api: 'openai-completions',
+              provider,
+              baseUrl: base,
+              input: ['text', 'image'],
+              reasoning: false,
+              cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+              contextWindow: 128000,
+              maxTokens: 16384,
+              compat: { supportsStore: false, supportsDeveloperRole: false },
+            },
+          ],
+        }),
+      )
+      return { Agent, models }
+    })
+    return ready
+  }
+  const transport: typeof fetch = async (input, initOpts) => {
+    const dest = new URL(input instanceof Request ? input.url : String(input))
+    check(dest.origin === url.origin, '请求地址异常')
+    return fetch(input, { ...initOpts, redirect: 'error' })
+  }
   return {
     id: 'compatible',
     async doctor() {
       return { available: true, authenticated: true, detail: model + ' · ' + url.host }
     },
-    run: (req) =>
-      runPi(req, models, provider, model, async (input, init) => {
-        const dest = new URL(input instanceof Request ? input.url : String(input))
-        check(dest.origin === url.origin, '请求地址异常')
-        return fetch(input, { ...init, redirect: 'error' })
-      }),
+    run: async (req) => {
+      const { Agent, models } = await init()
+      return runPi(Agent, req, models, provider, model, transport)
+    },
   }
 }

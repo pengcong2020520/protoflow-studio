@@ -6,7 +6,7 @@
 
 - `shared/contracts.ts` 定义数据类型，`npm run schemas` 生成 13 份 JSON Schema。启动时检查契约是否同步。模型的输出由 Ajv 校验。
 - `server/config/loader.ts` 装配 3 个角色（`architect-diverger`、`panorama-composer`、`quality-linter`）和 3 个 Skill（`diverge-3-layouts`、`mobile-ui-html-spec`、`cleverless-prototype-design`），计算内容摘要。重载失败保留原配置。
-- `server/harness/` 负责执行。agy 1.6.1 使用 `--print=` 和双向 stream-json，提示词通过 stdin 的 user 消息传入。CLI 在独立临时目录运行，仅复制所需图片，调用结束后清理。自定义兼容 API 通过 `@earendil-works/pi-ai` / `@earendil-works/pi-agent-core` 调用且密钥仅驻留进程内存，Agent 不挂载文件工具。
+- `server/harness/` 负责执行。agy 1.6.1 使用 `--print=` 和双向 stream-json，提示词通过 stdin 的 user 消息传入。CLI 在独立临时目录运行，仅复制所需图片，调用结束后清理。本机 CLI 连接不加载 Pi SDK；仅当用户填写 LLM API Key 连接自定义兼容 API 时，才按需懒加载 `@earendil-works/pi-ai` / `@earendil-works/pi-agent-core`，密钥仅驻留进程内存，Agent 不挂载文件工具。
 - 探索与校对任务通过 `server/index.ts` 提供 `/api/studio/*` 与 `/api/projects/*`（仅 `GET /`、`POST /`、`GET /:id`、`POST /:id/explore/generate`），`/api/system/*` 显式返回 `404`。对外仅发送运行阶段和产物，不展示模型内部推理。
 
 ## 桌面工作区

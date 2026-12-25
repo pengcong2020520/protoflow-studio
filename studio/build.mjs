@@ -2,9 +2,7 @@ import { build } from 'esbuild'
 import { samples } from './data.mjs'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { renderToStaticMarkup } from 'react-dom/server'
-import { createElement } from 'react'
-import * as icons from 'lucide-react'
+import * as icons from 'lucide'
 const src = 'studio/'
 const read = (s) => readFileSync(src + s, 'utf8').trim()
 const desktop = process.argv.includes('--desktop')
@@ -14,20 +12,26 @@ const list =
   'House LayoutGrid Star Trash2 Plus Search List ChevronsUpDown ChevronUp ChevronDown ChevronRight ChevronLeft Ellipsis UserRound Settings2 Settings CircleHelp FolderClosed CornerDownLeft Clock3 ArrowUpRight ArrowRight ArrowDown ArrowUp ArrowLeft ImagePlus Image Paperclip WandSparkles Shapes Layers Layers2 Layers3 ScanLine ScanEye Smartphone Workflow CircleCheck Check CheckCheck CircleDot CircleDashed X Minus RefreshCw Shuffle SquareDashedMousePointer History RotateCcw Maximize Maximize2 Minimize2 PanelLeft PanelLeftClose PanelLeftOpen PanelRightClose LayoutDashboard PanelsTopLeft GalleryHorizontalEnd GalleryThumbnails Columns3 Grid2X2 Sparkles Route ChartNoAxesColumn RefreshCcw FileText FileImage FileCode2 FileDown View Scan Frame MousePointer2 Hand Map CloudCheck LockKeyhole LockKeyholeOpen Lock LockOpen ZoomIn ZoomOut Download FolderOpen ArrowDownToLine Play PenLine Pencil LineChart ShieldCheck BadgeCheck CircleCheckBig CircleAlert CircleUserRound Bot Palette GitBranch GitMerge ListFilter SlidersHorizontal CheckSquare Square MessageCircle MessageSquare TextQuote MessageSquareMore GalleryVerticalEnd Command BookOpen Menu UnfoldVertical Combine Cpu Eye ArrowDownUp ChevronsLeft NotebookPen GripVertical Archive Inbox Save SquarePlus Undo2 Redo2 SendHorizontal CirclePlus Bell Navigation SquareTerminal ScanSearch Expand StretchHorizontal ListTree Info SquareArrowOutUpRight Fullscreen PanelTop SlidersVertical MessageSquareText Keyboard CornerDownRight PanelTopOpen LayoutTemplate AlignLeft Flag ChartNetwork SwatchBook FolderHeart MessageCircleMore MousePointerClick Crosshair ArrowLeftRight PanelBottomOpen Crop MoveDiagonal2 AlignJustify Dot Grid3X3 PanelTopDashed BookMarked Files Copy RotateCw Orbit Waypoints Compass PlusSquare SeparatorVertical ZoomOut Cloud Radio Share2 Blend Unplug PlugZap Cable Server Monitor MonitorCheck KeyRound Cpu Box SwatchBook ScanText Type Move Save CheckCircle2 Link2 ChevronLast ChevronFirst CornerUpLeft CornerUpRight CornerLeftUp MousePointerClick Network Compass StepForward Paintbrush PenTool ArrowDownRight Wand2 PanelRight ExternalLink RotateCcw SquareMousePointer Expand CodeXml Keyboard XCircle Target Shrink'.split(
     ' ',
   )
+const escapeAttr = (value) =>
+  String(value).replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;')
+const renderNodes = (nodes) =>
+  nodes
+    .map(([tag, attrs]) => {
+      const serialized = Object.entries(attrs)
+        .filter(([k, v]) => k !== 'key' && v !== undefined && v !== null)
+        .map(([k, v]) => `${k}="${escapeAttr(v)}"`)
+        .join(' ')
+      return `<${tag}${serialized ? ' ' + serialized : ''}/>`
+    })
+    .join('')
 const symbols = [...new Set(list)]
   .map((name) => {
-    if (!icons[name]) {
+    const icon = icons[name]
+    if (!Array.isArray(icon)) {
       console.warn('unknown', name)
       return ''
     }
-    const svg = renderToStaticMarkup(createElement(icons[name], { size: 20, strokeWidth: 1.75 }))
-    return (
-      '<symbol id="i-' +
-      name +
-      '" viewBox="0 0 24 24">' +
-      svg.split('>').slice(1).join('>').replace('</svg>', '') +
-      '</symbol>'
-    )
+    return `<symbol id="i-${name}" viewBox="0 0 24 24">${renderNodes(icon)}</symbol>`
   })
   .join('')
 // A release can only include the repository's built-in example, even on a
@@ -67,7 +71,7 @@ const notices = [
   'd3-timer',
   'd3-transition',
   'interactjs',
-  'lucide-react',
+  'lucide',
 ]
   .map((p) => readFileSync('node_modules/' + p + '/LICENSE', 'utf8'))
   .join('\n')
