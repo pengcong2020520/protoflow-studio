@@ -414,13 +414,19 @@ body:not(.has-engine) .sidefoot .online-dot {
   font-size: 13px;
   gap: 5px;
 }
+#provider .field {
+  display: block;
+  font-size: 13px;
+  color: var(--soft);
+  margin-top: 12px;
+}
 #provider input {
   font-size: 14px;
   display: block;
   width: 100%;
   border: 1px solid var(--line2);
   padding: 10px 12px;
-  margin-top: 4px;
+  margin-top: 6px;
   border-radius: 9px;
 }
 .pan {

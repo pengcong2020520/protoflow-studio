@@ -1976,7 +1976,8 @@ async function generate(t, token = ++task) {
     .map((m) => m.text)
     .slice(-8)
     .join('。')
-  const taskName = style ? '视觉方向' : first ? '首屏' : t.name
+  const brandStyle = style && current.brand
+  const taskName = brandStyle ? '统一风格首屏' : style ? '视觉方向' : first ? '首屏' : t.name
   const instructions =
     style || first
       ? '设计本产品首屏，每版至少有 2 个独立的下级页面，必须用不同的 navigate 动作，给出明确的 suggestedTargetTitle。'
@@ -1988,7 +1989,14 @@ async function generate(t, token = ++task) {
         t.name +
         '」。按业务需要设计下一级，如果任务已闭环，用 inline-state 完成，不要为了延长流程添加页面。不要重复之前的页面。上级操作 ' +
         (prev?.title || '')
-  progress('正在生成三版' + taskName, '会检查页面结构和可用性。独立风格还会和已生成的样张看图比对。')
+  progress(
+    '正在生成三版' + taskName,
+    brandStyle
+      ? '将沿用已有风格生成三套不同布局，并检查页面结构与可用性。'
+      : style
+        ? '会检查页面结构和可用性，并与已生成的样张看图比对去重。'
+        : '会检查页面结构、入口连线和可用性。',
+  )
   const plan = {
     name: (current.title + ' · ' + taskName).slice(0, 55),
     brief:
@@ -2003,7 +2011,7 @@ async function generate(t, token = ++task) {
             .join(' > ')) +
       '\n' +
       hints,
-    brand: style && current.brand,
+    brand: brandStyle,
   }
   const remote = current.source
   const sample = pid()
