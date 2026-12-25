@@ -33,7 +33,7 @@ const symbols = [...new Set(list)]
 // A release can only include the repository's built-in example, even on a
 // developer machine with a populated local preview manifest.
 const data = JSON.stringify({
-  ...samples(desktop ? '' : '.local/studio.json'),
+  ...samples(),
   mode: desktop ? 'desktop' : 'local',
 }).replaceAll('<', '\\u003c')
 const compiled = await build({

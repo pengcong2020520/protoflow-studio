@@ -1,13 +1,13 @@
 # 实现说明
 
-[工程方案](../PROJECT_BLUEPRINT.md)保留产品设计与示例。以下说明仓库中的实际接口和文件，便于排查实现问题。
+[工程方案](../PROJECT_BLUEPRINT.md)保留早期设计归档。以下说明仓库精简后的单一桌面主线接口与文件。
 
 ## 配置与模型
 
-- `shared/contracts.ts` 定义数据类型，`npm run schemas` 生成 JSON Schema。启动时检查契约是否同步。模型的输出由 Ajv 校验。
-- `server/config/loader.ts` 装配[五个角色和八个 Skill](../PROJECT_BLUEPRINT.md#6-五个声明式-agent-与八个-skill-的分工规格)，计算内容摘要。重载失败保留原配置。
-- `server/harness/` 负责执行。agy 1.6.1 使用 `--print=` 和双向 stream-json，提示词通过 stdin 的 user 消息传入。CLI 在独立临时目录运行，仅复制所需图片，调用结束后清理。Pi 通过 SDK 的提供商目录与凭据存储接口登录、刷新，Agent 不挂载文件工具。
-- 任务取最近三张适用的参考图，规划阶段采用已提取的摘要。摘要和会话记录存入本机项目。对外仅发送运行阶段和产物，不展示模型内部推理。
+- `shared/contracts.ts` 定义数据类型，`npm run schemas` 生成 13 份 JSON Schema。启动时检查契约是否同步。模型的输出由 Ajv 校验。
+- `server/config/loader.ts` 装配 3 个角色（`architect-diverger`、`panorama-composer`、`quality-linter`）和 3 个 Skill（`diverge-3-layouts`、`mobile-ui-html-spec`、`cleverless-prototype-design`），计算内容摘要。重载失败保留原配置。
+- `server/harness/` 负责执行。agy 1.6.1 使用 `--print=` 和双向 stream-json，提示词通过 stdin 的 user 消息传入。CLI 在独立临时目录运行，仅复制所需图片，调用结束后清理。自定义兼容 API 通过 `@earendil-works/pi-ai` / `@earendil-works/pi-agent-core` 调用且密钥仅驻留进程内存，Agent 不挂载文件工具。
+- 探索与校对任务通过 `server/index.ts` 提供 `/api/studio/*` 与 `/api/projects/*`（仅 `GET /`、`POST /`、`GET /:id`、`POST /:id/explore/generate`），`/api/system/*` 显式返回 `404`。对外仅发送运行阶段和产物，不展示模型内部推理。
 
 ## 桌面工作区
 
@@ -19,9 +19,9 @@ Electron 主进程使用当前用户数据目录下的 `workspace`。仅工作�
 
 ## 项目与任务
 
-项目以 `projects/<id>/project.json` 为准。`refs` 保存本地文件索引，`rules` 保存开关，`messages` 保存会话，`rounds` 保存探索和单页候选。`graph.json` 是全景副本，`snapshots/<版本>.json` 保存各次提交的图谱。
+项目以 `projects/<id>/project.json` 为准。`refs` 保存本地文件索引，`rules` 保存开关，`messages` 保存会话，`rounds` 保存探索候选。
 
-`POST /api/projects` 接受 name、brief 和可选的 globalRules 字符串数组。brand 为 true 时从品牌说明或参考图提取统一风格。创建后通过 `GET /api/projects/:id` 读取状态，订阅同一项目下的 `/events` 获取变更通知。任务状态为 queued、running、waiting、done 或 error。一次只运行一个写入流程，对话和参考图可排队追加。前端断开不会取消生成。
+`POST /api/projects` 接受 name、brief 和可选的 globalRules 字符串数组。brand 为 true 时从品牌说明或参考图提取统一风格。创建后通过 `GET /api/projects/:id` 轮询状态。任务状态为 queued、running、waiting 或 error，单项目同一时间只允许一个写入任务。
 
 ## 视觉探索
 
@@ -43,8 +43,6 @@ Electron 主进程使用当前用户数据目录下的 `workspace`。仅工作�
 - 候选 ID 由轮次 UUID、冒号和 A/B/C 组成。选择时传 `variantId`，可用 `expand` 展开下层，或用 `styleOnly` 仅保留视觉。融合时的 `visualFrom` 必须属于选中的首屏。生成首屏时传 `fresh` 可以重新探索视觉。
 - `visuals` 随轮次保留，`graphVisuals` 按全景版本记录，恢复快照会取回对应风格。旧项目缺少这些字段时仍可读取原页面。
 
-## 图谱与导出
+## 全景与导出
 
-服务端从节点动作推导边。重塑时把候选和图谱版本绑定，按真实依赖确定可修改的临近页面，重新检查锁定状态。确认接口仅接受已保存的提案 ID 和 selectedImpactIds，拒绝无目标的新跳转。内容按版本写入快照，再用原子重命名提交项目状态。
-
-`shared/layout.ts` 提供画板和导出的共享坐标。可用时以 Chromium 测量按钮中心，否则使用模型提供的比例。预览和离线 HTML 使用沙箱 iframe，PNG 在断网的 Chromium 中渲染已清理、限制样式作用域的 HTML。可通过导出参数 format 和可选 laneId 选择格式与范围。
+`shared/layout.ts` 提供画板共享坐标，`server/graph/graph.ts` 保留 `normalize()` 归一化校验。可用时以 Chromium 测量按钮中心，否则使用模型提供的比例。预览和独立导出 HTML 使用禁脚本、禁网络的沙箱 iframe，由 `studio/player.js` 与 `studio/behavior.ts` 驱动跨页状态联动。

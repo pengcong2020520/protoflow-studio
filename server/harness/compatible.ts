@@ -1,8 +1,57 @@
-import { createModels, createProvider } from '@earendil-works/pi-ai'
+import { Agent } from '@earendil-works/pi-agent-core'
+import { createModels, createProvider, type Models } from '@earendil-works/pi-ai'
 import { openAICompletionsApi } from '@earendil-works/pi-ai/api/openai-completions.lazy'
+import { readFileSync } from 'node:fs'
+import { schemas } from '../../shared/contracts'
 import { check } from '../config/loader'
-import { runPi } from './pi-sdk.adapter'
-import type { HarnessAdapter } from './types'
+import type { HarnessAdapter, Request as HarnessRequest } from './types'
+
+async function runPi(
+  req: HarnessRequest,
+  models: Models,
+  piProvider: string,
+  piModel: string,
+  transport?: typeof fetch,
+) {
+  const model = models.getModel(piProvider, piModel)
+  check(model, '请选择可用的 Pi 模型')
+  const agent = new Agent({
+    initialState: {
+      model,
+      tools: [],
+      systemPrompt:
+        req.instructions + '\n只返回符合以下 JSON Schema 的 JSON。' + JSON.stringify(schemas[req.schema]),
+    },
+    streamFn: (m, ctx, opts) => models.streamSimple(m, ctx, { ...opts, fetch: transport, maxRetries: 0 }),
+  })
+  let last = 0
+  agent.subscribe((e) => {
+    if (e.type === 'message_update' && Date.now() - last > 4000) {
+      req.step('正在生成 · ' + piProvider)
+      last = Date.now()
+    }
+  })
+  const timer = setTimeout(() => agent.abort(), 300000)
+  try {
+    await agent.prompt(
+      req.prompt,
+      req.images.map((p) => ({
+        type: 'image',
+        mimeType: 'image/' + p.split('.').pop(),
+        data: readFileSync(p).toString('base64'),
+      })),
+    )
+    const msg = agent.state.messages.at(-1)
+    check(msg?.role === 'assistant', 'Pi 无响应')
+    if (msg.errorMessage)
+      throw Error(
+        /quota|429|rate.limit/i.test(msg.errorMessage) ? '429 Pi 限流' : 'Pi 调用失败，请检查模型和凭据',
+      )
+    return msg.content.map((b) => (b.type === 'text' ? b.text : '')).join('')
+  } finally {
+    clearTimeout(timer)
+  }
+}
 
 // Only used by the loopback-bound local service. Never merge credentials into Settings.
 export function customEndpoint(input: { baseUrl: string; apiKey: string; model: string }): HarnessAdapter {

@@ -18,14 +18,6 @@ type Link = [id: string, title: string, label: string, child?: Link, actionId?: 
 // Fixture routes are for replay of the example sessions only. Live projects
 // get their destinations from the selected variant's actions.
 export const stories: Record<string, Link[]> = {
-  clay: [
-    ['glaze', '釉色试样', '釉色', ['kiln', '烧制预览', '烧制']],
-    ['save', '保存作品', '保存'],
-  ],
-  chat: [
-    ['missed', '漏看收件箱', '漏看', ['profile', '客户档案', '档案']],
-    ['plan', '本月排程', '排程'],
-  ],
   habit: [
     ['record', '习惯详情', '详情', ['timer', '专注计时', '专注']],
     ['week', '每周报告', '周报'],

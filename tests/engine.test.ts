@@ -16,34 +16,27 @@ test('Windows 换行和 Unix 换行加载同一套设计规则', () => {
     assert.equal(windows(stage), unix(stage))
   }
 })
-test('五角色、八技能与契约校验', () => {
-  assert.equal(agents().length, 5)
-  assert.equal(new Set(agents().flatMap((a) => a.skills)).size, 8)
+test('三角色、三技能与契约校验', () => {
+  assert.equal(agents().length, 3)
+  assert.equal(new Set(agents().flatMap((a) => a.skills)).size, 3)
   assert.throws(() => validate('variant', {}))
 })
-test('设计规范按任务装配，校对不收设计任务，需求解析不带设计偏好', async () => {
+test('设计规范按任务装配，校对不收设计任务', async () => {
   const design = (await scanLocal()).design!
   assert.equal(design.name, designSkill)
   assert.match(design.hash, /^[a-f0-9]{64}$/)
-  assert.equal(design.roles.length, 4)
+  assert.equal(design.roles.length, 3)
   for (const agent of agents()) {
     const { prompt } = definition(agent.id)
-    if (agent.id === 'intake-analyst') {
-      assert.ok(!prompt('intake-context').includes(designSkill))
-      assert.ok(!agent.skills.includes(designSkill))
-    } else {
-      assert.equal(agent.skillHashes[designSkill], design.hash)
-      assert.ok(design.roles.includes(agent.title))
-      assert.match(prompt('variant'), /字阶与数字/)
-      assert.doesNotMatch(prompt('variant'), /\/Users\/|\.mjs|\.py\b|独立盲审/)
-    }
+    assert.equal(agent.skillHashes[designSkill], design.hash)
+    assert.ok(design.roles.includes(agent.title))
+    assert.match(prompt('variant'), /字阶与数字/)
+    assert.doesNotMatch(prompt('variant'), /\/Users\/|\.mjs|\.py\b|独立盲审/)
   }
   const planner = definition('architect-diverger')
   assert.match(planner.prompt('visual-recipes'), /唯一主动作/)
   assert.match(planner.prompt('recipes'), /契约复用/)
   assert.match(planner.prompt('visual-replacement'), /色彩分层/)
-  assert.match(definition('ripple-coordinator').prompt('ripple-proposal'), /合法修改权/)
-  assert.match(definition('panorama-composer').prompt('panorama-graph'), /契约复用/)
   const copy = definition('panorama-composer').prompt('panorama-review')
   assert.match(copy, /语义精准性/)
   assert.doesNotMatch(copy, /色彩分层|唯一主角/)
@@ -67,7 +60,7 @@ test('实际适配器请求包含当前任务的规则，连接探测不带规�
   assert.ok(!received[1].instructions.includes(designSkill))
 })
 test('离线探测通过统一入口', async () => {
-  const v = await run('intake-analyst', 'probe', 'test', {}, [], undefined, {
+  const v = await run('architect-diverger', 'probe', 'test', {}, [], undefined, {
     ...settings,
     defaultAdapter: 'mock',
   })

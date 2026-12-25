@@ -1,6 +1,8 @@
 name: Windows desktop
 on:
   push:
+    branches: [main]
+    tags: ['v*']
     paths:
       - desktop/**
       - studio/**
@@ -15,6 +17,9 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: windows-desktop-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   installer:
     runs-on: windows-latest
@@ -42,4 +47,4 @@ jobs:
           name: ProtoFlow-Windows-x64
           path: .local/installers/ProtoFlow-Studio-Setup.exe
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 2

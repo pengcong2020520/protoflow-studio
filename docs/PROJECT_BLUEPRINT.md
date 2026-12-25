@@ -1,5 +1,8 @@
 # ProtoFlow Studio — 全景原型链路交互生成器 · 工程落地总方案
 
+> [!NOTE]
+> **归档说明**：本文档记录早期 M1–M4 双轨（Web + 组合 B）设计方案，现已收敛为单一 **ProtoFlow Studio 桌面客户端**（`desktop/` + `studio/` + `server/`）。当前实际实现与架构以 [docs/reference/architecture.md](reference/architecture.md) 为准。
+
 > **适用方式**：本文档为可直接放入新 GitHub 仓库（如 `docs/PROJECT_BLUEPRINT.md`）的完整工程实施方案（**组合 B 最终版**）。首期定位为 **本地运行的 Web 应用**（Node.js ≥ 24，零 Docker 依赖），完整纳入 **强制异构 3 选 1、换一换、多选融合、上传参考图、随时一键生成全景图、单页再出 3 版与联动影响替换、链路锁定、随时会话补充、高清 PNG/HTML 导出**；架构吸收 [`learn-codex-harness`](https://github.com/pengcong2020520/learn-codex-harness) 的声明式 Agent/Skill/Workflow 分层，执行层采用 **组合 B**：首期默认通过本机 **`agy CLI`** 复用 Google 订阅跑通全链路，同时引入 **[`earendil-works/pi`](https://github.com/earendil-works/pi)**（`@earendil-works/pi-ai` + `@earendil-works/pi-agent-core`）原生接入 **OpenAI（ChatGPT Plus/Pro）`openai-codex` OAuth 订阅** 及数十个主流 API Key 模型，并预留可选 `Codex CLI` 适配器，支持在网页端随时一键切换。
 
 ---

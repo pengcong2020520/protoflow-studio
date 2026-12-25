@@ -1,40 +1,14 @@
-// Optional, explicitly selected local examples. Never bundle the projects directory.
-import { readFileSync, existsSync } from 'node:fs'
+// Bundle only the repository's built-in habit example.
 import { validate } from '../server/config/loader'
 import { clean } from '../server/graph/sanitize'
 import { demo } from '../shared/example'
 
-const read = (file) => JSON.parse(readFileSync(file, 'utf-8'))
-export function samples(manifest) {
-  const sources = existsSync(manifest) ? read(manifest) : {}
-  const collection = {},
-    fragments = {}
-  for (const [id, file] of Object.entries(sources.pages || {})) {
-    if (!existsSync(file)) continue
-    const rounds = read(file)
-      .rounds.slice(id.endsWith('-locked') ? 1 : 0)
-      .filter((r) => r.complete && r.cards.length === 3 && r.visuals)
-    // Include only explicitly selected extra rounds from the local review sandbox.
-    for (const extra of sources.rounds?.[id] || []) {
-      if (!existsSync(extra.file)) continue
-      const r = read(extra.file).rounds.find((r) => r.id === extra.id)
-      if (r?.complete && r.cards.length === 3 && r.visuals && !rounds.some((p) => p.id === r.id))
-        rounds.push(r)
-    }
-    if (!rounds.length) continue
-    collection[id] = pack(id, rounds, fragments)
-  }
-  collection.habit ??= pack('habit', habitDemo(), fragments)
-  const board = sources.panorama && validate('panorama-graph', read(sources.panorama).graph)
-  if (board)
-    for (const n of board.nodes) {
-      fragments[n.id] = clean(n.htmlFragment)
-      n.htmlFragment = ''
-    }
-  return { collection, fragments, board }
+export function samples() {
+  const fragments = {}
+  return { collection: { habit: pack('habit', habitDemo(), fragments) }, fragments }
 }
-// The older offline sample had just one CTA. Give it two real destinations
-// without changing the historical sample used by the production smoke test.
+
+// The older offline sample had just one CTA. Give it two real destinations.
 function habitDemo() {
   const rounds = structuredClone(demo.rounds)
   for (const card of rounds[0].cards) {
@@ -69,6 +43,7 @@ function habitDemo() {
   }
   return rounds
 }
+
 function pack(id, rounds, fragments) {
   const variants = []
   for (const round of rounds) {

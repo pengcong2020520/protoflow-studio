@@ -99,16 +99,6 @@ const interactions = obj({
     { minItems: 1, maxItems: 12 },
   ),
 })
-const impact = obj({
-  impactId: name,
-  scope: choices('upstream', 'downstream', 'cross-lane'),
-  affectedNodeId: name,
-  laneLocked: bool,
-  changeType: choices('update-edge-and-copy', 'add-node', 'archive-orphan-node', 'warning-locked-lane'),
-  reason: name,
-  autoSelected: bool,
-  patchedNode: t.Union([node, t.Null()]),
-})
 export const schemas = {
   interactions,
   'interaction-review': obj({
@@ -119,7 +109,6 @@ export const schemas = {
     ),
   }),
   'agent-definition': obj({ id: name, title: name, skills: t.Array(name), version: name }),
-  'intake-context': obj({ summary: name, suggestedRules: t.Array(name), targetNodeId: str }),
   recipes: obj({ recipes: triple(obj(plan)) }),
   'visual-recipes': obj({ recipes: triple(obj({ ...plan, direction, visual })) }),
   'visual-review': obj({
@@ -138,13 +127,6 @@ export const schemas = {
   variant: variant,
   'three-variants': obj({ stepId: name, excludedRecipesApplied: t.Array(str), variants: triple(variant) }),
   'panorama-graph': graph,
-  'ripple-proposal': obj({
-    proposalId: name,
-    targetNodeId: name,
-    chosenVariantKey: key,
-    summary: name,
-    impacts: t.Array(impact),
-  }),
   'studio-preferences': obj({
     summary: name,
     choices: t.Array(obj({ page: name, index: t.Integer({ minimum: 0 }), reason: name })),
@@ -171,10 +153,8 @@ export type PageNode = Graph['nodes'][number]
 export type Visual = Static<typeof visual>
 export type Direction = Static<typeof direction>
 export type Variant = Output<'variant'>
-export type Impact = Output<'ripple-proposal'>['impacts'][number]
 export type Adapter =
   | 'agy-cli'
-  | 'pi-sdk'
   | 'codex-cli'
   | 'mock'
   | 'opencode-cli'
@@ -184,18 +164,8 @@ export type Adapter =
   | 'compatible'
 export type Settings = {
   defaultAdapter: Adapter
-  piProvider: string
-  piModel: string
   agentOverrides: Record<string, Adapter>
   fallback: Adapter | ''
 }
 export type AgentInfo = Output<'agent-definition'> & { hash: string; skillHashes: Record<string, string> }
 export type Status = { available: boolean; authenticated: boolean; detail: string }
-export type Doctor = {
-  agents: AgentInfo[]
-  engines: Record<Adapter, Status>
-  chrome: boolean
-  settings: Settings
-  catalog: Record<string, string[]>
-  oauth: string
-}

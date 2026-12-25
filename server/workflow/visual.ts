@@ -32,10 +32,6 @@ export function redesignTask(key: string, issue = '') {
   )
 }
 
-export const carryTask =
-  ' 若有 visual，所有新增页面都要延续该视觉的色板、字体、形状、图形语汇和材质。次页根据功能重新构图，装饰减量，无需重复首屏主图。' +
-  paintTask
-
 function closeColor(a: string, b: string) {
   return [1, 3, 5].every(
     (i) => Math.abs(parseInt(a.slice(i, i + 2), 16) - parseInt(b.slice(i, i + 2), 16)) <= 24,

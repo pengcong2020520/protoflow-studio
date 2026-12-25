@@ -1,7 +1,13 @@
 name: Check
-on: [push, pull_request]
+on:
+  push:
+    branches: [main]
+  pull_request:
 permissions:
   contents: read
+concurrency:
+  group: check-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   verify:
     runs-on: ubuntu-latest
@@ -16,6 +22,5 @@ jobs:
       - run: npm run schemas && git diff --exit-code -- schemas
       - run: npm run build
       - run: npm test
-      - run: npm run smoke
         env:
           CHROME_PATH: /usr/bin/google-chrome

@@ -121,7 +121,7 @@ test('Pi 自定义服务经回环 SSE 验证，失败不切换，凭据只在内
     assert.equal(calls, 1)
     assert.equal(settings.defaultAdapter, 'compatible')
     assert(!JSON.stringify([settings, await scanLocal()]).includes(marker))
-    assert.equal((await run('intake-analyst', 'probe', 'ready')).status, 'ready')
+    assert.equal((await run('architect-diverger', 'probe', 'ready')).status, 'ready')
     assert.equal(calls, 2)
     clearConnection()
     assert.equal(studioStatus().settings.defaultAdapter, null)
@@ -138,23 +138,23 @@ import { sampleLooks } from '../shared/example'
 test('逐级探索并独立保留兄弟分支选择，末页向上寻找未完成的同级入口', () => {
   const steps = initialSteps()
   const s = { steps }
-  setBranches(s, steps.first, stories.clay)
+  setBranches(s, steps.first, stories.habit)
   assert.deepEqual(
     pages(s).map((x) => x.id),
-    ['first', 'glaze', 'kiln', 'save'],
+    ['first', 'record', 'timer', 'week'],
   )
   steps.first.selected = 0
-  steps.glaze.selected = 4
-  steps.glaze.round = 1
-  steps.kiln.selected = 1
-  assert.equal(nearest(s, steps.kiln)?.id, 'save')
-  steps.save.selected = 2
-  assert.equal(nearest(s, steps.kiln), undefined)
-  setBranches(s, steps.glaze, [['detail', '新预览', '详情']])
-  assert(!steps.kiln)
-  assert.equal(steps.save.selected, 2)
-  assert.equal(steps.glaze.round, 1)
-  assert.equal(nearest(s, steps.glaze)?.id, 'detail')
+  steps.record.selected = 4
+  steps.record.round = 1
+  steps.timer.selected = 1
+  assert.equal(nearest(s, steps.timer)?.id, 'week')
+  steps.week.selected = 2
+  assert.equal(nearest(s, steps.timer), undefined)
+  setBranches(s, steps.record, [['detail', '新预览', '详情']])
+  assert(!steps.timer)
+  assert.equal(steps.week.selected, 2)
+  assert.equal(steps.record.round, 1)
+  assert.equal(nearest(s, steps.record)?.id, 'detail')
 })
 test('根据实际首屏入口去重，排除页内动作、返回以及祖先页面', () => {
   const t = initialSteps().first
@@ -206,7 +206,7 @@ console.log(JSON.stringify({type:'text',part:{text:JSON.stringify({status:'ready
   )
   process.env.PATH = dir + delimiter + original
   const result = await new LocalCli('opencode-cli').run({
-    agentId: 'intake-analyst',
+    agentId: 'architect-diverger',
     schema: 'probe',
     prompt: 'check-screenshots',
     instructions: 'test',
@@ -244,7 +244,7 @@ console.log(JSON.stringify({event:'result',result:code==='ready'
   process.env.PATH = dir + delimiter + original
   const probe = (instructions: string) =>
     new Cli('agy').run({
-      agentId: 'intake-analyst',
+      agentId: 'architect-diverger',
       schema: 'probe',
       prompt: 'ready',
       instructions,

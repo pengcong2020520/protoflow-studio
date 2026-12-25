@@ -5,7 +5,6 @@ import { sampleGraph } from '../server/harness/mock.adapter'
 import { normalize } from '../server/graph/graph'
 import { layout, TAG } from '../shared/layout'
 import { lint } from '../shared/lint'
-import { render } from '../server/graph/html-renderer'
 test('泳道间距、直角折线与标题避让', () => {
   const g = normalize(sampleGraph())
   const { boxes, routes } = layout(g)
@@ -34,14 +33,6 @@ test('体检定位重复入口、无效按钮和表情，并尊重开关', () =>
     initialRules.map((r) => r.id).sort(),
   )
   assert.equal(lint(g, []).length, 0)
-})
-test('导出转义标题，禁止脚本与网络访问', () => {
-  const g = normalize(sampleGraph())
-  g.nodes[0].title = '<script>bad()</script>'
-  const { html } = render(g, 'demo')
-  assert.ok(!html.includes('<script>'))
-  assert.ok(html.includes('sandbox=""'))
-  assert.equal(html.match(/<iframe /g)?.length, g.nodes.length)
 })
 test('一个入口下三个分支按按钮顺序排列，无相交线段', () => {
   const g = sampleGraph()

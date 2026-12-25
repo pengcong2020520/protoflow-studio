@@ -7,7 +7,7 @@ import { type Project, type Round, type VisualReview, findCard, branch } from '.
 import type { Direction, Variant, Visual } from '../../shared/contracts'
 import { persist } from '../graph/store'
 import { check, validate } from '../config/loader'
-import { activeVisual, boardVisual, visualOf } from '../../shared/visual'
+import { activeVisual, visualOf } from '../../shared/visual'
 import {
   painted,
   paintTask,
@@ -63,17 +63,14 @@ export function explore(
   p: Project,
   opts: {
     parent?: string
-    fusion?: string[]
     prompt?: string
-    nodeId?: string
-    repair?: boolean
     requireBranches?: boolean
     requiredPages?: string[]
     visualFrom?: string
     fresh?: boolean
   } = {},
 ) {
-  const { parent = p.selected, fusion = [], prompt = '', nodeId = '', repair, visualFrom, fresh } = opts
+  const { parent = p.selected, prompt = '', visualFrom, fresh } = opts
   const required = opts.requiredPages ?? []
   check(
     Array.isArray(required) &&
@@ -81,64 +78,41 @@ export function explore(
       required.every((n) => typeof n === 'string' && n.trim() && n.length <= 100),
     '目标页面列表无效',
   )
-  const node = p.graph?.nodes.find((n) => n.id === nodeId)
-  check(!nodeId || (node && !p.graph?.lanes.find((l) => l.id === node.laneId)?.locked), '页面不存在或已锁定')
   check(
     !parent || (findCard(p, parent) && p.rounds.some((r) => r.complete && parent.startsWith(r.id + ':'))),
     '上级方案不存在或未完成',
   )
-  const sources = fusion.map((id) => findCard(p, id))
-  if (fusion.length)
-    check(
-      p.rounds.some(
-        (r) =>
-          r.complete && !r.nodeId && r.parent === parent && fusion.every((id) => id.startsWith(r.id + ':')),
-      ),
-      '请在同一轮中选择融合来源',
-    )
-  check(
-    !fusion.length ||
-      (sources.every(Boolean) && new Set(fusion).size === fusion.length && [2, 3].includes(fusion.length)),
-    '请选择 2–3 个不同方案',
-  )
-  check(!fresh || (!node && !parent && !fusion.length && !visualFrom), '仅首屏可以重新探索视觉')
+  check(!fresh || (!parent && !visualFrom), '仅首屏可以重新探索视觉')
   if (visualFrom)
     check(
       typeof visualFrom === 'string' &&
-        !node &&
         !parent &&
-        (!fusion.length || fusion.includes(visualFrom)) &&
         p.rounds.some((r) => r.complete && !r.nodeId && !r.parent && visualFrom.startsWith(r.id + ':')) &&
         findCard(p, visualFrom) &&
         visualOf(p, visualFrom),
       '无效的视觉来源',
     )
-  const inherited = node
-    ? boardVisual(p)
-    : parent
-      ? visualOf(p, parent)
-      : fresh
-        ? undefined
-        : visualFrom
-          ? visualOf(p, visualFrom)
-          : activeVisual(p)
-  const compare = !!fresh || (!node && !parent && !inherited && !p.brand && !fusion.length)
-  const agent = repair ? 'quality-linter' : node ? 'ripple-coordinator' : 'architect-diverger'
-  const kind = node ? '单页重塑' : fusion.length ? '融合方案' : compare ? '视觉探索' : '布局探索'
+  const inherited = parent
+    ? visualOf(p, parent)
+    : fresh
+      ? undefined
+      : visualFrom
+        ? visualOf(p, visualFrom)
+        : activeVisual(p)
+  const compare = !!fresh || (!parent && !inherited && !p.brand)
+  const agent = 'architect-diverger'
+  const kind = compare ? '视觉探索' : '布局探索'
   const path = branch(p, parent)
   return job(p, kind, async (call, step) => {
     // Only accepted batches enter the exclusion history.
     const excludedRecipes = p.rounds.filter((r) => r.complete).flatMap((r) => r.cards.map((c) => c.recipe))
-    if (node) excludedRecipes.push(node.recipe)
     const excluded = excludedRecipes.map(signature)
     const history = p.rounds.filter((r) => r.visualMode === 'compare' && r.complete)
     const previous = history.flatMap((r) => Object.values(r.visuals ?? {}))
     const data = {
-      ...context(p, nodeId),
+      ...context(p),
       path,
-      node,
       prompt,
-      sources,
       excludedRecipes,
       visual: inherited,
       requiredPages: required.length ? required : undefined,
@@ -155,15 +129,14 @@ export function explore(
       excludedVisuals: compare ? previous : undefined,
       excludedDirections: compare ? priorDirections : undefined,
       path: outline(path),
-      sources: outline(sources.filter((c): c is Variant => !!c)),
     }
     const round: Round = {
       id: randomUUID(),
       parent,
       kind,
-      nodeId,
+      nodeId: '',
       depth: path.length + 1,
-      version: p.graph?.version || 0,
+      version: 0,
       cards: [],
       geometry: compare ? {} : undefined,
       visualMode: compare ? 'compare' : 'shared',
@@ -210,12 +183,9 @@ export function explore(
     async function plan(feedback = ''): Promise<Proposal[]> {
       const task =
         '只规划三套新方案。' +
-        (node
-          ? '替换指定页面。'
-          : path.length
-            ? '按 prompt 指定的上级入口规划下一层，不要改选其他操作。'
-            : '按 prompt 指定的页面设计。') +
-        (sources.length ? '按指令融合来源页面。' : '') +
+        (path.length
+          ? '按 prompt 指定的上级入口规划下一层，不要改选其他操作。'
+          : '按 prompt 指定的页面设计。') +
         '每套骨架必须不同，排除历史配方。designRationale 用简明中文写出主角、第一步动作和布局依据，聚焦这一页的职责。' +
         (feedback ? '上次校验未通过，' + feedback + '。请按需求独立重新构思，避免同义改名。' : '')
       let plans: Proposal[]
@@ -225,7 +195,7 @@ export function explore(
           'recipes',
           task + '三套均沿用 visual，交互与布局各自独立。',
           planning,
-          nodeId,
+          '',
           false,
         )
         plans = result.recipes.map((r) => ({ ...r, visual: inherited }))
@@ -235,7 +205,7 @@ export function explore(
           'visual-recipes',
           task + directionTask(compare) + describeVisual,
           planning,
-          nodeId,
+          '',
           true,
         )
         const brand = result.recipes.find((r) => r.variantKey === 'A')?.visual ?? result.recipes[0].visual
@@ -270,7 +240,6 @@ export function explore(
             'visual-replacement',
             redesignTask(key, issue),
             { ...planning, current: plans, discarded, feedback, key },
-            nodeId,
           )
           const { htmlFragment, actions, ...updated } = result.variant
           proposal = { ...updated, direction: result.direction, visual: result.visual }
@@ -287,7 +256,6 @@ export function explore(
                 : '复用指定视觉，避免重复首屏构图。') +
               issue,
             { ...data, excludedRecipes: undefined, visual, plan, direction: compare ? direction : undefined },
-            nodeId,
           )
           variant = { ...v, ...plan }
         }
@@ -337,7 +305,7 @@ export function explore(
         round.cards.push(card)
         round.cards.sort((a, b) => a.variantKey.localeCompare(b.variantKey))
         step('方案 ' + key + ' 已绘制 · ' + round.cards.length + '/3')
-        persist(p, 'variant.ready', { jobId: p.job!.id, round: round.id, key })
+        persist(p)
         return
       }
     }

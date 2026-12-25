@@ -327,5 +327,4 @@ export const demo: Project = {
       complete: true,
     },
   ],
-  versions: [],
 }

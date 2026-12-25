@@ -10,7 +10,6 @@ files:
   - desktop/workspace.cjs
   - desktop/preload.cjs
   - .local/desktop/backend.mjs
-  - '!node_modules/tsx/**'
   - '!node_modules/esbuild/**'
   - '!node_modules/@esbuild/**'
 extraResources:

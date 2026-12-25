@@ -3,17 +3,15 @@ import { resolve } from 'node:path'
 import { mkdirSync, readdirSync } from 'node:fs'
 import { check, dataRoot, read, save } from '../config/loader'
 import { initialRules, type Project } from '../../shared/project'
-import { publish } from '../workflow/sse-bus'
 const root = resolve(dataRoot, 'projects')
 const projects = new Map<string, Project>()
 export function dir(id: string) {
   check(/^[a-f0-9-]{36}$/.test(id), '项目编号无效')
   return resolve(root, id)
 }
-export function persist(p: Project, type = 'project.updated', detail: unknown = {}) {
+export function persist(p: Project) {
   save(dir(p.id) + '/project.json', p)
   projects.set(p.id, p)
-  publish(p.id, type, detail)
 }
 // Importing layout or validation helpers must never mark jobs in another process as interrupted.
 export function loadProjects() {
@@ -50,7 +48,6 @@ export function create(name: string, brief: string, rules = initialRules, brand 
     rounds: [],
     refs: [],
     selected: '',
-    versions: [],
   }
   persist(p)
   return p

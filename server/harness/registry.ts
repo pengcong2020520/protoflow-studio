@@ -2,12 +2,10 @@ import { localTools, tools } from './discovery'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { chromium } from 'playwright'
-import type { Adapter, Doctor, Schema, Settings, Status } from '../../shared/contracts'
+import type { Adapter, Schema, Settings } from '../../shared/contracts'
 import { agents, definition, local, read, save, validate, check } from '../config/loader'
 import { designSkill } from '../config/design'
 import type { HarnessAdapter } from './types'
-import { catalog, oauthState } from './pi-oauth-manager'
-import { pi } from './pi-sdk.adapter'
 import { Cli } from './cli'
 import { LocalCli } from './local-cli'
 import { customEndpoint } from './compatible'
@@ -24,7 +22,6 @@ const emptyAPI: HarnessAdapter = {
 const engines: Record<Adapter, HarnessAdapter> = {
   'agy-cli': new Cli('agy'),
   'codex-cli': new Cli('codex'),
-  'pi-sdk': pi,
   'opencode-cli': new LocalCli('opencode-cli'),
   'claude-cli': new LocalCli('claude-cli'),
   'kimi-cli': new LocalCli('kimi-cli'),
@@ -34,7 +31,7 @@ const engines: Record<Adapter, HarnessAdapter> = {
 }
 const path = local + '/settings.json'
 type SavedAdapter = Adapter | 'gemini-cli'
-type SavedSettings = Pick<Settings, 'piProvider' | 'piModel'> & {
+type SavedSettings = {
   defaultAdapter: SavedAdapter
   fallback: SavedAdapter | ''
   agentOverrides: Record<string, SavedAdapter>
@@ -43,7 +40,6 @@ type SavedSettings = Pick<Settings, 'piProvider' | 'piModel'> & {
 export function upgradeSettings(input: SavedSettings): Settings {
   const resolve = (id: SavedAdapter): Adapter => (id === 'gemini-cli' ? 'agy-cli' : id)
   return {
-    ...input,
     defaultAdapter: resolve(input.defaultAdapter),
     fallback: input.fallback && resolve(input.fallback),
     agentOverrides: Object.fromEntries(
@@ -54,17 +50,13 @@ export function upgradeSettings(input: SavedSettings): Settings {
 export let settings = upgradeSettings(
   read<SavedSettings>(path, {
     defaultAdapter: 'agy-cli',
-    piProvider: 'openai-codex',
-    piModel: catalog['openai-codex'][0],
     agentOverrides: {},
     fallback: '',
   }),
 )
 export function configure(s: Settings) {
   check(
-    Object.keys(s).every((k) =>
-      ['defaultAdapter', 'piProvider', 'piModel', 'agentOverrides', 'fallback'].includes(k),
-    ),
+    Object.keys(s).every((k) => ['defaultAdapter', 'agentOverrides', 'fallback'].includes(k)),
     '配置字段无效',
   )
   check(
@@ -72,7 +64,6 @@ export function configure(s: Settings) {
       (!s.fallback || (Object.hasOwn(engines, s.fallback) && s.fallback !== 'mock')),
     '无效引擎',
   )
-  check(Object.hasOwn(catalog, s.piProvider) && catalog[s.piProvider].includes(s.piModel), '无效 Pi 模型')
   for (const [id, v] of Object.entries(s.agentOverrides)) {
     definition(id)
     check(Object.hasOwn(engines, v), '未知引擎')
@@ -121,7 +112,7 @@ export async function connectEngine(id: Adapter, config?: Parameters<typeof cust
   const target = id === 'compatible' && config ? customEndpoint(config) : engines[id]
   const next = { ...settings, defaultAdapter: id, fallback: '' as const, agentOverrides: {} }
   const result = await run(
-    'intake-analyst',
+    'architect-diverger',
     'probe',
     '只返回 status 字段，其值必须为 ready。',
     {},
@@ -159,26 +150,6 @@ export const chromePath = [
   '/usr/bin/google-chrome',
   '/usr/bin/chromium',
 ].find((p) => p && existsSync(p))
-export async function doctor(): Promise<Doctor> {
-  const statuses = await Promise.all(
-    Object.values(engines).map(async (e) => [
-      e.id,
-      process.env.PROTOFLOW_OFFLINE_TEST === '1' && e.id !== 'mock'
-        ? { available: false, authenticated: false, detail: '测试已禁用' }
-        : await e.doctor(settings),
-    ]),
-  )
-  for (const [id, status] of statuses)
-    if (id === connected && typeof status === 'object' && status.available) status.authenticated = true
-  return {
-    agents: agents(),
-    engines: Object.fromEntries(statuses) as Record<Adapter, Status>,
-    chrome: !!chromePath,
-    settings,
-    catalog,
-    oauth: oauthState,
-  }
-}
 export const route = (agent: string, s = settings) => s.agentOverrides[agent] || s.defaultAdapter
 export async function run<K extends Schema>(
   agentId: string,

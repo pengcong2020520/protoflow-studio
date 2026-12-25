@@ -116,12 +116,6 @@ function fixture(req: import('./types').Request) {
       variant: { ...examples[i], recipe, htmlFragment: offlinePage(i, visual, count) },
     }
   }
-  if (req.schema === 'intake-context')
-    return {
-      summary: '已记录补充内容。离线示例使用固定页面，切换到在线引擎可按要求生成。',
-      suggestedRules: [],
-      targetNodeId: '',
-    }
   if (req.schema === 'recipes' || req.schema === 'visual-recipes')
     return {
       recipes: examples.map(({ variantKey, title, designRationale }, i) => {
@@ -144,24 +138,6 @@ function fixture(req: import('./types').Request) {
     const n = Number(/^offline-(\d+)-grid-/.exec(data.plan.recipe.layoutSkeleton)?.[1] ?? 0)
     return { ...examples[i], ...data.plan, htmlFragment: offlinePage(i, data.visual, n) }
   }
-  if (req.schema === 'panorama-graph') {
-    const graph = sampleGraph(data.path[0])
-    if (data.visual)
-      for (const n of graph.nodes.slice(1))
-        n.htmlFragment = exampleHtml(
-          examples.findIndex((c) => c.title === n.title),
-          data.visual,
-        )
-    return graph
-  }
-  if (req.schema === 'ripple-proposal')
-    return {
-      proposalId: 'sample',
-      targetNodeId: data.old.id,
-      chosenVariantKey: data.chosenVariantKey,
-      summary: '替换为' + data.next.title + '，同步检查入口与下游状态页。',
-      impacts: [],
-    }
   throw Error('未知测试任务')
 }
 import type { Graph, PageNode, Variant } from '../../shared/contracts'

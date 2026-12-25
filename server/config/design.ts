@@ -12,9 +12,7 @@ const phases = {
   variant: ['视觉方向', '绘制细节', '操作连续'],
   'visual-replacement': ['视觉方向', '绘制细节', '操作连续'],
   'visual-review': ['实图观察'],
-  'panorama-graph': ['绘制细节', '操作连续', '跨页事实'],
   'panorama-review': ['跨页事实'],
-  'ripple-proposal': ['操作连续', '跨页事实', '绘制细节'],
   'studio-preferences': ['视觉方向'],
 } satisfies Partial<Record<Schema, string[]>>
 

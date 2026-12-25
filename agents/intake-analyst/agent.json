@@ -1,9 +1,0 @@
-{
-  "id": "intake-analyst",
-  "title": "需求分析",
-  "version": "1.0.0",
-  "skills": [
-    "parse-brief",
-    "extract-reference-ui"
-  ]
-}

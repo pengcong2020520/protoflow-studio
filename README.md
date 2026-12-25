@@ -29,8 +29,7 @@
 - [连接本机引擎或自定义 API](docs/reference/configuration.md)与[排查常见问题](docs/reference/troubleshooting.md)
 - [恢复进度、备份项目与分享原型](docs/guides/desktop.md)
 - [本机源码启动与打包](docs/reference/commands.md)和[实现说明](docs/reference/architecture.md)
-- [原有浏览器工作台的探索与融合](docs/guides/explore.md)及[画板和导出](docs/guides/board.md)
-- [产品与工程方案](docs/PROJECT_BLUEPRINT.md)包含设计背景、契约示例与里程碑
+- [产品与工程方案（历史归档）](docs/PROJECT_BLUEPRINT.md)包含早期设计背景与演进记录
 
 ## 开发
 

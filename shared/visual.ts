@@ -19,9 +19,6 @@ export function activeVisual(p: Project) {
   if (selected) return visualOf(p, selected)
   if (p.brand) return p.rounds.find((r) => r.complete && !r.nodeId && r.visualMode === 'shared')?.visuals?.A
 }
-export function boardVisual(p: Project) {
-  return (p.graph && p.graphVisuals?.[p.graph.version]) || undefined
-}
 
 function lightness(hex: string) {
   const [r, g, b] = hex

@@ -1,4 +1,4 @@
-import type { Direction, Graph, Output, Variant, Visual } from './contracts'
+import type { Direction, Output, Variant, Visual } from './contracts'
 // Rendered element kind, left, top, width, height in mobile pixels.
 export type FrameLayout = number[][]
 export type VisualReview = {
@@ -27,10 +27,6 @@ export type Job = {
   status: 'queued' | 'running' | 'waiting' | 'done' | 'error'
   steps: string[]
 }
-export type Proposal = Output<'ripple-proposal'> & {
-  version: number
-  replacement: import('./contracts').PageNode
-}
 export type Project = {
   id: string
   name: string
@@ -41,13 +37,9 @@ export type Project = {
   rounds: Round[]
   brand?: boolean
   visualSource?: string
-  graphVisuals?: Record<number, Visual | null>
   selected: string
   job?: Job
   queued?: number
-  graph?: Graph
-  proposal?: Proposal
-  versions: number[]
 }
 export const initialRules: Rule[] = [
   { id: 'no-emoji', label: '禁止 Emoji', enabled: true },

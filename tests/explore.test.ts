@@ -12,13 +12,13 @@ const { create } = await import('../server/graph/store')
 const { configure, settings } = await import('../server/harness/registry')
 const { explore, signature } = await import('../server/workflow/explore')
 after(() => rmSync(root, { recursive: true, force: true }))
-test('探索、重选、融合和向下展开均校验三个不同配方', async () => {
+test('探索、换一换、视觉继承和向下展开均校验三个不同配方', async () => {
   configure({ ...settings, defaultAdapter: 'mock' })
   const p = create('习惯打卡', '阅读和散步')
   for (let i = 0; i < 4; i++) {
     const round = p.rounds.at(-1)
     if (i === 3) p.selected = round!.id + ':A'
-    explore(p, i === 2 ? { fusion: [round!.id + ':A', round!.id + ':C'], prompt: '混合' } : {})
+    explore(p, i === 2 ? { parent: '', visualFrom: round!.id + ':A' } : {})
     assert.throws(() => explore(p), /已有任务/)
     while (busy(p)) await wait(5)
     assert.equal(p.job?.status, 'waiting', p.job?.steps.at(-1))
@@ -26,7 +26,7 @@ test('探索、重选、融合和向下展开均校验三个不同配方', async
   }
   assert.equal(branch(p, p.rounds[3].id + ':B').length, 2)
   assert.equal(new Set(p.rounds.flatMap((r) => r.cards.map((c) => signature(c.recipe)))).size, 12)
-  assert.throws(() => explore(p, { fusion: ['bad'] }))
+  assert.throws(() => explore(p, { parent: 'bad' }))
 })
 test('不信任原型中的脚本、远程资源及事件属性', () => {
   assert.equal(
@@ -35,22 +35,6 @@ test('不信任原型中的脚本、远程资源及事件属性', () => {
     ),
     '<button data-action="go">前进</button>',
   )
-})
-test('生成期间的对话按提交顺序排队，已发起任务不被覆盖', async () => {
-  const { intake } = await import('../server/workflow/engine')
-  configure({ ...settings, defaultAdapter: 'mock' })
-  const p = create('习惯打卡', '阅读和散步')
-  const first = explore(p)
-  const a = intake(p, '第一条'),
-    b = intake(p, '第二条')
-  assert.equal(p.job?.id, first.id)
-  assert.equal(p.queued, 2)
-  while (busy(p)) await wait(5)
-  assert.equal(first.status, 'waiting')
-  assert.equal(a.status, 'done')
-  assert.equal(b.status, 'done')
-  assert.equal(p.job?.id, b.id)
-  assert.equal(p.queued, 0)
 })
 test('连续换两次后有九种构图、九套视觉规范和九个实际页面', async () => {
   const { distinct } = await import('../server/workflow/visual')
@@ -79,17 +63,9 @@ test('连续换两次后有九种构图、九套视觉规范和九个实际页�
   assert.equal(new Set(all.map((c) => c.recipe.layoutSkeleton)).size, 9)
   assert.equal(new Set(all.map((c) => c.htmlFragment)).size, 9)
   assert.equal(new Set(p.rounds.flatMap((r) => Object.values(r.directions!).map((d) => d.style))).size, 9)
-  assert.throws(() =>
-    explore(p, {
-      parent: '',
-      visualFrom: p.rounds[0].id + ':A',
-      fusion: [p.rounds[2].id + ':A', p.rounds[2].id + ':C'],
-    }),
-  )
 })
-test('已有平台共享视觉，选择风格后布局、全景、单页重塑和历史快照各自继承', async () => {
-  const { panorama, restore, commit } = await import('../server/graph/graph')
-  const { activeVisual, boardVisual } = await import('../shared/visual')
+test('已有平台共享视觉，选择风格后后续探索继承同一套视觉', async () => {
+  const { activeVisual } = await import('../shared/visual')
   const { sampleLooks } = await import('../shared/example')
   configure({ ...settings, defaultAdapter: 'mock' })
   const p = create('工作台', '已有品牌', undefined, true)
@@ -108,18 +84,8 @@ test('已有平台共享视觉，选择风格后布局、全景、单页重塑�
   await finish()
   const look = sampleLooks[1]
   assert.deepEqual(Object.values(p.rounds[2].visuals!), Array(3).fill(look))
-  panorama(p)
-  await finish()
-  assert.deepEqual(boardVisual(p), look)
   p.selected = p.rounds[1].id + ':C'
-  assert.notDeepEqual(activeVisual(p), boardVisual(p))
-  explore(p, { nodeId: p.graph!.nodes[0].id })
-  await finish()
-  assert.deepEqual(Object.values(p.rounds[3].visuals!), Array(3).fill(look))
-  commit(p, p.graph!, sampleLooks[2])
-  assert.deepEqual(boardVisual(p), sampleLooks[2])
-  restore(p, 1)
-  assert.deepEqual(boardVisual(p), look)
+  assert.deepEqual(activeVisual(p), sampleLooks[2])
 })
 test('纯换肤、近似排版和复用上一轮色板会被识别', async () => {
   const { distinct, painted, usesPalette } = await import('../server/workflow/visual')

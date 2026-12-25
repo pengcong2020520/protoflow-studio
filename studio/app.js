@@ -14,7 +14,7 @@ import { layout } from '../shared/layout'
 import { lint } from '../shared/lint'
 import { initialRules } from '../shared/project'
 import { pages, nearest, initialSteps, stories, liveBranches, setBranches, matchStyle } from './flow'
-const { collection, fragments, board: archive, mode: runtime } = JSON.parse($('#data').textContent)
+const { collection, fragments, mode: runtime } = JSON.parse($('#data').textContent)
 let board,
   camera,
   panBehavior,
@@ -166,22 +166,6 @@ const brand = `<span class="brand">${mark}<span>ProtoFlow <b>Studio</b></span></
 const avatar = `<span class="avatar" aria-hidden="true"><svg viewBox="0 0 40 40"><path fill="#f3e8c2" d="M0 0H40V40H0z"/><circle cx="27" cy="12" r="6" fill="#ecaa62"/><path d="M-1 24Q7 11 19 20T41 18V40H-1Z" fill="#78af92"/><path d="M-1 26Q8 31 22 22T45 24V43H-1Z" fill="#1c7767"/><path fill="#093f3a" d="M0 28Q10 22 23 32T40 29V40H0Z"/></svg></span>`
 const projects = [
   {
-    id: 'clay',
-    title: '陶里 · 手机捏陶',
-    symbol: 'Orbit',
-    time: '8 分钟前',
-    star: true,
-    desc: '设计一款手机捏陶应用。新手正在做第一只花瓶「春芽」，希望能用手指收窄瓶口、旋转检查、换釉色，预览烧制效果并保存作品。',
-  },
-  {
-    id: 'chat',
-    title: '店小助 · 智聊',
-    symbol: 'MessageCircleMore',
-    time: '1 小时前',
-    star: true,
-    desc: '为社区奶站店长设计一个企微私聊工作台。早上先清理漏看的顾客消息，下午抽查小单追单话术，晚上复盘，还能查看本月排程。',
-  },
-  {
     id: 'habit',
     title: '日常 · 习惯打卡',
     symbol: 'Sunrise',
@@ -217,8 +201,7 @@ const pid = () => current.id,
   state = () => states[pid()],
   byId = (id) => projects.find((p) => p.id === id)
 const info = () => (page === 'home' ? prefs : state())
-const meta = (p) =>
-  p.id === 'chat' && archive ? '4 条链路 · 16 个页面' : collection[p.id].variants.length + ' 种视觉风格'
+const meta = (p) => collection[p.id].variants.length + ' 种视觉风格'
 const cmd = () => i('Command', 13) + 'K'
 function flash(text) {
   let bar = $('.flash')
@@ -277,11 +260,7 @@ function composer() {
   return `<div class="new-project"><div class="copyzone"><h1>今天想设计什么？</h1>
    <div class="promptbox" data-drop><textarea id="idea" aria-label="原型需求" placeholder="描述你的产品、使用场景和关键操作，或粘贴参考图…" maxlength="1600">${esc(prefs.draft)}</textarea><div class="file-preview"></div>
    <div class="promptbar">${btn('attach', i('Paperclip', 17) + '参考图', 'soft attach')}<span class="sep"></span>${btn('style', i(prefs.brand ? 'SwatchBook' : 'Shapes', 17) + '<span>' + (prefs.brand ? '沿用已有风格' : '自由探索') + '</span>' + i('ChevronDown', 14), 'soft stylepick')}<span class="grow"></span>${btn('start', '生成 3 版' + i('ArrowRight', 17), 'primary start', 'title="开始生成"')}</div>
-   </div><div class="ideas"><span>试试</span>${[
-     ['clay', '手作陶艺'],
-     ['chat', '门店客服'],
-     ['habit', '习惯养成'],
-   ]
+   </div><div class="ideas"><span>试试</span>${[['habit', '习惯养成']]
      .filter(([id]) => collection[id])
      .map(([id, text]) => btn('fill:' + id, text, 'chip'))
      .join('')}</div>
@@ -300,10 +279,6 @@ function cover(p) {
         .join('') +
       '</div>'
     )
-  if (p.id === 'clay')
-    return `<div class="cover ceramic"><div class="slab clay-left">${picture('clay1')}</div><div class="slab clay-right">${picture('clay2')}</div><div class="slab clay-center">${picture('clay0')}</div></div>`
-  if (p.id === 'chat')
-    return `<div class="cover flow"><svg viewBox="0 0 420 250" fill="none" aria-hidden="true"><g stroke="#178674" stroke-width="1.7"><path d="M116 88H150M266 123H300" /><path d="m144 84 7 4-7 4M294 119l7 4-7 4" stroke-linejoin="round"/><circle cx="118" cy="88" r="3" fill="#178674"/><circle cx="268" cy="123" r="3" fill="#178674"/></g></svg>${['node-workspace', 'node-missed-inbox', 'node-wang-chat'].map((n, j) => '<div class="slab fl' + j + '">' + picture(n) + '</div>').join('')}</div>`
   return `<div class="cover habitcover"><div class="slab hab1">${picture('habit2')}</div><div class="slab hab2">${picture('habit1')}</div><div class="slab hab3">${picture('habit0')}</div></div>`
 }
 function drawCards() {
@@ -695,7 +670,7 @@ function drawBoard() {
   }
 }
 function activeGraph() {
-  return state().graph || (pid() === 'chat' ? archive : null)
+  return state().graph || null
 }
 function asBoard(graph) {
   const { boxes, ...other } = layout(graph)
@@ -1575,7 +1550,6 @@ const names = {
   'opencode-cli': 'OpenCode',
   'kimi-cli': 'Kimi Code',
   'pi-cli': 'Pi CLI',
-  'pi-sdk': 'Pi SDK',
   compatible: '自定义 API',
 }
 const engineIcons = {
@@ -1608,7 +1582,7 @@ function engineView(tab = 'agents', loading = false, error = '') {
       ? '检测到 ' + count + ' 个本地 Agent，请选择一个验证并连接'
       : '这台电脑'
   const items = Object.entries(names)
-    .filter(([id]) => !['compatible', 'pi-sdk'].includes(id))
+    .filter(([id]) => id !== 'compatible')
     .map(([id, name]) => {
       const d = engines?.engines[id],
         active = d?.authenticated && id === current
@@ -2236,7 +2210,7 @@ function start() {
     '开始探索',
     rowsData,
     prefs.img
-      ? '参考图暂时只支持在原有工作台上传。可先体验已生成的样张。'
+      ? '当前版本暂不支持带参考图直接生成，请移除参考图后重试，或先体验内置示例。'
       : '也可以选择已生成的示例体验流程。',
   )
 }
@@ -2359,7 +2333,6 @@ async function command(a) {
     case 'manage':
       rows(p.title, [
         ['resume:' + p.id, '探索视觉和页面', collection[p.id].variants.length + ' 版', 'PanelsTopLeft'],
-        ...(p.id === 'chat' ? [['openboard', '查看全景画板', '4 条链路 · 16 个页面', 'Workflow']] : []),
         ['trash:' + p.id, '移到回收站', '可在本次预览中恢复', 'Trash2'],
       ])
       break
@@ -2475,9 +2448,7 @@ async function command(a) {
             '比较三种首屏，再选定视觉基调。',
             'GalleryHorizontalEnd',
           ],
-          ...(archive
-            ? [['openboard', '检查完整链路', '查看智聊的分支、连线与上下游页面。', 'Workflow']]
-            : [['engine', '连接引擎', '使用这台电脑上的 Agent 或自定义 API', 'Monitor']]),
+          ['engine', '连接引擎', '使用这台电脑上的 Agent 或自定义 API', 'Monitor'],
         ],
         '已有样张可离线体验。在线生成、验证和 AI 选择会调用当前引擎。原始示例保持不变。',
       )
@@ -2533,12 +2504,6 @@ async function command(a) {
     case 'createboard':
       if (x === 'board' && activeGraph() && (s.graph || !selectedAt(s.steps.first))) route(pid() + '/board')
       else createBoard()
-      break
-    case 'openboard':
-      if (!byId('chat') || byId('chat').trash) {
-        flash('请先恢复智聊示例')
-        hide()
-      } else route('chat/board')
       break
     case 'next': {
       const t = stepNow()

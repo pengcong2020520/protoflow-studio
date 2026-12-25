@@ -1,9 +1,7 @@
 import { Router, type RequestHandler } from 'express'
 import { demo } from '../shared/example'
-import type { Project } from '../shared/project'
 import { create, persist } from './graph/store'
-import { resolve } from 'node:path'
-import { check, read, validate } from './config/loader'
+import { check, validate } from './config/loader'
 import { reviewPanorama } from './workflow/panorama-review'
 import { interactions } from './workflow/interactions'
 import { connectEngine, clearConnection, scanLocal, studioStatus, run } from './harness/registry'
@@ -67,19 +65,11 @@ studio.post('/panorama', async (req, res) => {
   const graph = validate('panorama-graph', req.body.graph)
   res.json(await reviewPanorama(graph, req.body.texts, req.body.inspect === true, req.body.rules))
 })
-// Continue from the exact selected example without touching its source or losing
-// previous visual-review history. Paths come from a trusted local manifest.
+// Continue from the built-in habit example without touching its source.
 studio.post('/replay', (req, res) => {
-  const manifest = read<{ pages?: Record<string, string> }>(resolve('.local/studio.json'), {}).pages || {}
-  const sample = req.body.sample
-  check(
-    typeof sample === 'string' && (sample === 'habit' || Object.hasOwn(manifest, sample)),
-    '本机未配置这组示例',
-  )
-  const source = sample === 'habit' ? demo : read<Project | null>(manifest[sample], null)
-  check(source, '找不到示例')
-  const p = create(source.name.slice(0, 55), source.messages[0].text)
-  p.rounds = structuredClone(source.rounds.filter((r) => r.complete))
+  check(req.body.sample === 'habit', '本机未配置这组示例')
+  const p = create(demo.name.slice(0, 55), demo.messages[0].text)
+  p.rounds = structuredClone(demo.rounds.filter((r) => r.complete))
   persist(p)
   res.json({ id: p.id })
 })

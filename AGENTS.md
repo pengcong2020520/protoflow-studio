@@ -1,15 +1,23 @@
 # ProtoFlow Studio — 仓库开发规范
 
-本项目是本地运行的「全景原型链路交互生成器」Web 应用，完整架构设计以 `docs/PROJECT_BLUEPRINT.md` 为唯一权威源。
+本项目是本机运行的桌面全景原型工作台，当前架构以 [docs/reference/architecture.md](docs/reference/architecture.md) 为权威源；[docs/PROJECT_BLUEPRINT.md](docs/PROJECT_BLUEPRINT.md) 仅作早期设计归档。
 
 ## 核心架构纪律
-1. **组合 B 执行层纪律（不自造底层协议）**：所有模型调用必须经由 `server/harness/` 下的统一 `HarnessAdapter` 接口；首期默认用本机官方 `agy-cli` 复用 Google 订阅（严禁在第三方 SDK 中私自挂载 Google 个人 OAuth），OpenAI 订阅与多模型通道通过 `@earendil-works/pi-ai` + `@earendil-works/pi-agent-core`（内置 `openai-codex` OAuth）实现，同时保留可选 `codex-cli` 适配器，支持网页端一键切换与自动回退。
-2. **三件事分开放**：
-   - `agents/` 与 `skills/` 为受信配置，严禁允许模型写入；
-   - 确定性 Workflow 引擎负责调度、校验、落盘与人工确认门禁（可以提议，不能自批）；
-   - `projects/` 为用户数据工作区，每个项目自包含且每次变更前自动打快照。
-3. **结构化渲染优先**：所有原型页面必须符合 `schemas/` 下的 JSON Schema 并由 HTML/CSS 实时渲染；严禁生成 Emoji；默认启用「严格唯一入口」与「零孤立按钮」Linter 检查。
-4. **排版与连线质量**：自动泳道排版必须保证一条链路一排、子页正下方分叉、正交 SVG 箭头零交叉且终点不压 `.frame-tag` 标题文字。
+1. **单一产品主线**：`desktop/`（Electron 外壳与原子工作区存储）+ `studio/`（引导式探索画布、无限全景画板、组件编辑与交互预览播放器）+ `server/`（回环本机服务与工作流引擎）。不得重新引入第二套前端或多余服务端控制台。
+2. **统一执行层与安全隔离**：
+   - 所有模型调用必须经由 `server/harness/` 的统一 `HarnessAdapter` 接口（`agy-cli` / `codex-cli` / `opencode-cli` / `claude-cli` / `kimi-cli` / `pi-cli` / 内存态 `compatible` 自定义 API / 离线测试 `mock`）；
+   - 桌面端默认不自动连接引擎，必须由用户主动触发并完成 `probe` 校验；`/api/system/*` 保持显式返回 `404`；
+   - CLI 在独立临时目录中执行，禁用工具与会话持久化，报错经脱敏分类返回；自定义 API 密钥仅驻留进程内存。
+3. **三件事分开放**：
+   - `agents/` 与 `skills/` 为受信只读配置（3 个 Agent、3 个 Skill），严禁允许模型写入；
+   - 确定性 Workflow 引擎负责调度、校验、盲审去重与实机验证；
+   - `projects/` 为用户本机数据工作区，桌面端通过 `desktop/workspace.cjs` 做版本与校验和原子落盘。
+4. **结构化渲染与契约同步**：所有模型输出必须符合 `shared/contracts.ts` 与 `schemas/*.schema.json`；修改契约后必须运行 `npm run schemas` 保持同步；原型 HTML 经白名单清洗后在禁脚本/禁网络的沙箱 iframe 中渲染。
+5. **排版与连线质量**：自动泳道排版必须保证一条链路一排、子页正下方分叉、正交 SVG 箭头零交叉且终点不压 `.frame-tag` 标题文字。
 
-## 里程碑推进顺序
-严格按 `docs/PROJECT_BLUEPRINT.md` 第 9 节的 `M1 → M2 → M3 → M4` 顺序开发；每个里程碑完成后必须补齐对应离线单测（使用 `mock.adapter.ts`）并在本地浏览器完成真实 `agy-cli` 端到端验收后再进入下一阶段。
+## 验证要求
+每次改动后至少执行：
+- `npm run schemas && git diff --exit-code -- schemas`
+- `npm run build`
+- `npm test`
+- 涉及 `desktop/`、`studio/` 或 `server/index.ts` 时运行 `node scripts/desktop-smoke.mjs`
