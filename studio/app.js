@@ -518,17 +518,19 @@ function studyCard(c) {
 function streamSlot(key, j, t) {
   const ready = liveStream?.cards?.[key]
   if (ready) {
-    const v = ready.visual,
-      on = false
-    return `<article class="variant streamed ${(t.mobileChoice || 0) === j ? 'phone-visible ' : ''}${on ? 'picked' : ''}">
-  <div class="v-name"><span class="varnum">${letters[j]}</span><h3 title="${esc(ready.card.title)}">${esc(t.id === 'style' ? (v?.name || '').replace(/风$/, '') || ready.card.title : ready.card.title)}</h3><span class="grow"></span><span class="ready-tag">已就绪</span></div>
+    const v = ready.visual
+    const sig = 'ready:' + ready.card.htmlFragment.length + ':' + ready.card.title
+    const screenHtml = '<span class="screen">' + frame(ready.card.htmlFragment, ready.card.title) + '</span>'
+    return `<article class="variant streamed ${(t.mobileChoice || 0) === j ? 'phone-visible ' : ''}" data-slot="${key}" data-sig="${esc(sig)}">
+  <div class="v-name"><span class="varnum">${letters[j]}</span><h3 title="${esc(ready.card.title)}">${esc(t.id === 'style' ? (v?.name || '').replace(/风$/, '') || ready.card.title : ready.card.title)}</h3><span class="grow"></span><span class="ready-tag">已就绪</span>${tool('enlarge-stream:' + key, 'Maximize2', '放大' + letters[j] + '版', '', 16)}</div>
   ${v ? `<div class="colors">${dots(v)}<span>${esc(t.id === 'style' ? v.name : { serif: '衬线标题', sans: '无衬线', mono: '等宽数字', rounded: '圆体标题' }[v.display] + ' · ' + { square: '直角', small: '小圆角', large: '大圆角', pill: '胶囊' }[v.corners])}</span></div>` : ''}
-  <div class="mini-phone streamed-phone">${frame(ready.card.htmlFragment, ready.card.title)}</div>
+  ${btn('enlarge-stream:' + key, screenHtml, 'mini-phone', 'aria-label="放大查看 ' + key + ' 版"')}
   <div class="v-actions"><span class="skel-btn done">等待其余方案就绪…</span></div>
  </article>`
   }
   const preview = liveStream?.previews?.[key]
-  return `<article class="variant skeleton ${(t.mobileChoice || 0) === j ? 'phone-visible ' : ''}">
+  const sig = preview ? 'plan:' + preview.title + ':' + preview.label : 'wait'
+  return `<article class="variant skeleton ${(t.mobileChoice || 0) === j ? 'phone-visible ' : ''}" data-slot="${key}" data-sig="${esc(sig)}">
   <div class="v-name"><span class="varnum">${letters[j]}</span><h3 title="${esc(preview?.title || '构思中…')}">${esc(preview?.title || '正在构思方案 ' + key + '…')}</h3><span class="grow"></span><span class="skel-badge">绘制中</span></div>
   <div class="colors">${preview?.visual ? dots(preview.visual) : '<span class="skel-dot"></span>'}<span>${esc(preview?.label || '等待规划方向')}</span></div>
   <div class="mini-phone skel-phone"><div class="skel-shimmer"></div></div>
@@ -575,13 +577,32 @@ function refreshStreamDom() {
   const t = stepNow()
   const bar = $('.stream-bar')
   if (bar && isStreamingHere(t)) {
-    bar.outerHTML = streamBarHtml(t)
+    const textEl = $('.stream-text', bar)
+    const countEl = $('.stream-count', bar)
+    const titleEl = $('b', bar)
+    if (titleEl) titleEl.textContent = liveStream.taskName || '正在生成三版'
+    if (textEl) textEl.textContent = liveStream.statusText || '准备中…'
+    if (countEl) countEl.textContent = (liveStream.doneCount || 0) + '/3'
   } else if (!bar && isStreamingHere(t)) {
     $('.study-heading')?.insertAdjacentHTML('afterend', streamBarHtml(t))
   }
   const grid = $('.study')
   if (grid && isStreamingHere(t)) {
-    grid.innerHTML = letters.map((k, j) => streamSlot(k, j, t)).join('')
+    const existing = letters.map((k) => $(`[data-slot="${k}"]`, grid))
+    if (existing.every(Boolean)) {
+      letters.forEach((k, j) => {
+        const ready = liveStream?.cards?.[k]
+        const preview = liveStream?.previews?.[k]
+        const nextSig = ready
+          ? 'ready:' + ready.card.htmlFragment.length + ':' + ready.card.title
+          : preview
+            ? 'plan:' + preview.title + ':' + preview.label
+            : 'wait'
+        if (existing[j].dataset.sig !== nextSig) existing[j].outerHTML = streamSlot(k, j, t)
+      })
+    } else {
+      grid.innerHTML = letters.map((k, j) => streamSlot(k, j, t)).join('')
+    }
   } else if (grid && redrawing && redrawing.projectId === pid() && redrawing.stepId === t.id) {
     grid.innerHTML = roundItems().map(studyCard).join('')
   }
@@ -3037,6 +3058,32 @@ async function command(a) {
     case 'enlarge':
       detail(+t, x === 'palette' ? 'palette' : 'screen')
       break
+    case 'enlarge-stream': {
+      const ready = liveStream?.cards?.[t]
+      if (!ready) break
+      const c = ready.card
+      const v = ready.visual
+      const spec = v
+        ? [
+            ['画布', 'canvas'],
+            ['内容底色', 'surface'],
+            ['主要文字', 'ink'],
+            ['主色', 'primary'],
+            ['按钮文字', 'onPrimary'],
+            ['点缀色', 'accent'],
+          ]
+            .map(([label, key]) => `<div><span style="background:${v[key]}"></span><div>${label}<small>${v[key]}</small></div></div>`)
+            .join('')
+        : ''
+      show(
+        modalTitle(v?.name ? v.name.replace(/风$/, '') : c.title, '方案 ' + t + '　·　已就绪预览') +
+          `<div class="inspect"><div class="phone-full"><span class="screen">${frame(c.htmlFragment, c.title)}</span></div>
+ <div class="inspect-side"><div class="why"><h3>${esc(c.title)}</h3><p>${esc(c.designRationale || '').replaceAll('；', '，').replaceAll('：', '，')}</p>${spec ? '<div class="palette">' + spec + '</div>' : ''}</div>
+ <div class="choosebar">${btn('hide', '关闭预览', 'outline')}</div></div></div>`,
+        'large-modal detail',
+      )
+      break
+    }
     case 'prev':
       detail(viewing - 1, mode)
       break
