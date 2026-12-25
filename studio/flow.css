@@ -1270,6 +1270,13 @@ dialog.prototype-player::backdrop {
   border-style: dashed;
   border-color: #cedad5;
 }
+.variant.streamed .colors,
+.variant.skeleton .colors {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+}
 .variant.skeleton .colors span:last-child {
   white-space: nowrap;
   overflow: hidden;
