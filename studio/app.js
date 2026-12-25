@@ -405,20 +405,22 @@ function stageNav() {
     n = stepNow()
   const links = [s.steps.style, s.steps.first, s.steps[s.steps.first.children[0]]]
   const step = ['选择风格', '首屏设计', '逐页探索']
+  const hints = ['切换到「选择风格」', '切换到「首屏设计」', '查看并切换下级页面']
   return (
-    '<div class="steps">' +
+    '<div class="steps" role="navigation" aria-label="设计步骤">' +
     links
       .map((v, j) => {
         const on =
           j === 0 ? n.id === 'style' : j === 1 ? n.id === 'first' : n.id !== 'first' && n.id !== 'style'
         const done = j === 2 ? pages(s).every((t) => selectedAt(t)) : v && selectedAt(v)
+        const enabled = Boolean(v && (j !== 1 || selectedAt(s.steps.style)))
         return (
           (j ? i('ChevronRight', 13) : '') +
           btn(
             j === 2 ? 'browse' : 'visit:' + v.id,
             '<span>' + (done && !on ? i('Check', 12) : j + 1) + '</span>' + step[j],
             on ? 'here' : done ? 'done' : '',
-            v && (j !== 1 || selectedAt(s.steps.style)) ? '' : 'disabled',
+            (enabled ? `title="${hints[j]}"` : 'disabled') + (on ? ' aria-current="step"' : ''),
           )
         )
       })
@@ -541,36 +543,13 @@ function streamBarHtml(t = stepNow()) {
   if (!isStreamingHere(t)) return ''
   return `<div class="stream-bar" role="status" aria-live="polite"><span class="pulse-dot"></span><b>${esc(liveStream.taskName || '正在生成三版')}</b><span class="stream-text">${esc(liveStream.statusText || '准备中…')}</span><span class="grow"></span><span class="stream-count">${liveStream.doneCount || 0}/3</span>${btn('stop-stream', '停止', 'soft stop-inline')}</div>`
 }
-function prefetchToggleHtml(t = stepNow()) {
-  if (!network) return ''
-  const fetching = isPrefetchingHere(t)
-  const label = !prefs.prefetch
-    ? '自动预备：关'
-    : fetching
-      ? '预备中 ' + (liveStream.doneCount || 0) + '/3'
-      : '自动预备'
-  return btn(
-    'toggle-prefetch',
-    `<span class="pf-dot ${prefs.prefetch ? (fetching ? 'busy' : 'on') : ''}"></span><span>${label}</span>`,
-    'soft prefetch-toggle' + (prefs.prefetch ? ' active' : ''),
-    'title="浏览当前方案时在后台静默预备下一轮，点换一换秒切" aria-pressed="' + String(prefs.prefetch) + '"',
-  )
-}
 function nextBtnHtml(t = stepNow()) {
-  const ready = network && hasNextRound(t)
-  return btn(
-    'next',
-    i('Shuffle', 16) + '换一换' + (ready ? '<span class="ready-pill">秒切</span>' : ''),
-    'outline next' + (ready ? ' has-ready' : ''),
-    isStreamingHere(t) ? 'disabled' : '',
-  )
+  return btn('next', i('Shuffle', 16) + '换一换', 'outline next', isStreamingHere(t) ? 'disabled' : '')
 }
 function refreshPrefetchControls() {
   const t = stepNow()
-  const pf = $('.prefetch-toggle')
-  if (pf) pf.outerHTML = prefetchToggleHtml(t)
   const nx = $('.actions .next')
-  if (nx) nx.outerHTML = nextBtnHtml(t)
+  if (nx) nx.disabled = isStreamingHere(t)
 }
 function refreshStreamDom() {
   if (page !== 'study') return
@@ -626,13 +605,21 @@ function study() {
   const cardsHtml = streaming
     ? letters.map((k, j) => streamSlot(k, j, t)).join('')
     : roundItems().map(studyCard).join('')
+  const delegateBtn =
+    s.steps.style.selected !== null
+      ? btn(
+          'delegate',
+          i(missing.length ? 'Sparkles' : 'ListTree', 15) +
+            (missing.length ? '剩下交给 AI' : '查看全部选择'),
+          'outline delegate',
+        )
+      : ''
   root.innerHTML =
     topbar() +
     `<section class="workspace">${discussion()}<div class="side-mask" data-act="collapse"></div><div class="stage">
- <div class="stage-step">${stageNav()}<span class="grow"></span>${s.steps.style.selected !== null ? btn('delegate', i(missing.length ? 'Sparkles' : 'ListTree', 16) + (missing.length ? '剩下交给 AI' : '查看全部选择'), 'outline delegate') : '<span class="hint">' + i('Palette', 15) + '先定风格，再定布局</span>'}</div>
- <div class="study-heading"><div class="titles">${tool('collapse', 'PanelLeftOpen', '展开设计对话', 'reveal-side')}${parent ? tool('visit:' + parent.id, 'ArrowLeft', '返回上一级', 'up') : ''}<h2>${esc(t.id === 'style' ? '视觉风格' : t.name)}</h2>${btn('rounds', '第 ' + (r + 1) + ' 轮' + i('ChevronDown', 13), 'turn')}
+ <div class="study-heading unified"><div class="titles">${tool('collapse', 'PanelLeftOpen', '展开设计对话', 'reveal-side')}${stageNav()}${btn('rounds', '第 ' + (r + 1) + ' 轮' + i('ChevronDown', 13), 'turn')}
  ${reviews?.length ? btn('review', i('ScanEye', 15) + '已比对 ' + reviews.at(-1).checks.length + ' 对' + (reviews.at(-1).redraw.length ? ' · 有相似' : ''), 'review-link') : reviewState === 'pending' ? '<span class="review-pending">' + i('ScanEye', 14) + '后台比对中…</span>' : ''}</div>
- <div class="actions">${btn('gallery', i('GalleryHorizontalEnd', 16) + '全部 ' + total + ' 版', 'soft all')}<span class="sep"></span>${prefetchToggleHtml(t)}${nextBtnHtml(t)}</div></div>
+ <div class="actions">${btn('gallery', i('GalleryHorizontalEnd', 16) + '全部 ' + total + ' 版', 'soft all')}<span class="sep"></span>${nextBtnHtml(t)}${delegateBtn}</div></div>
  ${streamBarHtml(t)}
  ${
    child
@@ -1769,9 +1756,16 @@ function engineView(tab = 'agents', loading = false, error = '') {
   show(
     modalTitle('连接引擎') +
       `<div class="tabs engine-tabs">${btn('engine', i('Monitor', 16) + '本地 Agent', 'tab ' + (tab === 'agents' ? 'active' : ''))}${btn('custom', i('KeyRound', 16) + '自定义 API', 'tab ' + (tab === 'api' ? 'active' : ''))}</div>${body}
- ${rules}<div class="error" role="status">${esc(error || (!network ? '当前为离线文件，请打开本机预览连接。' : engines?.browser === false ? '未找到 Chrome、Edge 或 Chromium。请安装其中一款并重启，才能进行页面截图与交互验证。' : ''))}</div>`,
+ ${rules}${network ? `<label class="prefetch-opt"><input type="checkbox" id="prefetch-opt" ${prefs.prefetch ? 'checked' : ''}><span>浏览方案时在后台静默预备下一轮，加快「换一换」响应</span></label>` : ''}<div class="error" role="status">${esc(error || (!network ? '当前为离线文件，请打开本机预览连接。' : engines?.browser === false ? '未找到 Chrome、Edge 或 Chromium。请安装其中一款并重启，才能进行页面截图与交互验证。' : ''))}</div>`,
     'engine-pane',
   )
+  if ($('#prefetch-opt'))
+    $('#prefetch-opt').onchange = (e) => {
+      prefs.prefetch = e.target.checked
+      if (!prefs.prefetch) cancelPrefetch()
+      else schedulePrefetch()
+      scheduleSave()
+    }
   if ($('#provider'))
     $('#provider').onsubmit = (e) => {
       e.preventDefault()
@@ -2352,8 +2346,6 @@ async function generate(t, token = ++task, opts = {}) {
     if (!wasPrefetch) {
       t.round = next.variants.length / 3 - 1
       t.mobileChoice = 0
-    } else if (page === 'study' && pid() === projId && stepNow().id === t.id) {
-      flash('下一轮已预备完成，点「换一换」即可秒切')
     }
     scheduleSave(projId)
     if (blocking) {
