@@ -406,31 +406,88 @@ function topbar(isBoard = false) {
 const rules = ['禁止表情符号', '严格唯一入口', '零孤立按钮']
 function stageNav() {
   const s = state(),
-    n = stepNow()
-  const links = [s.steps.style, s.steps.first, s.steps[s.steps.first.children[0]]]
-  const step = ['选择风格', '首屏设计', '逐页探索']
-  const hints = ['切换到「选择风格」', '切换到「首屏设计」', '查看并切换下级页面']
-  return (
-    '<div class="steps" role="navigation" aria-label="设计步骤">' +
-    links
-      .map((v, j) => {
-        const on =
-          j === 0 ? n.id === 'style' : j === 1 ? n.id === 'first' : n.id !== 'first' && n.id !== 'style'
-        const done = j === 2 ? pages(s).every((t) => selectedAt(t)) : v && selectedAt(v)
-        const enabled = Boolean(v && (j !== 1 || selectedAt(s.steps.style)))
-        return (
-          (j ? i('ChevronRight', 13) : '') +
-          btn(
-            j === 2 ? 'browse' : 'visit:' + v.id,
-            '<span>' + (done && !on ? i('Check', 12) : j + 1) + '</span>' + step[j],
-            on ? 'here' : done ? 'done' : '',
-            (enabled ? `title="${hints[j]}"` : 'disabled') + (on ? ' aria-current="step"' : ''),
-          )
-        )
-      })
-      .join('') +
-    '</div>'
-  )
+    seen = new Set()
+  const hasVariants = (node) =>
+    Boolean(
+      node &&
+        (node.id === 'first'
+          ? s.series.first?.variants?.length || s.steps.first.selected !== null
+          : originals(node).variants?.length),
+    )
+  const hasProgress = (node) => {
+    if (!node || seen.has(node.id)) return false
+    seen.add(node.id)
+    const hit = Boolean(
+      selectedAt(node) ||
+        hasVariants(node) ||
+        s.at === node.id ||
+        isStreamingHere(node) ||
+        (node.children || []).some((id) => hasProgress(s.steps[id])),
+    )
+    seen.delete(node.id)
+    return hit
+  }
+  const renderButton = (node, depth) => {
+    const on = s.at === node.id
+    const streaming = isStreamingHere(node)
+    const done = Boolean(selectedAt(node))
+    const ready = hasVariants(node)
+    const enabled =
+      depth === 0 ? true : depth === 1 ? Boolean(selectedAt(s.steps.style) || hasProgress(node)) : true
+    const label = depth === 0 ? '选择风格' : depth === 1 ? '首屏设计' : node.name
+    const statusText = streaming
+      ? '生成中'
+      : done
+        ? '已选定'
+        : ready
+          ? '已生成，待选用'
+          : '未生成，点击生成'
+    const badge = streaming
+      ? '<span class="step-badge pulse" aria-hidden="true"></span>'
+      : done && (!on || depth >= 2)
+        ? '<span class="step-badge">' + i('Check', 11) + '</span>'
+        : depth <= 1
+          ? '<span class="step-badge">' + (depth + 1) + '</span>'
+          : '<span class="step-badge ' + (ready ? 'dot-ready' : 'dot-todo') + '" aria-hidden="true"></span>'
+    const cls = [
+      'step-node',
+      depth >= 2 ? 'page-node' : '',
+      on ? 'here' : done ? 'done' : ready ? 'ready' : 'todo',
+      streaming ? 'streaming' : '',
+    ]
+      .filter(Boolean)
+      .join(' ')
+    const tip = enabled ? `切换到「${label}」（${statusText}）` : '请先选择风格'
+    return btn(
+      'visit:' + node.id,
+      badge + '<span class="step-label">' + esc(label) + '</span>',
+      cls,
+      (enabled ? `title="${esc(tip)}"` : 'disabled title="请先选择风格"') +
+        (on ? ' aria-current="step"' : ''),
+    )
+  }
+  const renderNode = (node, depth, trail = new Set()) => {
+    if (!node || trail.has(node.id)) return ''
+    const nextTrail = new Set(trail)
+    nextTrail.add(node.id)
+    const head = renderButton(node, depth)
+    if (depth === 0) {
+      const first = s.steps.first
+      return first
+        ? `<div class="step-chain">${head}${i('ChevronRight', 13)}${renderNode(first, 1, nextTrail)}</div>`
+        : head
+    }
+    const kids = (node.children || []).map((id) => s.steps[id]).filter((k) => k && !nextTrail.has(k.id))
+    const expand = kids.length > 0 && (Boolean(selectedAt(node)) || kids.some((k) => hasProgress(k)))
+    if (!expand) return head
+    if (kids.length === 1) {
+      return `<div class="step-chain">${head}${i('ChevronRight', 13)}${renderNode(kids[0], depth + 1, nextTrail)}</div>`
+    }
+    return `<div class="step-chain">${head}${i('ChevronRight', 13)}<div class="step-branches" role="group" aria-label="${esc(depth === 1 ? '首屏下级页面' : node.name + '下级页面')}">${kids
+      .map((k) => `<div class="step-branch">${renderNode(k, depth + 1, nextTrail)}</div>`)
+      .join('')}</div></div>`
+  }
+  return `<div class="steps step-tree" role="navigation" aria-label="页面层级导航">${renderNode(s.steps.style, 0)}</div>`
 }
 function optionsPanel(parent) {
   const s = state()
@@ -602,8 +659,7 @@ function study() {
     reviewState = roundReviewState(t, r),
     total = b.variants.length,
     streaming = isStreamingHere(t)
-  const parent = s.steps[t.parent],
-    child = parent && parent.id !== 'style'
+  const parent = s.steps[t.parent]
   root.className = 'editor exploring ' + (collapsed ? 'slim ' : '') + (navOpen ? 'side-active' : '')
   const missing = pages(s).filter((n) => !selectedAt(n))
   const cardsHtml = streaming
@@ -631,26 +687,10 @@ function study() {
   root.innerHTML =
     topbar() +
     `<section class="workspace">${discussion()}<div class="side-mask" data-act="collapse"></div><div class="stage">
- <div class="study-heading unified"><div class="titles">${tool('collapse', 'PanelLeftOpen', '展开设计对话', 'reveal-side')}${stageNav()}${btn('rounds', '第 ' + (r + 1) + ' 轮' + i('ChevronDown', 13), 'turn')}
+ <div class="study-heading unified"><div class="titles">${tool('collapse', 'PanelLeftOpen', '展开设计对话', 'reveal-side')}${stageNav()}
  ${reviews?.length ? btn('review', i('ScanEye', 15) + '已比对 ' + reviews.at(-1).checks.length + ' 对' + (reviews.at(-1).redraw.length ? ' · 有相似' : ''), 'review-link') : reviewState === 'pending' ? '<span class="review-pending">' + i('ScanEye', 14) + '后台比对中…</span>' : ''}</div>
  <div class="actions">${btn('gallery', i('GalleryHorizontalEnd', 16) + '全部 ' + total + ' 版', 'soft all')}<span class="sep"></span>${nextBtnHtml(t)}${delegateBtn}</div></div>
  ${streamBarHtml(t)}
- ${
-   child
-     ? '<div class="crumbs">' +
-       ancestry(t)
-         .slice(1)
-         .map(
-           (a, j) =>
-             (j ? i('ChevronRight', 14) : '') +
-             btn('visit:' + a.id, esc(j ? a.name : '首屏'), a === t ? 'here' : ''),
-         )
-         .join('') +
-       '<span class="grow"></span>' +
-       btn('siblings', i('GitBranch', 15) + '切换页面', 'soft') +
-       '</div>'
-     : ''
- }
  <div class="mobile-tabs">${letters.map((l, j) => btn('switch:' + j, '方案 ' + l + (t.selected === r * 3 + j ? i('Check', 14) : ''), 'switchtab ' + ((t.mobileChoice || 0) === j ? 'on' : ''), 'aria-pressed="' + ((t.mobileChoice || 0) === j) + '"')).join('')}</div>
  ${emptyStageHtml || '<div class="study">' + cardsHtml + '</div>'}
  </div></section>`

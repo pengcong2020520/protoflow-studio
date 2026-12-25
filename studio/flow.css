@@ -49,7 +49,7 @@
 }
 .stage-step,
 .steps,
-.steps button span,
+.steps button > .step-badge,
 .hint,
 .foundation,
 .branch-link,
@@ -82,13 +82,63 @@
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  padding: 3px;
-  border-radius: 11px;
+  padding: 3px 4px;
+  border-radius: 12px;
   border: 1px solid var(--line2);
   background: #fff;
   box-shadow: 0 1px 2px rgba(15, 36, 28, 0.04);
   color: #778381;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.steps::-webkit-scrollbar {
+  display: none;
+}
+.step-chain {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
   flex: none;
+}
+.step-branches {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  position: relative;
+  padding-left: 11px;
+  margin-left: 1px;
+}
+.step-branch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+.step-branch::before {
+  content: '';
+  position: absolute;
+  left: -11px;
+  top: -2px;
+  bottom: -2px;
+  width: 1.5px;
+  background: #cfd9d5;
+}
+.step-branch:first-child::before {
+  top: 50%;
+}
+.step-branch:last-child::before {
+  bottom: 50%;
+}
+.step-branch::after {
+  content: '';
+  position: absolute;
+  left: -11px;
+  top: 50%;
+  width: 9px;
+  height: 1.5px;
+  background: #cfd9d5;
+  transform: translateY(-50%);
 }
 .steps button,
 .crumbs button {
@@ -103,13 +153,22 @@
   white-space: nowrap;
   color: #4b5a56;
   font-weight: 500;
+  flex: none;
   transition: background 0.15s ease, color 0.15s ease;
+}
+.steps .step-branches button {
+  height: 24px;
+  min-height: 24px;
+  padding: 0 8px 0 6px;
+  font-size: 12px;
+  border-radius: 7px;
+  gap: 5px;
 }
 .steps button:not(:disabled):not(.here):hover {
   background: #eff5f2;
   color: #16493d;
 }
-.steps button span {
+.steps button > .step-badge {
   font-size: 11px;
   width: 19px;
   height: 19px;
@@ -119,6 +178,39 @@
   border-radius: 50%;
   font-weight: 600;
   color: #63736e;
+  flex: none;
+}
+.steps .step-branches button > .step-badge {
+  width: 15px;
+  height: 15px;
+  font-size: 10px;
+}
+.steps button > .step-badge.dot-todo {
+  width: 10px;
+  height: 10px;
+  background: transparent;
+  border: 1.5px dashed #9fb0aa;
+}
+.steps button > .step-badge.dot-ready {
+  width: 9px;
+  height: 9px;
+  background: #6ea997;
+  border: none;
+}
+.steps button > .step-badge.pulse {
+  width: 9px;
+  height: 9px;
+  background: var(--accent);
+  border: none;
+  animation: pf-pulse 1.3s ease-in-out infinite;
+}
+.steps button > .step-label {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.steps .page-node > .step-label {
+  max-width: 112px;
 }
 .steps .here,
 .crumbs .here {
@@ -130,11 +222,17 @@
   color: #fff;
   box-shadow: 0 1px 3px rgba(8, 123, 101, 0.22);
 }
-.steps .here span {
+.steps .here > .step-badge {
   color: var(--accent);
   background: #fff;
   border-color: transparent;
   font-weight: 700;
+}
+.steps .here > .step-badge.dot-todo,
+.steps .here > .step-badge.dot-ready,
+.steps .here > .step-badge.pulse {
+  background: #fff;
+  border: none;
 }
 .steps .done {
   color: #215749;
@@ -142,16 +240,24 @@
 .steps .done:not(:disabled):hover {
   background: #e9f6f1;
 }
-.steps .done span {
+.steps .done > .step-badge {
   color: var(--accent);
   background: #dcefe9;
   border-color: transparent;
+}
+.steps .todo {
+  color: #6b7a75;
+}
+.steps .streaming {
+  color: #0b6e5b;
+  background: #eff9f5;
 }
 .steps button:disabled {
   opacity: 0.55;
   cursor: not-allowed;
 }
 .steps > .ico,
+.step-chain > .ico,
 .crumbs > .ico {
   color: #a5b3af;
   flex: none;
@@ -171,10 +277,13 @@
 .study-heading.unified {
   min-height: 38px;
   gap: 10px;
+  align-items: center;
 }
 .study-heading.unified .titles {
-  gap: 9px;
+  gap: 8px;
   min-width: 0;
+  flex: 1;
+  align-items: center;
 }
 .study-heading.unified .actions {
   gap: 8px;
@@ -182,6 +291,9 @@
 }
 .stage .mini-phone {
   width: min(100%, max(226px, calc((100dvh - 315px) * 0.53116)));
+}
+.stage:has(.step-branches) .mini-phone {
+  width: min(100%, max(220px, calc((100dvh - 348px) * 0.53116)));
 }
 .stage:has(.crumbs) .mini-phone {
   width: min(100%, max(220px, calc((100dvh - 355px) * 0.53116)));
@@ -742,12 +854,21 @@ dialog.page-editor {
   }
   .steps {
     gap: 2px;
-    padding: 2px;
+    padding: 2px 3px;
   }
   .steps button {
     padding: 0 7px 0 5px;
     font-size: 12px;
     height: 28px;
+  }
+  .steps .step-branches button {
+    height: 23px;
+    min-height: 23px;
+    padding: 0 6px 0 5px;
+    font-size: 11.5px;
+  }
+  .steps .page-node > .step-label {
+    max-width: 96px;
   }
   .study-heading {
     gap: 6px;
@@ -793,12 +914,13 @@ dialog.page-editor {
     font-size: 12px;
     gap: 4px;
   }
-  .steps button span {
+  .steps button > .step-badge:not(.dot-todo):not(.dot-ready):not(.pulse) {
     width: 16px;
     height: 16px;
     font-size: 10px;
   }
-  .steps > .ico {
+  .steps > .ico,
+  .step-chain > .ico {
     width: 10px;
   }
   .stage-step .delegate {
@@ -820,6 +942,9 @@ dialog.page-editor {
   }
   .stage .variant .mini-phone {
     width: min(100%, max(175px, calc((100dvh - 345px) * 0.53116)));
+  }
+  .stage:has(.step-branches) .mini-phone {
+    width: min(100%, max(170px, calc((100dvh - 382px) * 0.53116)));
   }
   .stage:has(.crumbs) .mini-phone {
     width: min(100%, max(170px, calc((100dvh - 382px) * 0.53116)));
@@ -894,14 +1019,14 @@ dialog.page-editor {
     white-space: nowrap;
   }
   .steps button {
-    flex-shrink: 1;
+    flex-shrink: 0;
   }
   .connect {
     flex: none;
   }
 }
 @media (max-width: 390px) {
-  .stage-step:has(.delegate) .steps button span {
+  .stage-step:has(.delegate) .steps button > .step-badge {
     display: none;
   }
   .steps {
@@ -946,7 +1071,10 @@ dialog.page-editor {
     width: min(68vw, 250px);
   }
   .stage .steps button {
-    min-height: 32px;
+    min-height: 30px;
+  }
+  .stage .steps .step-branches button {
+    min-height: 24px;
   }
   .edit-stage small {
     text-align: center;
@@ -954,7 +1082,7 @@ dialog.page-editor {
   .step-skip {
     display: none;
   }
-  .stage-step .steps button.done span {
+  .stage-step .steps button.done > .step-badge {
     display: none;
   }
 }
