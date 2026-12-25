@@ -4,7 +4,7 @@
 
 ## 桌面客户端
 
-从源码启动需要仓库访问权限和 npm。以下命令使用主分支，首次安装依赖时会下载 Electron。
+从源码启动需要 Git 和 npm。以下命令使用主分支，首次安装依赖时会下载 Electron。
 
 ```bash
 git clone https://github.com/pengcong2020520/protoflow-studio.git
@@ -21,7 +21,7 @@ npm run desktop
 | Windows x64 测试包 | 在 Windows 上运行 `npm run package:desktop -- --win` | `.local/installers/ProtoFlow-Studio-Setup.exe` |
 | 测试已安装的应用 | `node scripts/desktop-smoke.mjs "<可执行文件路径>"` | 用独立配置和临时 CLI 检查启动、连接、退出恢复、断开和窗口关闭后的请求隔离 |
 
-Mac 测试传入应用内的 `Contents/MacOS/ProtoFlow Studio`，Windows 传入安装后的 `ProtoFlow Studio.exe`。Windows desktop 工作流仅在合入 `main`、打 `v*` 标签或手动触发时运行，成功后将安装包作为私有构建产物保留 2 天。
+Mac 测试传入应用内的 `Contents/MacOS/ProtoFlow Studio`，Windows 传入安装后的 `ProtoFlow Studio.exe`。Windows desktop 工作流仅在合入 `main`、打 `v*` 标签或手动触发时运行，成功后将安装包作为 GitHub Actions 构建产物保留 2 天。
 
 ## 开发与校验
 
