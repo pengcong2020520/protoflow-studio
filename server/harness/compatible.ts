@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import type { Models } from '@earendil-works/pi-ai'
 import { schemas } from '../../shared/contracts'
 import { check } from '../config/loader'
-import type { HarnessAdapter, Request as HarnessRequest } from './types'
+import { stageLabel, type HarnessAdapter, type Request as HarnessRequest } from './types'
 
 // Load Pi Agent SDK only when the user actually connects via an LLM API key.
 // Local CLI connections (agy, codex, claude, opencode, kimi, pi) never import it.
@@ -51,7 +51,7 @@ async function runPi(
   let last = 0
   agent.subscribe((e) => {
     if (e.type === 'message_update' && Date.now() - last > 4000) {
-      req.step('正在生成 · ' + piProvider)
+      req.step(stageLabel(req.schema))
       last = Date.now()
     }
   })

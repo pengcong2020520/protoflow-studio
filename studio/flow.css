@@ -1270,6 +1270,12 @@ dialog.prototype-player::backdrop {
   border-style: dashed;
   border-color: #cedad5;
 }
+.variant.skeleton .colors span:last-child {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
 .skel-badge,
 .ready-tag {
   font-size: 11px;
