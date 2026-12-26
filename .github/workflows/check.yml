@@ -26,6 +26,8 @@ jobs:
       - run: npm run setup:renderer
       - run: npm run schemas && git diff --exit-code -- schemas
       - run: npm run build
+      - name: Rebuild with the previous desktop bundle present
+        run: npm run build
       - name: Run all tests and reject skipped browser cases
         shell: bash
         env:
