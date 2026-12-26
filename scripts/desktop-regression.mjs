@@ -473,7 +473,181 @@ async function checkReviewGate() {
   }
 }
 
+async function checkReconciliation() {
+  const service = await endpoint(({ schema, data }) => {
+    if (schema === 'interactions') {
+      const [first, ...children] = data.pages
+      const target = Object.keys(first.texts).find((k) => first.texts[k] === '旅程 07')
+      assert.ok(target)
+      for (const page of children) {
+        assert.equal(first.buttons.find((b) => b.to === page.id)?.label, page.title)
+        assert.equal(page.buttons[0].to, first.id)
+      }
+      return {
+        initial: [{ key: 'last', value: '旅程 07' }],
+        bindings: [{ target, property: 'text', value: '{last}' }],
+        events: children.map((p) => ({
+          button: p.buttons[1].id,
+          feedback: '已查看',
+          steps: [{ op: 'set', key: 'last', value: '已读' + p.title }],
+        })),
+        tests: children.map((p) => ({
+          name: '查看' + p.title + '并返回',
+          clicks: [first.buttons.find((b) => b.to === p.id).id, p.buttons[1].id, p.buttons[0].id],
+          target,
+          contains: '已读' + p.title,
+        })),
+      }
+    }
+    if (schema !== 'variant') return
+    const key = data.key || data.plan.variantKey
+    const child = /进入的「([^」]+)」/.exec(data.prompt)?.[1]
+    const destinations = data.key ? ['天气详情', '地图标记'] : ['路线详情', '我的收藏']
+    const actions = child
+      ? [
+          { actionId: 'up', label: '回到列表', kind: 'back', stateDesc: '', suggestedTargetTitle: '' },
+          {
+            actionId: 'local',
+            label: '查看说明',
+            kind: 'inline-state',
+            stateDesc: '已查看说明',
+            suggestedTargetTitle: '',
+          },
+        ]
+      : destinations.map((label, j) => ({
+          actionId: j ? 'more' : 'detail',
+          label,
+          kind: 'navigate',
+          stateDesc: '',
+          suggestedTargetTitle: label,
+        }))
+    const title = child || (data.key ? '新旅程' : '旧旅程')
+    const htmlFragment =
+      '<div style="width:375px;height:706px;padding:22px;background:var(--canvas);color:var(--ink);display:flex;flex-direction:column;gap:16px">' +
+      '<h2>' +
+      title +
+      ' · ' +
+      key +
+      '</h2><p>' +
+      (child === '天气详情' ? '目的地晴朗 26 度' : child === '地图标记' ? '已标记 3 处' : '旅程 07') +
+      '</p>' +
+      actions
+        .map(
+          (a) =>
+            '<button style="height:46px;width:100%;padding:10px;border:0;background:var(--primary);color:var(--onPrimary)" data-action="' +
+            a.actionId +
+            '">' +
+            a.label +
+            '</button>',
+        )
+        .join('') +
+      '</div>'
+    return {
+      ...(data.plan || {
+        variantKey: key,
+        title,
+        recipe: { layoutSkeleton: '旅程时段', infoDimension: '天气变化', interactionModel: '打开天气' },
+        designRationale: '按时段排列',
+      }),
+      htmlFragment,
+      actions,
+    }
+  })
+  try {
+    await desktop('reconcile', async ({ page, act, click, connect, create, entries }) => {
+      const inModal = (action) =>
+        page
+          .locator('dialog[open] [data-act="' + action + '"]')
+          .first()
+          .click()
+      const snapshot = async () => {
+        await click('save-now')
+        return (await entries())[0].state
+      }
+      await connect(service)
+      await create('出行手账')
+      await click('pick:0')
+      await page.locator('#note[placeholder*="首屏设计"]').waitFor()
+      await click('pick:0')
+      await page.locator('dialog[open] .branch-link').filter({ hasText: '路线详情' }).click()
+      await page.locator('#note[placeholder*="路线详情"]').waitFor()
+      await act('pick:0').waitFor()
+      await sendImage(page, click, 'OLD-ONLY 路线使用粗标题')
+      await act('pick:3').waitFor()
+      await click('pick:3')
+      await inModal('visit:first')
+      const prev = await snapshot()
+      const oldId = prev.steps.first.children[0]
+      assert.equal(prev.steps[oldId].selected, 3)
+      assert.equal(prev.notes[0].stepId, oldId)
+      assert.ok(prev.notes[0].img)
+      await click('redraw:0')
+      await act('confirm-redraw:0').waitFor()
+      await inModal('hide')
+      assert.equal((await snapshot()).steps.first.selectedRevision, prev.steps.first.selectedRevision)
+      await click('redraw:0')
+      await inModal('confirm-redraw:0')
+      await page.locator('[data-act="pick:0"]:enabled').first().waitFor()
+      await click('pick:0')
+      await page.locator('dialog[open] .branch-link').filter({ hasText: '天气详情' }).waitFor()
+      await inModal('hide')
+      const next = await snapshot()
+      assert.notEqual(next.steps.first.selectedRevision, prev.steps.first.selectedRevision)
+      assert.equal(next.steps[oldId], undefined)
+      assert.equal(next.series[oldId], undefined)
+      assert.equal(next.notes.length, 0)
+      assert.equal(next.archivedNotes[0].img, prev.notes[0].img)
+      const [weather, map] = next.steps.first.children
+      assert.deepEqual([next.steps[weather].name, next.steps[map].name], ['天气详情', '地图标记'])
+      const since = service.requests.length
+      await click('createboard')
+      await click('auto')
+      await act('compose').waitFor({ timeout: 60000 })
+      const recent = service.requests.slice(since)
+      assert.ok(recent.some((r) => r.schema === 'studio-preferences'))
+      assert.ok(recent.every((r) => !r.images.length && !JSON.stringify(r.data).includes('OLD-ONLY')))
+      await page.uncheck('#inspect-copy')
+      assert.ok(await page.isChecked('#link-actions'))
+      await click('compose')
+      await act('play').waitFor()
+      const { graph, consistency } = await snapshot()
+      assert.equal(consistency.interaction.verified.length, 2)
+      assert.equal(consistency.interaction.repairs, 0)
+      for (const a of graph.nodes[0].actions)
+        assert.equal(graph.nodes.find((n) => n.id === a.targetNodeId)?.title, a.label)
+      await click('play')
+      const player = page.frameLocator('.prototype-player iframe')
+      for (const [id, title, text] of [
+        ['detail', '天气详情', '目的地晴朗 26 度'],
+        ['more', '地图标记', '已标记 3 处'],
+      ]) {
+        await player.locator('[data-action="' + id + '"]').click()
+        await player.getByText(text).waitFor()
+        assert.equal(await page.locator('.prototype-player header b').textContent(), title)
+        await player.locator('[data-action="local"]').click()
+        await player.locator('[data-action="up"]').click()
+        await player.getByText('已读' + title).waitFor()
+        await player.locator('[data-action="detail"]').waitFor()
+      }
+      await page.click('.player-close')
+      await click('study')
+      await click('archive')
+      const count = service.requests.length
+      await click('import-note:0')
+      assert.match(await page.inputValue('#note'), /OLD-ONLY/)
+      await page.locator('.file-pill').waitFor()
+      assert.equal(service.requests.length, count)
+    })
+    console.log(
+      'Desktop: revision change, archived request isolation, automatic selection, both destinations and explicit back passed',
+    )
+  } finally {
+    service.close()
+  }
+}
+
 try {
+  await checkReconciliation()
   await checkReviewGate()
   await checkOwnership()
   await checkProviderSwitch()

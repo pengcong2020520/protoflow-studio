@@ -22,7 +22,7 @@ export function normalize(g: Graph) {
   }
   g.edges = g.nodes.flatMap((n) =>
     n.actions
-      .filter((a) => a.kind !== 'inline-state' && ids.has(a.targetNodeId))
+      .filter((a) => (a.kind === 'navigate' || a.kind === 'drawer') && ids.has(a.targetNodeId))
       .map((a) => ({
         id: JSON.stringify([n.id, a.actionId]),
         fromNodeId: n.id,

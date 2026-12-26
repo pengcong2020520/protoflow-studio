@@ -31,7 +31,7 @@ const visual = obj({
 const action = {
   actionId: name,
   label: name,
-  kind: choices('navigate', 'drawer', 'inline-state'),
+  kind: choices('navigate', 'drawer', 'inline-state', 'back'),
   stateDesc: str,
 }
 const variant = obj({
@@ -154,14 +154,7 @@ export type Visual = Static<typeof visual>
 export type Direction = Static<typeof direction>
 export type Variant = Output<'variant'>
 export type Adapter =
-  | 'agy-cli'
-  | 'codex-cli'
-  | 'mock'
-  | 'opencode-cli'
-  | 'claude-cli'
-  | 'kimi-cli'
-  | 'pi-cli'
-  | 'compatible'
+  'agy-cli' | 'codex-cli' | 'mock' | 'opencode-cli' | 'claude-cli' | 'kimi-cli' | 'pi-cli' | 'compatible'
 export type Settings = {
   defaultAdapter: Adapter
   agentOverrides: Record<string, Adapter>

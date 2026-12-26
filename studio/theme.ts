@@ -195,7 +195,7 @@ export function alignPage(html: string, source: Visual, guide: Guide) {
 export function withReturn(html: string, actions: Variant['actions'], guide: Guide) {
   const t = fragment(html),
     root = t.content.firstElementChild
-  const old = actions.find((a) => isReturn(a) && (/^返回/.test(a.label) || a.kind !== 'inline-state'))
+  const old = actions.find(isReturn)
   const buttons = Array.from(t.content.querySelectorAll('button'))
   const el = old && buttons.find((b) => b.dataset.action === old.actionId)
   let row = root?.firstElementChild as HTMLElement | null
@@ -252,7 +252,7 @@ export function withReturn(html: string, actions: Variant['actions'], guide: Gui
       {
         actionId: 'pf-back',
         label: '返回',
-        kind: 'inline-state',
+        kind: 'back',
         suggestedTargetTitle: '',
         stateDesc: '返回上一级',
       },

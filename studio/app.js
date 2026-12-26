@@ -14,7 +14,19 @@ import { layout } from '../shared/layout'
 import { inspectTheme, measureTheme, themeIssues } from './acceptance'
 import { lint } from '../shared/lint'
 import { initialRules, acceptedRound, passedReview } from '../shared/project'
-import { pages, nearest, initialSteps, stories, liveBranches, setBranches, matchStyle } from './flow'
+import {
+  pages,
+  nearest,
+  initialSteps,
+  stories,
+  liveBranches,
+  setBranches,
+  branchPlan,
+  resetPages,
+  archiveOrphans,
+  visitStep,
+  matchStyle,
+} from './flow'
 const { collection, fragments, mode: runtime } = JSON.parse($('#data').textContent)
 let board,
   camera,
@@ -124,11 +136,11 @@ function series(node = stepNow()) {
 function selectedAt(node) {
   return node.selected === null ? null : series(node).variants[node.selected]
 }
-function ancestry(node) {
+function ancestry(node, s = state()) {
   const a = []
   while (node) {
     a.unshift(node)
-    node = state().steps[node.parent]
+    node = s.steps[node.parent]
   }
   return a
 }
@@ -137,7 +149,7 @@ function summarize(c) {
 }
 function setActive(id) {
   const s = state()
-  s.at = id
+  visitStep(s, id)
   navOpen = false
   hide()
   if (page !== 'study') route(pid())
@@ -304,7 +316,7 @@ function ensureNoteIds(s) {
   return s.notes
 }
 function notesForStep(s, t = stepNow()) {
-  return ensureNoteIds(s).filter((m) => !m.stepId || m.stepId === t.id)
+  return ensureNoteIds(s).filter((m) => m.stepId === t.id)
 }
 function friendlyStatus(text, fallback) {
   if (!text) return fallback
@@ -583,6 +595,32 @@ function optionsPanel(parent) {
     })
     .join('')
 }
+function showArchive() {
+  const archived = state().archivedNotes || []
+  show(
+    modalTitle(
+      '已归档要求',
+      '旧分支已移除。这些内容仅保存在本机，复制到本页草稿后可修改，发送时才交给引擎。',
+    ) +
+      '<div class="branch-options">' +
+      archived
+        .map((m, j) =>
+          btn(
+            'import-note:' + j,
+            '<span><b>' +
+              esc(m.stepName || '旧版要求') +
+              '</b><small>' +
+              esc(m.text || '参考图') +
+              '</small></span>' +
+              (m.img ? '<img alt="归档参考图" width="48" src="' + esc(m.img) + '">' : '') +
+              '<em>复制到草稿</em>',
+            'branch-link choice-row',
+          ),
+        )
+        .join('') +
+      '</div>',
+  )
+}
 function discussion() {
   const s = state(),
     t = stepNow(),
@@ -613,6 +651,7 @@ function discussion() {
          )
          .join('')}</div>`
  }
+ ${s.archivedNotes?.length ? btn('archive', '查看已归档要求（' + s.archivedNotes.length + '）', 'soft') : ''}
  <div class="extra-notes">${notesForStep(s, t)
    .map((m) => {
      let metaHtml = ''
@@ -1028,6 +1067,7 @@ function frameHtml(n) {
 }
 async function compose() {
   const s = state()
+  requireFreshChoices(s)
   if (s.locked.length) return flash('请先在画板中解锁链路')
   const steps = pages(s)
   if (steps.some((t) => !selectedAt(t))) return reviewChoices()
@@ -1150,6 +1190,7 @@ async function finishBoard(draft, changes = []) {
   }
   if (activeGraph()) snapshot('生成新画板')
   s.graph = graph
+  s.designChanged = false
   s.consistency = { visual: draft.visual, reviewed: draft.reviewed, changes: changes.length, interaction }
   s.locked = []
   delete s.viewport
@@ -2133,16 +2174,55 @@ async function visit(id) {
   }
   setActive(id)
 }
+function describeBranches(plan) {
+  return [
+    plan.kept.length && '保留「' + plan.kept.join('」「') + '」',
+    plan.added.length && '新增「' + plan.added.join('」「') + '」',
+    plan.removed.length &&
+      '移除「' + plan.removed.map((p) => p.name).join('」「') + '」及其下级，相关要求归档',
+  ]
+    .filter(Boolean)
+    .join('。')
+}
+function invalidateChoice(s) {
+  s.summary = ''
+  if (s.graph) s.designChanged = true
+  s.themed?.clear()
+}
+function choiceOutdated(t, s) {
+  if (t.selected === null) return false
+  if (t.selectedRevision && t.selectedRevision !== originals(t).variants[t.selected]?.id) return true
+  if (!current.live || t.id === 'style') return false
+  return branchPlan(
+    s,
+    t,
+    liveBranches(
+      t,
+      selectedAt(t),
+      ancestry(t, s).map((n) => n.name),
+    ),
+  ).changed
+}
+function requireFreshChoices(s) {
+  if (workFor().redraw || workFor().stream?.mode === 'generate') throw Error('请等待本次设计完成或先停止生成')
+  const stale = [s.steps.style, ...pages(s)].find((t) => choiceOutdated(t, s))
+  if (stale) throw Error('「' + stale.name + '」已换版，请重新选择并确认页面入口')
+}
 async function pick(n, confirmed = false) {
   const s = state(),
     t = stepNow(),
     v = series().variants[n]
   if (!v) return
   if (workFor().redraw || !canSelect(t, n)) throw Error('复核通过后才能选用，请等待或重新生成。')
-  const changed = t.selected !== n
-  if (changed && !confirmed && t.selected !== null && t.id === 'style' && s.steps.first.selected !== null) {
+  if (workFor().stream?.mode === 'generate') throw Error('请等待本次设计完成或先停止生成')
+  const revision = originals(t).variants[n].id
+  const changed = t.selected !== n || choiceOutdated(t, s)
+  if (changed && !confirmed && t.selected !== null && t.id === 'style' && s.series.first?.variants.length) {
     show(
-      modalTitle('更换基础风格', '保留上一版全景图和组件修改。重新设计首屏时，需要重新选择其下的页面。') +
+      modalTitle(
+        '更换基础风格',
+        '保留上一版全景图和组件修改。将归档首屏及下级页面的要求，并按新风格重新设计。',
+      ) +
         '<div class="end">' +
         btn('hide', '取消', 'soft') +
         btn('confirm:' + n, '更换风格', 'primary') +
@@ -2162,7 +2242,7 @@ async function pick(n, confirmed = false) {
     throw Error('本版首屏缺少两个独立的页面入口。请换一版，或换一批重新设计。')
   if (current.live && changed && t.selected !== null && t.children.length && !confirmed) {
     show(
-      modalTitle('更新页面入口', '更换本页后会按新入口重新探索它的下级页面。其他分支会保留。') +
+      modalTitle('更新页面入口', describeBranches(branchPlan(s, t, links))) +
         '<div class="end">' +
         btn('hide', '取消', 'soft') +
         btn('confirm:' + n, '确认更新', 'primary') +
@@ -2171,6 +2251,7 @@ async function pick(n, confirmed = false) {
     return
   }
   t.selected = n
+  t.selectedRevision = revision
   t.round = Math.floor(n / 3)
   t.mobileChoice = n % 3
   t.auto = false
@@ -2178,19 +2259,17 @@ async function pick(n, confirmed = false) {
   t.reason = ''
   if (changed) {
     cancelPrefetch()
-    s.summary = ''
+    invalidateChoice(s)
   }
   if (t.id === 'style') {
     if (changed) {
-      s.steps = { ...initialSteps(), style: t }
-      s.series = {}
+      resetPages(s)
       if (!current.live) setBranches(s, s.steps.first, stories[pid()])
     }
     await visit('first')
     return
   }
   if (changed && current.live) {
-    for (const p of pages(s)) if (ancestry(p).slice(0, -1).includes(t)) delete s.series[p.id]
     setBranches(s, t, links)
   }
   setActive(t.id)
@@ -2232,7 +2311,10 @@ function reviewChoices(message = '') {
     ? '保留已选的 ' + chosen.length + ' 个页面，用它们和基础风格决定其余 ' + pending.length + ' 个页面。'
     : '保留已选布局，按首屏统一控件和视觉，逐个核对按钮与页面去向。'
   show(
-    modalTitle(pending.length ? '剩下交给 AI' : '确认全景图', lead) +
+    modalTitle(
+      pending.length ? '剩下交给 AI' : '确认全景图',
+      (s.designChanged ? '当前画板为旧版，生成后才更新。' : '') + lead,
+    ) +
       `<div class="taste">${dots(v.v)}<b>${esc(caption(v))}</b><span>基础风格</span></div>
  ${s.summary ? '<p class="reason">' + esc(s.summary) + '</p>' : ''}<div class="branch-options choices">${body}</div>
  ${message ? '<p class="problem">' + esc(message) + '</p>' : ''}
@@ -2262,6 +2344,7 @@ async function autoSelect(online) {
     v = selectedAt(s.steps.style),
     manual = pages(s).filter((t) => selectedAt(t) && !t.auto)
   if (!v || !canSelect(s.steps.style, s.steps.style.selected)) throw Error('请先选择已通过复核的基础风格')
+  requireFreshChoices(s)
   const preference = [v, ...manual.map(selectedAt)]
   const previous = structuredClone(s.steps)
   const token = ++task
@@ -2289,6 +2372,7 @@ async function autoSelect(online) {
             preferences: preference.map(summarize),
             options,
             notes: s.notes
+              .filter((m) => Object.hasOwn(s.steps, m.stepId) && (!m.status || m.status === 'applied'))
               .map((m) => (m.text ? (m.stepName ? '[' + m.stepName + '] ' + m.text : m.text) : ''))
               .filter(Boolean),
           })
@@ -2309,6 +2393,7 @@ async function autoSelect(online) {
         if (t.selected !== null || !pending.includes(t) || !series(t).variants[c.index])
           throw Error('返回的选择与候选页面不符')
         t.selected = c.index
+        t.selectedRevision = originals(t).variants[c.index].id
         t.round = Math.floor(c.index / 3)
         t.mobileChoice = c.index % 3
         t.auto = online ? 'AI 推荐' : '试选'
@@ -2474,12 +2559,8 @@ function applyRoundProgress(streamObj, r) {
 async function applyChatNote(noteId, stepId) {
   const s = state()
   const note = ensureNoteIds(s).find((m) => m.id === noteId)
-  if (!note) return
-  const t = s.steps[stepId] || s.steps[note.stepId] || stepNow()
-  if (!note.stepId) {
-    note.stepId = t.id
-    note.stepName = t.name
-  }
+  const t = s.steps[stepId]
+  if (!note || !t || note.stepId !== t.id) return
   if (!network) {
     note.status = 'offline'
     scheduleSave()
@@ -2721,7 +2802,7 @@ async function generate(t, token = ++task, opts = {}) {
     }
   }
 }
-async function startRedraw(index) {
+async function startRedraw(index, confirmed = false) {
   const sessionId = connectionId
   if (network && !activeEngine) return scan(false)
   const owner = current,
@@ -2733,6 +2814,21 @@ async function startRedraw(index) {
   const rawList = originals(t)
   const origCard = rawList.variants[index]
   if (!origCard || !canSelect(t, index) || work.redraw || isStreamingHere(t)) return
+  if (!confirmed && t.selected === index && (style ? s.series.first?.variants.length : t.children.length)) {
+    show(
+      modalTitle(
+        '重画已选方案',
+        style
+          ? '重画通过后，将归档首屏及下级要求，重新设计所有页面。原画板保留。'
+          : '将保留未变的入口。变更或移除的分支及其下级需要重新设计，相关要求和附图会归档。原画板保留。',
+      ) +
+        '<div class="end">' +
+        btn('hide', '取消', 'soft') +
+        btn('confirm-redraw:' + index, '确认重画', 'primary') +
+        '</div>',
+    )
+    return
+  }
   await cancelPrefetch()
   if (connectionId !== sessionId || owner !== current || s.steps[t.id] !== t || work.redraw || work.stream)
     return
@@ -2804,11 +2900,21 @@ async function startRedraw(index) {
       checkedRound = round
     }
     if (!updatedCard) throw Error('未收到重画结果')
-    const uid = roundId + '-' + variantKey + '-' + Date.now()
-    fragments[uid] = updatedCard.htmlFragment
+    const uid = roundId + '-' + variantKey + '-' + crypto.randomUUID()
     const bucket = originals(t, owner)
     if (s.steps[t.id] !== t || bucket !== rawList || bucket.variants[index] !== origCard) return
     const oldItem = bucket.variants[index]
+    const selected = t.selected === index
+    const links =
+      selected && owner.live && !style
+        ? liveBranches(
+            t,
+            updatedCard,
+            ancestry(t, s).map((n) => n.name),
+          )
+        : null
+    if (first && links && links.length < 2) throw Error('新版首屏缺少两个独立入口，请重试')
+    fragments[uid] = updatedCard.htmlFragment
     bucket.variants[index] = {
       ...oldItem,
       id: uid,
@@ -2829,11 +2935,23 @@ async function startRedraw(index) {
       bucket.reviews[number] = checkedRound.reviews || []
     }
     s.themed?.clear()
+    let detail = ''
+    if (selected) {
+      t.selectedRevision = uid
+      t.auto = false
+      t.reason = ''
+      invalidateChoice(s)
+      if (style) {
+        resetPages(s)
+        if (!owner.live) setBranches(s, s.steps.first, stories[owner.id])
+        detail = '请重新设计首屏'
+      } else if (links) detail = describeBranches(setBranches(s, t, links))
+    }
     scheduleSave(projId)
-    if (owner === current) flash('方案 ' + letters[index % 3] + ' 已更新')
+    if (owner === current) flash('方案 ' + letters[index % 3] + ' 已更新' + (detail ? '。' + detail : ''))
   } finally {
     if (work.redraw === jobState) work.redraw = null
-    if (page === 'study' && pid() === projId && stepNow().id === t.id) study()
+    if (page === 'study' && current === owner) study()
   }
 }
 function schedulePrefetch() {
@@ -3341,6 +3459,25 @@ async function command(a) {
       hide()
       await generate(stepNow())
       break
+    case 'archive':
+      showArchive()
+      break
+    case 'import-note': {
+      const source = s.archivedNotes?.[+t]
+      if (!source) return
+      if (s.draft.trim() || s.img) return flash('请先处理本页草稿')
+      s.draft = source.text || ''
+      s.img = source.img || ''
+      s.fileName = ''
+      hide()
+      study()
+      scheduleSave()
+      break
+    }
+    case 'confirm-redraw':
+      hide()
+      await startRedraw(+t, true)
+      break
     case 'redraw':
       await startRedraw(+t)
       break
@@ -3712,6 +3849,7 @@ function restoreDesktop() {
       if (p.live) projects.unshift(p)
       else Object.assign(byId(p.id), p)
       states[p.id] = s
+      archiveOrphans(s)
       collection[p.id] = first
       if (s.pending) {
         const step = s.steps[s.pending.step]
@@ -3735,7 +3873,7 @@ function restoreDesktop() {
       const style = s.steps.style
       if (style.selected !== null && !eligibleStyle(p, first, Math.floor(style.selected / 3))) {
         style.selected = null
-        s.at = 'style'
+        visitStep(s, 'style')
         setTimeout(() => scheduleSave(p.id), 0)
       }
     } catch {

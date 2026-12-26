@@ -1,3 +1,5 @@
+import { popsHistory } from '../../shared/destinations'
+import { bindingIssue } from '../../shared/bindings'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { randomInt } from 'node:crypto'
 import { join } from 'node:path'
@@ -63,8 +65,7 @@ async function setup(page: Page, graph: Graph, primary: string) {
   for (const [i, n] of nodes.entries()) {
     const id = 'p' + (i + 1)
     const buttons = n.actions.map((a, j) => {
-      const dest =
-        a.kind !== 'inline-state' ? a.targetNodeId : /^返回「/.test(a.stateDesc) ? n.parentNodeId : null
+      const dest = popsHistory(a) ? n.parentNodeId : a.kind !== 'inline-state' ? a.targetNodeId : null
       return {
         id: buttonKey(i, j),
         label: a.label,
@@ -103,18 +104,19 @@ async function setup(page: Page, graph: Graph, primary: string) {
             ]
           }),
         )
-        const actions = Array.from(body.querySelectorAll('button[data-action]'), (b) =>
-          b.getAttribute('data-action'),
+        const actions = Array.from(body.querySelectorAll('button'), (b) =>
+          b.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) &&
+          b.offsetWidth &&
+          b.offsetHeight
+            ? b.getAttribute('data-action')
+            : null,
         )
         frame.remove()
         return { texts, parts, actions }
       },
       { n, id },
     )
-    check(
-      info.actions.length === buttons.length && n.actions.every((a) => info.actions.includes(a.actionId)),
-      n.title + ' 操作与控件不一致',
-    )
+    check(!bindingIssue(graph.nodes[i], info.actions), n.title + ' 操作与控件不一致')
     pages.push({ id, title: n.title, buttons, texts: info.texts, parts: info.parts })
   }
   await page.evaluate((nodes) => {
@@ -218,8 +220,7 @@ async function exercise(page: Page, graph: Graph, plan: Behavior, inspect: boole
     for (const [step, key] of test.clicks.entries()) {
       const n = graph.nodes[i]
       const a = n.actions.find((_, j) => buttonKey(i, j) === key)!
-      const to =
-        a.kind !== 'inline-state' ? a.targetNodeId : /^返回「/.test(a.stateDesc) ? n.parentNodeId : null
+      const to = popsHistory(a) ? n.parentNodeId : a.kind !== 'inline-state' ? a.targetNodeId : null
       // A correct destination can mask a stale summary on the page just
       // edited. Capture it before navigation replaces the inert frame.
       if (inspect && to && operated) {

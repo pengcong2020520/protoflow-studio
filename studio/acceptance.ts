@@ -1,3 +1,4 @@
+import { bindingIssue } from '../shared/bindings'
 import { grouping } from '../shared/grouping'
 import type { Graph, Visual } from '../shared/contracts'
 import { frameDoc } from '../shared/render'
@@ -70,6 +71,13 @@ export async function inspectTheme(graph: Graph, visual: Visual) {
         if (!frame.isConnected) document.body.append(frame)
       })
       if (!frame.contentDocument) throw Error('视觉检查未完成')
+      const controls = Array.from(frame.contentDocument.querySelectorAll('button'), (b) =>
+        b.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) && b.offsetWidth && b.offsetHeight
+          ? b.getAttribute('data-action')
+          : null,
+      )
+      const issue = bindingIssue(node, controls)
+      if (issue) throw Error('「' + node.title + '」' + issue)
       metrics.push(measureTheme(frame.contentDocument, visual))
     }
     const problems = themeIssues(metrics).flatMap((issues, i) =>
