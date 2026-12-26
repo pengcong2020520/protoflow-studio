@@ -7,7 +7,7 @@
 - `shared/contracts.ts` 定义数据类型，`npm run schemas` 生成 13 份 JSON Schema。启动时检查契约是否同步。模型的输出由 Ajv 校验。
 - `server/config/loader.ts` 装配 3 个角色（`architect-diverger`、`panorama-composer`、`quality-linter`）和 3 个 Skill（`diverge-3-layouts`、`mobile-ui-html-spec`、`cleverless-prototype-design`），计算内容摘要。重载失败保留原配置。
 - `server/harness/` 负责执行。agy 1.6.1 使用 `--print=` 和双向 stream-json，提示词通过 stdin 的 user 消息传入。CLI 在独立临时目录运行，仅复制所需图片，调用结束后清理。本机 CLI 连接不加载 Pi SDK；仅当用户填写 LLM API Key 连接自定义兼容 API 时，才按需懒加载 `@earendil-works/pi-ai` / `@earendil-works/pi-agent-core`，密钥仅驻留进程内存，Agent 不挂载文件工具。
-- 探索与校对任务通过 `server/index.ts` 提供 `/api/studio/*` 与 `/api/projects/*`（仅 `GET /`、`POST /`、`GET /:id`、`POST /:id/explore/generate`），`/api/system/*` 显式返回 `404`。对外仅发送运行阶段和产物，不展示模型内部推理。
+- [回环服务](../../server/index.ts)将连接、代选、校对与联动分配给 `/api/studio/*`。`/api/projects` 支持列表和新建，`/:id` 读取项目，`/:id/explore/generate` 按轮生成，`/:id/explore/redraw` 单卡重画，`/:id/jobs/:jobId/cancel` 停止指定任务。`/api/system/*` 显式返回 `404`。
 
 ## 桌面工作区
 
@@ -20,7 +20,9 @@ Electron 主进程使用当前用户数据目录下的 `workspace`。仅工作�
 
 ## 项目与任务
 
-项目以 `projects/<id>/project.json` 为准。`refs` 保存本地文件索引，`rules` 保存开关，`messages` 保存会话，`rounds` 保存探索候选。
+`projects/<id>/project.json` 保存原始任务与候选，`studio.json` 保存设计进度和项目级规则。`updatedAt` 随内容修改更新，打开记录单独保存。重试只读取对应消息的附图，旧版 `refs` 不会自动附加。[参考图处理](../../server/references.ts)在本机校验格式并去除元数据。
+
+控制项由 `shared/project.ts` 统一定义。生成、重画、代选、全景校对、联动及反馈修复使用项目开关。唯一入口和按钮完整性始终启用。更改开关不追溯修改既有候选。内置示例由 `studio/data.mjs` 和 `studio/habit.ts` 准备，无需连接即可试选和预览。
 
 `POST /api/projects` 接受 name、brief 和可选的 globalRules 字符串数组。brand 为 true 时从品牌说明或参考图提取统一风格。创建后通过 `GET /api/projects/:id` 轮询状态。任务状态为 queued、running、waiting、cancelled 或 error，单项目同一时间只允许一个写入任务。
 
@@ -41,10 +43,10 @@ Electron 主进程使用当前用户数据目录下的 `workspace`。仅工作�
 - 渲染后检查用色和实际元素几何位置，缺少位置记录时用 HTML 结构辅助比对。仅靠这些检查无法完成自由探索。工作流还会用离线 Chromium 渲染清洗后的 375 × 706 首屏，在沙箱中生成临时 PNG。每张图放三张本轮页面和最多六张历史页面，超过时分批覆盖。送审前逐格检查截图像素。若某格只有单一颜色，最多再截两次，仍为空白则中止本轮。审查只收到图片及待比对编号，图片不带方案名和规划说明。临时图片在任务结束或失败时清理。
 - 「规范体检」通过 `visual-review` 逐对返回排版相似、风格相似和可见依据。校验图片中随机生成的六位编号，以及每对编号是否有效、完整、唯一。校验失败可重新读图一次，仍不合格则本轮未完成。前三轮分别比对 3、12、21 对，自动重画仅复查变化的组合，保留未变且已通过的对照证据。手动重画重新对照当前历史，避免旧编号指向不同页面。
 - 两项判断中任一相似，工作流就选出覆盖所有冲突的最少本轮页面，数量相同优先保留靠前的方案。通过 `visual-replacement` 反馈冲突并重新生成对应页面及视觉信息，重新执行结构校验和截图审查。最多重画三轮，仍冲突时不允许选用或融合。比对结果保存在 `rounds[].reviews`。模型判断可能有遗漏，用户仍可放大检查。
-- 旧项目保留各自的方向记录。离线引擎只生成测试样例，在线规划器不会收到离线候选库。不同项目独立探索，不互传设计或业务资料。
+- 离线试选按样张的视觉特征匹配，无模型请求。`mock` 适配器只供测试使用。新项目独立探索，候选历史按项目隔离。
 - 候选引用由轮次 UUID、冒号和 A/B/C 组成。`visualFrom` 指定已通过检查的基础风格，`parentNodeId` 指定上级方案。`fresh` 启动新的自由探索。
 - `visuals` 随轮次保留。所有页面包括首屏都显式应用统一字体与控件规范。实测时优先移除低对比度嵌套面板，保留必要分隔、按钮、图形与选中状态。生成画板前在沙箱逐页比较实际字体、背景、文字、主按钮和分组。发现冲突时提示对应页面，保留原画板及手动修改。
 
 ## 全景与导出
 
-`shared/layout.ts` 提供画板共享坐标，`server/graph/graph.ts` 保留 `normalize()` 归一化校验。可用时以 Chromium 测量按钮中心，否则使用模型提供的比例。预览和独立导出 HTML 使用禁脚本、禁网络的沙箱 iframe，由 `studio/player.js` 与 `studio/behavior.ts` 驱动跨页状态联动。
+`shared/layout.ts` 提供画板共享坐标，`server/graph/graph.ts` 保留 `normalize()` 归一化校验。有模型生成的候选需通过专用无头渲染组件检查。画板根据实际文档中的按钮位置更新连线。预览和独立导出 HTML 使用禁脚本、禁网络的沙箱 iframe，由 `studio/player.js` 与 `studio/behavior.ts` 驱动跨页状态联动。

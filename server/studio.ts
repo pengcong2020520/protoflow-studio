@@ -1,4 +1,6 @@
 import { inSession } from './harness/session'
+import { projectRules } from '../shared/project'
+import { readRuleFlags } from './project-rules'
 import { Router, type RequestHandler } from 'express'
 import { demo } from '../shared/example'
 import { create, persist } from './graph/store'
@@ -58,12 +60,15 @@ studio.post('/interactions', async (req, res) => {
       String(req.body.brief || ''),
       req.body.inspect === true,
       revision ? { plan: validate('interactions', revision.plan), issue: revision.issue.trim() } : undefined,
+      readRuleFlags(req.body.rules),
     ),
   )
 })
 studio.post('/panorama', async (req, res) => {
   const graph = validate('panorama-graph', req.body.graph)
-  res.json(await reviewPanorama(graph, req.body.texts, req.body.inspect === true, req.body.rules))
+  res.json(
+    await reviewPanorama(graph, req.body.texts, req.body.inspect === true, readRuleFlags(req.body.rules)),
+  )
 })
 // Continue from the built-in habit example without touching its source.
 studio.post('/replay', (req, res) => {
@@ -94,7 +99,14 @@ studio.post('/decide', async (req, res) => {
     'architect-diverger',
     'studio-preferences',
     '只做审美偏好合并和选版。preferences 首项为用户亲自选定的基础风格，其后是亲自选定的页面，结合 notes 的明确偏好，归纳字体、留白、主色、层次、信息密度和布局倾向。对 options 的每一项仅返回一次原 page 编号与该项 candidates 最适合的数组下标 index（从 0 开始），不要改变已有选择或另创页面。summary 用一两句中文说明偏好，reason 为 24 字以内的具体选择理由。',
-    { preferences, options, notes },
+    {
+      preferences,
+      options,
+      notes,
+      rules: projectRules(readRuleFlags(req.body.rules))
+        .filter((r) => r.enabled)
+        .map((r) => r.label),
+    },
   )
   res.json(validateDecisions(options, result))
 })

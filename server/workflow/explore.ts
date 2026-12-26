@@ -17,6 +17,7 @@ import {
   type VisualReview,
   findCard,
   branch,
+  projectRules,
 } from '../../shared/project'
 import type { Direction, Variant, Visual } from '../../shared/contracts'
 import { persist } from '../graph/store'
@@ -108,6 +109,7 @@ export function explore(
   opts: {
     parent?: string
     prompt?: string
+    rules?: boolean[]
     userRequest?: string
     referenceImages?: ReferenceImage[]
     requireBranches?: boolean
@@ -162,6 +164,7 @@ export function explore(
     p,
     kind,
     async (call, step, signal) => {
+      p.rules = projectRules(opts.rules, p.rules)
       const pool = createBrowserPool()
       const refFiles = materializeRefs(referenceImages)
       const chatImages = prefetch ? [] : refFiles.files
@@ -500,6 +503,7 @@ export function redrawCard(
     roundId: string
     variantKey: Variant['variantKey']
     prompt?: string
+    rules?: boolean[]
     userRequest?: string
     referenceImages?: ReferenceImage[]
     requireBranches?: boolean
@@ -536,6 +540,7 @@ export function redrawCard(
     p,
     '单卡重画',
     async (call, step, signal) => {
+      p.rules = projectRules(opts.rules, p.rules)
       const pool = createBrowserPool()
       const refFiles = materializeRefs(referenceImages)
       const chatImages = refFiles.files

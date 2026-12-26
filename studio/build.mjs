@@ -1,4 +1,5 @@
 import { build } from 'esbuild'
+import { buildInfo } from '../scripts/build-info.ts'
 import { samples } from './data.mjs'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -38,6 +39,7 @@ const symbols = [...new Set(list)]
 // developer machine with a populated local preview manifest.
 const data = JSON.stringify({
   ...samples(),
+  buildInfo: buildInfo(),
   mode: desktop ? 'desktop' : 'local',
 }).replaceAll('<', '\\u003c')
 const compiled = await build({

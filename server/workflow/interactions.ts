@@ -1,4 +1,5 @@
 import { publicFailure, PublicFailure } from '../errors'
+import { projectRules } from '../../shared/project'
 import { popsHistory } from '../../shared/destinations'
 import { bindingIssue } from '../../shared/bindings'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
@@ -361,8 +362,9 @@ export async function interactions(
   brief: string,
   inspect = false,
   revision?: { plan: Behavior; issue: string },
+  enabled?: boolean[],
 ) {
-  await reviewPanorama(graph, [], false)
+  await reviewPanorama(graph, [], false, enabled)
   check(/^#[a-f\d]{6}$/i.test(primary), '主色无效')
   const browser = await launchRenderer()
   try {
@@ -389,6 +391,9 @@ export async function interactions(
         {
           pages,
           brief: brief.slice(0, 5000),
+          rules: projectRules(enabled)
+            .filter((r) => r.enabled)
+            .map((r) => r.label),
           revision: revision && { issue: revision.issue, plan: repair ? undefined : revision.plan },
           repair,
         },

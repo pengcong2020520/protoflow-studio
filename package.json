@@ -4,21 +4,24 @@
   "description": "ProtoFlow Studio 全景交互原型工作台",
   "author": "ProtoFlow Studio",
   "main": "desktop/main.cjs",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "type": "module",
   "engines": {
     "node": ">=24"
   },
   "scripts": {
-    "build": "tsc --noEmit && npm run build:desktop",
-    "test": "node --import tsx --test tests/*.test.ts",
+    "build": "tsc --noEmit && npm run check:scripts && npm run build:desktop",
+    "test": "node --import tsx --test --test-concurrency=2 tests/*.test.ts",
     "schemas": "node --import tsx scripts/schemas.ts",
     "studio": "node --import tsx studio/build.mjs && node --import tsx studio/launch.mjs",
     "build:desktop": "node --import tsx studio/build.mjs --desktop",
     "desktop": "npm run build:desktop && electron .",
     "setup:renderer": "playwright install --only-shell chromium",
     "prepackage:desktop": "node scripts/prepare-renderer.mjs",
-    "package:desktop": "npm run build:desktop && electron-builder --config desktop/builder.yml --publish never"
+    "package:desktop": "npm run build:desktop && electron-builder --config scripts/packaging.mjs --publish never",
+    "check:scripts": "tsc -p tsconfig.scripts.json",
+    "format:check": "prettier --check \"{shared,server,studio,desktop,scripts,tests}/**/*.{ts,js,cjs,mjs}\" \"tsconfig*.json\" \"studio/*.css\" \".github/workflows/*.yml\" desktop/builder.yml package.json",
+    "test:desktop": "node scripts/desktop-smoke.mjs && node --import tsx scripts/desktop-regression.mjs"
   },
   "dependencies": {
     "@earendil-works/pi-agent-core": "^1.10.0",
@@ -44,5 +47,10 @@
     "prettier": "^3.10.3",
     "tsx": "^4.23.16",
     "typescript": "^7.1.2"
+  },
+  "overrides": {
+    "minimatch@>=7 <11.0.8": "11.0.27",
+    "semver@~7.7.3": "7.8.6",
+    "tar@^7": "8.2.1"
   }
 }

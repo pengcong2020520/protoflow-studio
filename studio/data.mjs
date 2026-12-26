@@ -1,18 +1,22 @@
 // Bundle only the repository's built-in habit example.
 import { validate } from '../server/config/loader'
 import { clean } from '../server/graph/sanitize'
+import { samplePages } from './habit'
 import { demo } from '../shared/example'
 
 export function samples() {
   const fragments = {}
-  return { collection: { habit: pack('habit', habitDemo(), fragments) }, fragments }
+  const collection = { habit: pack('habit', habitDemo(), fragments) }
+  for (const { id, round } of samplePages()) collection[id] = pack(id, [round], fragments)
+  return { collection, fragments }
 }
 
 // The older offline sample had just one CTA. Give it two real destinations.
 function habitDemo() {
   const rounds = structuredClone(demo.rounds)
   for (const card of rounds[0].cards) {
-    const v = rounds[0].visuals[card.variantKey]
+    const v = rounds[0].visuals?.[card.variantKey]
+    if (!v) throw Error('示例缺少视觉规范')
     card.actions = ['习惯详情', '每周报告'].map((label, index) => ({
       actionId: index ? 'week' : 'record',
       label,
@@ -56,7 +60,7 @@ function pack(id, rounds, fragments) {
         id: ref,
         index,
         recipe: v.recipe,
-        ref: round.id + ':' + key,
+        ref: id === 'habit' ? round.id + ':' + key : undefined,
         title: v.title,
         key,
         v: round.visuals[key],

@@ -22,7 +22,7 @@ npm run desktop
 | Windows x64 测试包 | 在 Windows 上运行 `npm run package:desktop -- --win` | `.local/installers/ProtoFlow-Studio-Setup.exe` |
 | 测试已安装的应用 | `node scripts/desktop-smoke.mjs "<可执行文件路径>"` | 用独立配置和临时 CLI 检查启动、连接、退出恢复、断开和窗口关闭后的请求隔离 |
 
-Mac 测试传入应用内的 `Contents/MacOS/ProtoFlow Studio`，Windows 传入安装后的 `ProtoFlow Studio.exe`。桌面工作流在 PR 中对 Mac 通用应用和安装后的 Windows 应用分别运行启动与桌面回归测试。合入 `main`、打 `v*` 标签或手动触发后，Windows 测试包在 GitHub Actions 保留 2 天。
+Mac 测试传入应用内的 `Contents/MacOS/ProtoFlow Studio`，Windows 传入安装后的 `ProtoFlow Studio.exe`。每个 PR 和主线提交都会测试从 DMG 复制的应用和由 EXE 安装的应用。主线和手动运行的 Windows 测试包保留 2 天。开发版本带提交号，未提交的改动标为 `dirty`，源码压缩包标为 `source`。正式版另走[签名发布流程](../guides/releases.md)。
 
 ## 开发与校验
 
@@ -30,9 +30,12 @@ Mac 测试传入应用内的 `Contents/MacOS/ProtoFlow Studio`，Windows 传入�
 | --- | --- |
 | `npm ci` | 按锁文件安装依赖 |
 | `npm run studio` | 在 4517 端口启动桌面界面的浏览器预览版 |
-| `npm run build` | TypeScript 类型检查通过后构建桌面端产物到 `.local/desktop` |
+| `npm run format:check` | 检查源代码、样式、工作流和构建配置的格式 |
+| `npm run check:scripts` | 用 TypeScript 的 `checkJs` 校验桌面入口、工作台、播放器与脚本 |
+| `npm run build` | 严格校验 TypeScript，再检查 JS 脚本，构建桌面端到 `.local/desktop` |
 | `npm run build:desktop` | 打包 `ProtoFlow-Studio.html`、`backend.mjs` 与 `check-player.js` |
 | `npm run setup:renderer` | 下载锁文件对应的 Playwright 无头截图组件。桌面打包时会自动准备本平台需要的版本 |
 | `npm test` | 运行测试。未安装专用组件时部分截图测试会跳过，提交前请检查跳过数为零 |
-| `node --import tsx scripts/desktop-regression.mjs` | 构建后用临时用户目录、真实桌面窗口和回环测试服务回归跨项目保存与连接切换 |
+| `npm run test:desktop` | 构建后用临时用户目录、桌面窗口和回环测试服务回归离线示例、规则、保存、请求、连接切换、审查及分支跳转 |
+| `node --import tsx scripts/desktop-regression.mjs "<可执行文件路径>"` | 对已安装应用单独执行交互回归。使用与安装包同版本的源码 |
 | `npm run schemas` | 修改 `shared/contracts.ts` 后重新生成 `schemas/*.schema.json` |

@@ -154,7 +154,9 @@
   color: #4b5a56;
   font-weight: 500;
   flex: none;
-  transition: background 0.15s ease, color 0.15s ease;
+  transition:
+    background 0.15s ease,
+    color 0.15s ease;
 }
 .steps .step-branches button {
   height: 24px;
@@ -1311,20 +1313,27 @@ dialog.prototype-player::backdrop {
 }
 
 .home-engine {
-  display:flex;
-  align-items:center;
-  gap:14px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
 }
 .save-state {
   gap: 6px;
-  color:var(--second);
-  font-size:12px;
-  white-space:nowrap;
+  color: var(--second);
+  font-size: 12px;
+  white-space: nowrap;
 }
-.save-state.failed {color:#b02a20}
+.save-state.failed {
+  color: #b02a20;
+}
 @media (max-width: 1170px) {
-  .save-state:not(.failed) span { display: none; }
-  .save-state:not(.failed) { width: 32px; height: 32px; }
+  .save-state:not(.failed) span {
+    display: none;
+  }
+  .save-state:not(.failed) {
+    width: 32px;
+    height: 32px;
+  }
 }
 
 .stream-bar {
@@ -1361,8 +1370,15 @@ dialog.prototype-player::backdrop {
   animation: pf-pulse 1.3s ease-in-out infinite;
 }
 @keyframes pf-pulse {
-  0%, 100% { opacity: 1; transform: scale(1); }
-  50% { opacity: 0.4; transform: scale(0.8); }
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.4;
+    transform: scale(0.8);
+  }
 }
 .stop-inline {
   height: 26px;
@@ -1539,8 +1555,12 @@ dialog.prototype-player::backdrop {
   animation: pf-shimmer 1.5s linear infinite;
 }
 @keyframes pf-shimmer {
-  0% { transform: translateX(-100%); }
-  100% { transform: translateX(100%); }
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(100%);
+  }
 }
 .streamed-phone {
   cursor: default;
@@ -1588,7 +1608,10 @@ dialog.prototype-player::backdrop {
   border-radius: 6px;
   color: #7c8e88;
   opacity: 0;
-  transition: opacity 0.14s ease, background 0.14s ease, color 0.14s ease;
+  transition:
+    opacity 0.14s ease,
+    background 0.14s ease,
+    color 0.14s ease;
 }
 .note-item:hover .note-del,
 .note-item:focus-within .note-del {

@@ -1,6 +1,8 @@
 import { inputLimits } from '../shared/inputs'
 
-type Note = {
+export type Note = {
+  stepName?: string
+  at?: number
   id: string
   stepId?: string
   text?: string
