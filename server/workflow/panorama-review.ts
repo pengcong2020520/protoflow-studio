@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Graph, Output } from '../../shared/contracts'
-import { initialRules } from '../../shared/project'
+import { projectRules } from '../../shared/project'
 import { bindingIssue } from '../../shared/bindings'
 import { lint } from '../../shared/lint'
 import { check } from '../config/loader'
@@ -13,7 +13,7 @@ import { capture } from './review'
 
 type Review = Output<'panorama-review'>
 type Copy = { page: string; texts: string[] }
-export function checkedChanges(review: Review, code: string, editable: Copy[]) {
+export function checkedChanges(review: Review, code: string, editable: Copy[], noEmoji = true) {
   check(review.imageCode === code, '未读到全景图校验码，请确认当前引擎支持图片')
   const seen = new Set<string>()
   for (const item of review.changes) {
@@ -21,7 +21,9 @@ export function checkedChanges(review: Review, code: string, editable: Copy[]) {
     const src = editable.find((p) => p.page === item.page)?.texts[item.index]
     check(src && src === item.before && !seen.has(key), '校对内容与原页面不符，请重新检查')
     check(
-      item.after.trim() && !/[<>\p{Extended_Pictographic}\p{Regional_Indicator}]/u.test(item.after),
+      item.after.trim() &&
+        !/[<>]/u.test(item.after) &&
+        (!noEmoji || !/[\p{Extended_Pictographic}\p{Regional_Indicator}\u20e3]/u.test(item.after)),
       '校对仅支持纯文本',
     )
     seen.add(key)
@@ -78,10 +80,8 @@ export async function reviewPanorama(graph: Graph, texts: unknown, inspect: bool
     )
     reached.add(n.id)
   }
-  const [issue] = lint(
-    graph,
-    initialRules.map((r, j) => ({ ...r, enabled: enabled?.[j] !== false })),
-  )
+  const rules = projectRules(enabled)
+  const [issue] = lint(graph, rules)
   check(!issue, issue?.message)
   const changes: Review['changes'] = []
   if (!inspect || graph.nodes.length === 1) return { changes }
@@ -114,6 +114,7 @@ export async function reviewPanorama(graph: Graph, texts: unknown, inspect: bool
         file,
       )
       const data = {
+        rules: rules.filter((r) => r.enabled).map((r) => r.label),
         flow: pages.map(({ texts, ...page }) => page),
         reference: pages.filter((p) => !visible.includes(p) && group.some((n) => n.parent === p.page)),
         editable: editable.map((p) => ({
@@ -122,7 +123,14 @@ export async function reviewPanorama(graph: Graph, texts: unknown, inspect: bool
         })),
       }
       const review = await run('panorama-composer', 'panorama-review', instructions, data, [file])
-      changes.push(...checkedChanges(review, code, editable))
+      changes.push(
+        ...checkedChanges(
+          review,
+          code,
+          editable,
+          rules.some((r) => r.id === 'no-emoji' && r.enabled),
+        ),
+      )
     }
     return { changes }
   } finally {

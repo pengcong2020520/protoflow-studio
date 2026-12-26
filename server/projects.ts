@@ -1,3 +1,4 @@
+import { readRuleFlags } from './project-rules'
 import { Router, type RequestHandler } from 'express'
 import { randomUUID } from 'node:crypto'
 import { check } from './config/loader'
@@ -43,6 +44,7 @@ projects.post('/:id/explore/generate', async (req, res) => {
     explore(get(req.params.id), {
       parent: req.body.parentNodeId,
       prompt: req.body.prompt,
+      rules: readRuleFlags(req.body.rules),
       userRequest: optionalText(req.body.userRequest),
       referenceImages: await parseReferenceImages(req.body.referenceImages),
       visualFrom: req.body.visualFrom,
@@ -63,6 +65,7 @@ projects.post('/:id/explore/redraw', async (req, res) => {
       roundId,
       variantKey,
       prompt: typeof req.body.prompt === 'string' ? req.body.prompt : '',
+      rules: readRuleFlags(req.body.rules),
       userRequest: optionalText(req.body.userRequest),
       referenceImages: await parseReferenceImages(req.body.referenceImages),
       requireBranches: req.body.requireBranches === true,

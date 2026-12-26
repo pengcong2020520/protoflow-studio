@@ -3,77 +3,49 @@ on:
   pull_request:
   push:
     branches: [main]
-    tags: ['v*']
-    paths:
-      - desktop/**
-      - studio/**
-      - server/**
-      - shared/**
-      - agents/**
-      - skills/**
-      - schemas/**
-      - package*.json
-      - scripts/desktop-smoke.mjs
-      - scripts/desktop-regression.mjs
-      - scripts/prepare-renderer.mjs
-      - .github/workflows/desktop.yml
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: windows-desktop-${{ github.ref }}
+  group: desktop-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   installer:
     runs-on: windows-latest
-    timeout-minutes: 18
+    timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: npm run package:desktop -- --win
-      - name: Install for the current runner and verify the installed executable
-        shell: pwsh
-        run: |
-          $destination = Join-Path $env:RUNNER_TEMP 'ProtoFlow'
-          $installer = Resolve-Path '.local/installers/ProtoFlow-Studio-Setup.exe'
-          $result = Start-Process -FilePath $installer -ArgumentList '/S',"/D=$destination" -Wait -PassThru
-          if ($result.ExitCode -ne 0) { throw 'Installer failed' }
-          node scripts/desktop-smoke.mjs "$destination\ProtoFlow Studio.exe"
-          if ($LASTEXITCODE -ne 0) { throw 'Installed app did not pass' }
-          node --import tsx scripts/desktop-regression.mjs "$destination\ProtoFlow Studio.exe"
-          if ($LASTEXITCODE -ne 0) { throw 'Installed app regression failed' }
-          Get-FileHash $installer -Algorithm SHA256 | Format-List
-      - uses: actions/upload-artifact@v4
+      - run: npm run package:desktop -- --win nsis --x64
+      - name: Install and exercise the Windows setup package
+        run: ./scripts/test-windows.ps1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: github.event_name != 'pull_request'
         with:
-          name: ProtoFlow-Windows-x64
+          name: ProtoFlow-Windows-x64-dev
           path: .local/installers/ProtoFlow-Studio-Setup.exe
           if-no-files-found: error
           retention-days: 2
   mac-universal:
     runs-on: macos-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: npm run package:desktop -- --mac --dir --universal
-      - name: Verify both included renderers and open the packaged app
-        run: |
-          app='.local/installers/mac-universal/ProtoFlow Studio.app/Contents'
-          for arch in arm64 x64; do
-            binary="$app/Resources/runtime/renderers/$arch/chrome-headless-shell"
-            test -x "$binary"
-            lipo "$binary" -verify_arch "${arch/x64/x86_64}"
-          done
-          node scripts/desktop-smoke.mjs "$app/MacOS/ProtoFlow Studio"
-          node --import tsx scripts/desktop-regression.mjs "$app/MacOS/ProtoFlow Studio"
+      - run: npm run package:desktop -- --mac dmg --universal
+      - name: Mount DMG and test the installed universal app and both renderers
+        run: bash scripts/test-mac.sh

@@ -29,6 +29,7 @@ async function start() {
       .join(delimiter)
   }
   const { listening, desktopToken, unavailableProjects } = await import('../.local/desktop/backend.mjs')
+  if (!desktopToken) throw Error('桌面会话初始化失败')
   const origin = await listening
   const store = workspace(process.env.PROTOFLOW_DATA, unavailableProjects)
   // The session outlives the BrowserWindow. A request can still be dispatched
@@ -104,7 +105,7 @@ async function start() {
   })
   Menu.setApplicationMenu(
     Menu.buildFromTemplate([
-      ...(process.platform === 'darwin' ? [{ role: 'appMenu' }] : []),
+      ...(process.platform === 'darwin' ? [/** @type {const} */ ({ role: 'appMenu' })] : []),
       { role: 'editMenu' },
       { role: 'windowMenu' },
     ]),

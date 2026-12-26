@@ -15,7 +15,7 @@ import { assemble, reviewCopy, withChanges } from './panorama'
 import { layout } from '../shared/layout'
 import { inspectTheme, measureTheme, themeIssues } from './acceptance'
 import { lint } from '../shared/lint'
-import { initialRules, acceptedRound, passedReview } from '../shared/project'
+import { initialRules, projectRules, acceptedRound, passedReview } from '../shared/project'
 import {
   pages,
   nearest,
@@ -29,7 +29,7 @@ import {
   visitStep,
   matchStyle,
 } from './flow'
-const { collection, fragments, mode: runtime } = JSON.parse($('#data').textContent)
+const { collection, fragments, mode: runtime, buildInfo } = JSON.parse($('#data').textContent)
 let board,
   camera,
   panBehavior,
@@ -51,6 +51,7 @@ const saveBadge = () =>
 async function api(path, body) {
   if (!network) throw Error('离线文件无法连接引擎。请打开本机预览。')
   const session = connectionId
+  /** @type {Record<string,string>} */
   const headers = session ? { 'X-ProtoFlow-Connection': session } : {}
   const res = await fetch(
     '/api/' + path,
@@ -75,11 +76,11 @@ function frame(html, alt) {
 }
 const picture = (id, alt = '') => `<span class="screen">${frame(fragments[id] || '', alt)}</span>`
 const freshState = () => ({
-  notes: [],
+  notes: /** @type {import('./requests').Note[]} */ ([]),
   draft: '',
   file: '',
   img: '',
-  rules: [true, true, true],
+  rules: initialRules.map((r) => r.enabled),
   at: 'style',
   steps: initialSteps(),
   edits: {},
@@ -109,7 +110,8 @@ function originals(node, project = current) {
       }),
     })
   }
-  return collection[node.entry] || (s.series[node.id] = { variants: [], reviews: [] })
+  const example = !project.live && collection[node.entry]
+  return (s.series[node.id] = example ? structuredClone(example) : { variants: [], reviews: [] })
 }
 function series(node = stepNow()) {
   const raw = originals(node)
@@ -188,12 +190,12 @@ const tool = (a, img, label, c = '', size = 17, extra = '') =>
 const mark = `<svg class="mark" width="32" height="32" viewBox="0 0 34 34" fill="none" aria-hidden="true"><path d="M3 9.5C3 8 4 6.9 5.2 6.4L16.3 1.8c1-.4 2.3-.4 3.4.1l10.1 4.7c1.6.7 1.6 2.7.1 3.4l-10.7 4.7c-.9.4-2.1.4-3 0L3 9.5Z" fill="#33c8a4"/><path d="M3 9.2v18.5c0 1.1.7 2 1.7 2.4l5.2 2.3c.9.4 1.8-.2 1.8-1.1V20.1l4.8 2.1c1 .4 2.1.4 3.1 0l9.1-4c1.5-.7 2.3-1.9 2.3-3.5V8.5c0 .7-.5 1.2-1.1 1.5L19 14.7c-.9.4-1.9.4-2.8 0L3 9.2Z" fill="#087b65"/><path d="m3 9.2 8.7 3.5v7.4l-8.7-4Z" fill="#075745"/><path d="M15.4 26.7c-.8-.4-.8-1.4.1-1.7l7.2-3.1c.9-.4 1.8-.4 2.8 0l3.4 1.4c.9.4.9 1.4 0 1.8l-7.4 3.2c-.8.3-1.8.3-2.6-.1Z" fill="#29bf9c"/></svg>`
 const brand = `<span class="brand">${mark}<span>ProtoFlow <b>Studio</b></span></span>`
 const avatar = `<span class="avatar" aria-hidden="true"><svg viewBox="0 0 40 40"><path fill="#f3e8c2" d="M0 0H40V40H0z"/><circle cx="27" cy="12" r="6" fill="#ecaa62"/><path d="M-1 24Q7 11 19 20T41 18V40H-1Z" fill="#78af92"/><path d="M-1 26Q8 31 22 22T45 24V43H-1Z" fill="#1c7767"/><path fill="#093f3a" d="M0 28Q10 22 23 32T40 29V40H0Z"/></svg></span>`
+/** @type {import('./runtime').StudioProject[]} */
 const projects = [
   {
     id: 'habit',
     title: '日常 · 习惯打卡',
     symbol: 'Sunrise',
-    time: '昨天 16:20',
     star: false,
     desc: '为上班族设计一个习惯打卡 App，每天可以轻松记录，也能看到自己的进步。',
   },
@@ -216,8 +218,10 @@ function workFor(project = current) {
   if (!projectJobs.has(project)) projectJobs.set(project, { stream: null, redraw: null })
   return projectJobs.get(project)
 }
-let idleTimer = null,
-  pendingAfterConnect = null
+/** @type {ReturnType<typeof setTimeout>|undefined} */
+let idleTimer
+/** @type {{label:string;run:()=>Promise<void>}|null} */
+let pendingAfterConnect = null
 const lastStepError = {}
 function isStreamingHere(t = stepNow()) {
   const { stream } = workFor()
@@ -247,7 +251,7 @@ function canSelect(step, index) {
 }
 function stopIdleTimer() {
   clearTimeout(idleTimer)
-  idleTimer = null
+  idleTimer = undefined
 }
 function finishRequest(owner, currentJob) {
   const s = states[owner.id]
@@ -348,7 +352,7 @@ const pid = () => current.id,
   state = () => states[pid()],
   byId = (id) => projects.find((p) => p.id === id)
 const info = () => (page === 'home' ? prefs : state())
-const meta = (p) => collection[p.id].variants.length + ' 种视觉风格'
+const meta = (p) => (p.live ? '' : '内置示例 · ') + collection[p.id].variants.length + ' 种视觉风格'
 const cmd = () => i('Command', 13) + 'K'
 function flash(text) {
   let bar = $('.flash')
@@ -405,7 +409,7 @@ function panel() {
    .sort((a, b) => (b.last || 0) - (a.last || 0))
    .map((p) => btn('open:' + p.id, iconProject(p) + '<span >' + esc(p.title) + '</span>', 'nav-item mini'))
    .join('')}</div>
- <div class="sidefoot">${btn('engine', i('Settings2') + '引擎设置 <span class="online-dot"></span>', 'nav-item')}${btn('guide', i('CircleHelp') + '使用指南', 'nav-item')}</div><div class="user">${avatar}<div><b>本机用户</b><small>个人空间</small></div>${tool('account', 'ChevronsUpDown', '个人空间信息')}</div></aside>`
+ <div class="sidefoot">${btn('engine', i('Settings2') + '引擎设置 <span class="online-dot"></span>', 'nav-item')}${btn('guide', i('CircleHelp') + '使用指南', 'nav-item')}</div><div class="user">${avatar}<div><b>本机工作区</b><small>${esc(buildInfo.display)}</small></div>${tool('account', 'ChevronsUpDown', '本机工作区信息')}</div></aside>`
 }
 function composer() {
   return `<div class="new-project"><div class="copyzone"><h1>今天想设计什么？</h1>
@@ -432,6 +436,24 @@ function cover(p) {
     )
   return `<div class="cover habitcover"><div class="slab hab1">${picture('habit2')}</div><div class="slab hab2">${picture('habit1')}</div><div class="slab hab3">${picture('habit0')}</div></div>`
 }
+const editFormatter = new Intl.DateTimeFormat('zh-CN', {
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+})
+function editLabel(p) {
+  return Number.isSafeInteger(p.updatedAt) && p.updatedAt > 0 && p.updatedAt <= 8640000000000000
+    ? editFormatter.format(p.updatedAt)
+    : p.live
+      ? '暂无编辑时间'
+      : '可离线试选'
+}
+function markEdited(p = current) {
+  p.updatedAt = Date.now()
+  scheduleSave(p.id)
+}
 function drawCards() {
   let list = projects.filter(
     (p) =>
@@ -439,7 +461,9 @@ function drawCards() {
       (prefs.filter !== 'star' || p.star) &&
       p.title.toLowerCase().includes(prefs.search.trim().toLowerCase()),
   )
-  if (prefs.sort) list = list.sort((a, b) => a.title.localeCompare(b.title, 'zh-CN'))
+  list.sort((a, b) =>
+    prefs.sort ? a.title.localeCompare(b.title, 'zh-CN') : (b.updatedAt || 0) - (a.updatedAt || 0),
+  )
 
   const contents = list
     .map(
@@ -447,7 +471,7 @@ function drawCards() {
         p,
       ) => `<article class="project-card"><button data-act="${p.trash ? 'restore' : 'open'}:${p.id}" class="project-link" aria-label="${p.trash ? '恢复' : '打开'} ${esc(p.title)}">
    ${cover(p)}
-   <span class="p-info"><b>${esc(p.title)}</b><span>${p.trash ? '在回收站中' : meta(p) + '<span class="dotsep">·</span>' + p.time}</span></span></button>
+   <span class="p-info"><b>${esc(p.title)}</b><span>${p.trash ? '在回收站中' : meta(p) + '<span class="dotsep">·</span>' + editLabel(p)}</span></span></button>
    <div class="p-actions">${p.trash ? btn('restore:' + p.id, '恢复', 'soft') : tool('fav:' + p.id, 'Star', p.star ? '取消收藏' : '收藏', p.star ? 'starred' : '', 16, 'aria-pressed="' + p.star + '"') + tool('manage:' + p.id, 'Ellipsis', '项目操作', '', 19)}</div></article>`,
     )
     .join('')
@@ -493,13 +517,13 @@ function topbar(isBoard = false) {
     )
   const s = state()
   return `<div class="topbar"><div class="top-left">
- ${btn('home', brand, 'home-link', 'title="返回项目空间" aria-label="返回项目空间"')}<span class="sep"></span>${btn('projects', iconProject(current) + '<span>' + esc(current.title) + '</span>' + i('ChevronDown', 14), 'soft pname', 'aria-label="切换项目"')}
+ ${btn('home', brand, 'home-link', 'title="返回项目空间" aria-label="返回项目空间"')}<span class="sep"></span>${btn('projects', iconProject(current) + '<span>' + (current.live ? '' : '示例 · ') + esc(current.title) + '</span>' + i('ChevronDown', 14), 'soft pname', 'aria-label="切换项目"')}
  </div><div class="tabs">${tab('方案探索', 'study', 'PanelsTopLeft')}${tab('全景画板', 'board', 'Workflow')}</div>
  <div class="top-right">${saveBadge()}${engineBtn()}
  ${isBoard ? btn('checks', i('CircleCheck', 16) + '规范检查', 'soft engine') + btn('play', i('Play', 15) + '<span>交互预览</span>', 'outline play-tour', 'aria-label="交互预览"') + btn('export', i('Download', 16) + '导出', 'primary') : btn('createboard', i('Workflow', 16) + '生成全景图', 'primary full-action', s.steps.first.selected === null ? 'disabled title="选好首屏后生成全景图"' : '') + btn('gallery', i('GalleryHorizontalEnd', 16) + '全部方案', 'soft mobile-gallery')}</div>
  </div>`
 }
-const rules = ['禁止表情符号', '严格唯一入口', '零孤立按钮']
+const rules = initialRules.map((r) => r.label)
 function stageNav() {
   const s = state(),
     seen = new Set()
@@ -697,7 +721,7 @@ function discussion() {
    })
    .join('')}</div></div>
  <div class="compose-mini">
- ${btn('rules', i('ShieldCheck', 16) + '全局规则<span class="rule-count">' + s.rules.filter(Boolean).length + '</span><span class="grow"></span>' + i('Settings2', 15), 'soft rules')}
+ ${btn('rules', i('ShieldCheck', 16) + '项目规则<span class="rule-count">' + s.rules.filter(Boolean).length + '</span><span class="grow"></span>' + i('Settings2', 15), 'soft rules')}
  <div class="small-prompt" data-drop><textarea id="note" aria-label="补充需求" placeholder="告诉 AI 怎么改「${esc(t.name)}」（布局、控件、交互），发送即重画本页…" maxlength="${inputLimits.note}">${esc(s.draft)}</textarea><div class="file-preview"></div><div class="promptbar">${tool('attach', 'Paperclip', '添加参考图')}<span class="send-hint">Enter 发送并重画</span><span class="grow"></span>${tool('send', 'ArrowUp', '发送并按此要求重画「' + esc(t.name) + '」', 'send', 18, s.draft.trim() || s.img ? '' : 'disabled')}</div></div>
  </div></div>`
 }
@@ -726,7 +750,7 @@ function studyCard(c) {
   }
   const eligible = canSelect(t, c.index)
   return `<article class="variant ${(t.mobileChoice || 0) === j ? 'phone-visible ' : ''}${on ? 'picked' : ''}">
-  <div class="v-name"><span class="varnum">${letters[j]}</span><h3 title="${esc(c.title)}">${esc(t.id === 'style' ? caption(c) : c.title)}</h3><span class="grow"></span>${network && eligible ? tool('redraw:' + c.index, 'RefreshCw', '只换 ' + letters[j] + ' 版', 'redraw-btn', 15, workFor().redraw || isStreamingHere(t) ? 'disabled' : '') : ''}${tool('enlarge:' + c.index, 'Maximize2', '放大' + letters[j] + '版', '', 16)}</div>
+  <div class="v-name"><span class="varnum">${letters[j]}</span><h3 title="${esc(c.title)}">${esc(t.id === 'style' ? caption(c) : c.title)}</h3><span class="grow"></span>${network && eligible && c.ref ? tool('redraw:' + c.index, 'RefreshCw', '只换 ' + letters[j] + ' 版', 'redraw-btn', 15, workFor().redraw || isStreamingHere(t) ? 'disabled' : '') : ''}${tool('enlarge:' + c.index, 'Maximize2', '放大' + letters[j] + '版', '', 16)}</div>
   ${btn('palette:' + c.index, dots(v) + '<span>' + (t.id === 'first' ? esc(caption(c)) : { serif: '衬线标题', sans: '无衬线', mono: '等宽数字', rounded: '圆体标题' }[v.display] + ' · ' + { square: '直角', small: '小圆角', large: '大圆角', pill: '胶囊' }[v.corners]) + '</span>' + i('ChevronRight', 12), 'colors', 'aria-label="查看' + letters[j] + '版视觉规范"')}
   ${btn('enlarge:' + c.index, picture(c.id, c.title), 'mini-phone', 'aria-label="查看' + letters[j] + '版 ' + esc(c.title) + '"')}
   <div class="v-actions">${btn('pick:' + c.index, (on ? i('Check', 16) + '已选用，继续' : actionLabel(t)) + i('ArrowRight', 15), on ? 'primary choose' : 'outline choose', eligible && !workFor().redraw ? '' : 'disabled')}</div>
@@ -855,7 +879,8 @@ function study() {
     s.steps.style.selected !== null
       ? btn(
           'delegate',
-          i(missing.length ? 'Sparkles' : 'ListTree', 15) + (missing.length ? '剩下交给 AI' : '查看全部选择'),
+          i(missing.length ? 'Sparkles' : 'ListTree', 15) +
+            (missing.length ? delegateLabel() : '查看全部选择'),
           'outline delegate',
         )
       : ''
@@ -907,11 +932,12 @@ function locate() {
   hand = false
   navOpen = false
   const [id, view] = location.hash.slice(1).split('/')
-  if (id === 'home' || !byId(id) || byId(id).trash) {
+  const next = byId(id)
+  if (id === 'home' || !next || next.trash) {
     home()
     return
   }
-  current = byId(id)
+  current = next
   scheduleSave()
   if (view === 'board' && activeGraph()) {
     activeLane = state().viewport?.lane || 0
@@ -1087,7 +1113,8 @@ async function compose() {
     const old = activeGraph()?.nodes.find(
       (n) =>
         n.id === id &&
-        n.parentNodeId === (step.id === 'first' ? null : 'frame-' + selectedAt(s.steps[step.parent]).id),
+        n.parentNodeId ===
+          (!step.parent || step.id === 'first' ? null : 'frame-' + selectedAt(s.steps[step.parent]).id),
     )
     const actions = c.actions.map((a) => {
       const edited = old?.actions.find((prev) => prev.actionId === a.actionId)
@@ -1110,17 +1137,17 @@ async function compose() {
     selections,
     (activeGraph()?.version || 0) + 1,
     !current.live,
-    initialRules.map((r, j) => ({ ...r, enabled: s.rules[j] })),
+    projectRules(s.rules),
   )
   const draft = {
     graph,
     visual,
     state: s,
     reviewed: false,
-    changes: [],
+    changes: /** @type {import('../shared/contracts').Output<'panorama-review'>['changes']} */ ([]),
     interactive: network && $('#link-actions')?.checked,
   }
-  if (!network) return finishBoard(draft)
+  if (!network || (!current.live && !activeEngine)) return finishBoard(draft)
   const token = ++task
   progress(
     inspect ? '正在校对全景原型' : '正在构建全景原型',
@@ -1189,6 +1216,7 @@ async function finishBoard(draft, changes = []) {
       interaction = await api('studio/interactions', {
         graph,
         primary: draft.visual.primary,
+        rules: s.rules,
         brief: current.desc,
         inspect: draft.reviewed,
       })
@@ -1208,7 +1236,7 @@ async function finishBoard(draft, changes = []) {
   activeLane = 0
   pendingBoard = null
   route(pid() + '/board')
-  scheduleSave()
+  markEdited()
 }
 
 function snapshot(reason) {
@@ -1242,6 +1270,7 @@ function restore(index) {
   activeNode = ''
   activeLane = 0
   drawBoard()
+  markEdited()
   flash('已还原，原画板也已保留')
 }
 function versions() {
@@ -1385,7 +1414,7 @@ function checkGraph() {
       ...graph,
       nodes: graph.nodes.map((n) => ({ ...n, htmlFragment: frameHtml(n) })),
     },
-    initialRules.map((r, j) => ({ ...r, enabled: state().rules[j] })),
+    projectRules(state().rules),
   )
   const reachable = new Set([graph.nodes[0].id])
   for (const _ of graph.nodes)
@@ -1479,6 +1508,7 @@ async function repairFlow() {
     const interaction = await api('studio/interactions', {
       graph: { ...graph, nodes: graph.nodes.map((n) => ({ ...n, htmlFragment: frameHtml(n) })) },
       primary: record.visual.primary,
+      rules: s.rules,
       brief: current.desc,
       inspect: record.interaction.inspected,
       revision: { plan: record.interaction.plan, issue },
@@ -1494,6 +1524,7 @@ async function repairFlow() {
       if (n) el.srcdoc = frameDoc(frameHtml(n))
     }
     checkGraph()
+    markEdited()
     flash('联动已修复并复测，可打开交互预览')
   } catch (err) {
     if (!currentRequest()) return
@@ -1539,7 +1570,7 @@ function exportBoard() {
   )
   const css = doc.createElement('style')
   css.textContent =
-    document.querySelector('style').textContent +
+    (document.querySelector('style')?.textContent || '') +
     'body{overflow:auto;background:#f5f7f6}.lock{display:none}.paper{margin:0 auto}.node:hover:after{content:"交互预览"}'
   doc.head.append(css)
   const paper = $('.paper').cloneNode(true)
@@ -1870,6 +1901,7 @@ function mountInspector(b, doc, surface, locked, draft) {
       measureActions(id, doc)
       // Keep the entire document inert, including generated icon paths.
       s.edits[id] = doc.body.innerHTML
+      markEdited()
       if ([...dynamicText].some(([text, original]) => text.data !== original))
         s.consistency = { ...s.consistency, stale: true }
       const node = $$('.node').find((n) => n.dataset.node === id)
@@ -1923,6 +1955,7 @@ function mountInspector(b, doc, surface, locked, draft) {
 }
 
 const recentErrors = {}
+/** @type {{id:string;started:number}|null} */
 let verifying = null
 const names = {
   'agy-cli': 'agy CLI',
@@ -2131,7 +2164,7 @@ function browse(t = stepNow()) {
         '每个入口有三版方案。选过的页面可以随时回来调整。',
       ) +
         `<div class="branch-options">${optionsPanel(t)}</div>
-   <div class="end">${btn('hide', '留在本页', 'soft')}${btn('delegate', i('Sparkles', 16) + (pending ? '剩下交给 AI' : '查看全部选择'), 'primary')}</div>`,
+   <div class="end">${btn('hide', '留在本页', 'soft')}${btn('delegate', i('Sparkles', 16) + (pending ? delegateLabel() : '查看全部选择'), 'primary')}</div>`,
     )
   } else {
     const up = s.steps[t.parent]
@@ -2151,7 +2184,7 @@ function browse(t = stepNow()) {
                 '<span><b>继续设计「' +
                 esc(pending.name) +
                 '」</b><small>来自' +
-                esc(s.steps[pending.parent].name) +
+                esc(s.steps[pending.parent || 'style'].name) +
                 '</small></span>' +
                 i('ArrowRight', 16),
               'branch-link',
@@ -2160,7 +2193,7 @@ function browse(t = stepNow()) {
           : '') +
         '<div class="end">' +
         btn('visit:' + up.id, i('ArrowLeft', 16) + '返回上一级', 'outline') +
-        btn('delegate', pending ? '剩下交给 AI' : '查看全部选择', 'primary') +
+        btn('delegate', pending ? delegateLabel() : '查看全部选择', 'primary') +
         '</div>',
     )
   }
@@ -2265,7 +2298,7 @@ async function pick(n, confirmed = false) {
   t.round = Math.floor(n / 3)
   t.mobileChoice = n % 3
   t.auto = false
-  scheduleSave()
+  markEdited()
   t.reason = ''
   if (changed) {
     cancelPrefetch()
@@ -2285,7 +2318,9 @@ async function pick(n, confirmed = false) {
   setActive(t.id)
   browse(t)
 }
+const delegateLabel = () => (current.live || activeEngine ? '剩下交给 AI' : '离线试选其余页面')
 function reviewChoices(message = '') {
+  const online = network && (current.live || activeEngine)
   const s = state(),
     all = pages(s),
     pending = all.filter((t) => !selectedAt(t)),
@@ -2322,7 +2357,7 @@ function reviewChoices(message = '') {
     : '保留已选布局，按首屏统一控件和视觉，逐个核对按钮与页面去向。'
   show(
     modalTitle(
-      pending.length ? '剩下交给 AI' : '确认全景图',
+      pending.length ? delegateLabel() : '确认全景图',
       (s.designChanged ? '当前画板为旧版，生成后才更新。' : '') + lead,
     ) +
       `<div class="taste">${dots(v.v)}<b>${esc(caption(v))}</b><span>基础风格</span></div>
@@ -2331,11 +2366,11 @@ function reviewChoices(message = '') {
  ${
    pending.length
      ? '<p class="muted">' +
-       (network
+       (online
          ? 'AI 会使用当前引擎分析选择和候选设计。未生成的页面会先生成三版。'
          : '离线预览按已选色彩、字体和形状的接近程度试选。') +
        '</p>'
-     : network
+     : online
        ? '<label class="inspect-copy"><input type="checkbox" id="inspect-copy" checked><span>用 ' +
          esc(prefs.engine) +
          ' 看图校对跨页内容<small>发送所选页面截图和文字，修改建议由你确认。</small></span></label>' +
@@ -2344,8 +2379,8 @@ function reviewChoices(message = '') {
          '</small></span></label>'
        : '<p class="muted">离线模式只统一样式并检查跳转，不调用 AI 校对内容。</p>'
  }
- <div class="end">${pending.length && network && !current.live ? btn('offline', '离线试选', 'soft') : ''}${btn('hide', '返回', 'soft')}
- ${pending.length ? btn(network ? 'auto' : 'offline', i('Sparkles', 16) + (network ? 'AI 自动选择' : '按偏好试选'), 'primary') : btn('compose', i('Workflow', 16) + '生成全景图', 'primary')}</div>`,
+ <div class="end">${pending.length && online && !current.live ? btn('offline', '离线试选', 'soft') : ''}${btn('hide', '返回', 'soft')}
+ ${pending.length ? btn(online ? 'auto' : 'offline', i('Sparkles', 16) + (online ? 'AI 自动选择' : '离线试选'), 'primary') : btn('compose', i('Workflow', 16) + '生成全景图', 'primary')}</div>`,
     'decision-modal',
   )
 }
@@ -2380,6 +2415,7 @@ async function autoSelect(online) {
       const result = online
         ? await api('studio/decide', {
             preferences: preference.map(summarize),
+            rules: s.rules,
             options,
             notes: s.notes
               .filter((m) => Object.hasOwn(s.steps, m.stepId) && m.status === 'applied')
@@ -2420,6 +2456,7 @@ async function autoSelect(online) {
       }
       s.summary = result.summary
     }
+    markEdited()
     study()
     reviewChoices()
   } catch (err) {
@@ -2708,6 +2745,7 @@ async function generate(t, token = ++task, opts = {}) {
       prefetch,
       prompt,
       userRequest,
+      rules: s.rules,
       referenceImages,
     })
     jobId = start.id
@@ -2782,7 +2820,8 @@ async function generate(t, token = ++task, opts = {}) {
         delete linkedNote.error
       }
     }
-    scheduleSave(projId)
+    if (wasPrefetch) scheduleSave(projId)
+    else markEdited(owner)
     if (blocking) {
       if (modal.open) modal.classList.remove('working')
       hide()
@@ -2878,6 +2917,7 @@ async function startRedraw(index, confirmed = false) {
       variantKey,
       prompt: userRequest,
       userRequest,
+      rules: s.rules,
       referenceImages,
       requireBranches: first,
       requiredPages: style ? undefined : requiredPages,
@@ -2965,7 +3005,7 @@ async function startRedraw(index, confirmed = false) {
         detail = '请重新设计首屏'
       } else if (links) detail = describeBranches(setBranches(s, t, links))
     }
-    scheduleSave(projId)
+    markEdited(owner)
     if (owner === current) flash('方案 ' + letters[index % 3] + ' 已更新' + (detail ? '。' + detail : ''))
   } finally {
     if (work.redraw === jobState) work.redraw = null
@@ -3060,7 +3100,7 @@ async function liveStart() {
   let n = Date.now()
   while (byId('live' + n)) n++
   const id = 'live' + n
-  const p = { id, title, source, time: '刚刚', symbol: 'FolderClosed', live: true, brand, desc }
+  const p = { id, title, source, updatedAt: Date.now(), symbol: 'FolderClosed', live: true, brand, desc }
   projects.unshift(p)
   const s = (states[id] = freshState())
   collection[id] = { variants: [], reviews: [] }
@@ -3191,9 +3231,9 @@ function start() {
 function rulesPanel() {
   const s = state()
   show(
-    modalTitle('全局规则', '勾选项仅用于本次预览。') +
+    modalTitle('项目规则', '用于后续生成、重画与全景检查。入口和按钮完整性始终检查。') +
       '<div id="design-status"></div>' +
-      `<div class="checks">${rules.map((t, j) => `<label><span>${t}</span><input type="checkbox" ${s.rules[j] ? 'checked' : ''}></label>`).join('')}</div><div class="end">${btn('hide', '取消', 'soft')}${btn('applyrules', '应用规则', 'primary')}</div>`,
+      `<div class="checks">${rules.map((t, j) => `<label><span>${t}</span><input type="checkbox" ${initialRules[j].id !== 'no-emoji' ? 'disabled' : ''} ${s.rules[j] ? 'checked' : ''}></label>`).join('')}</div><div class="end">${btn('hide', '取消', 'soft')}${btn('applyrules', '应用规则', 'primary')}</div>`,
   )
   const status = $('#design-status')
   if (network) {
@@ -3225,6 +3265,7 @@ function subnav() {
   root.classList.remove('side-active')
   $('#side')?.classList.remove('open')
 }
+/** @param {number|null} [desired] */
 function changeRound(n, desired = null) {
   const s = stepNow()
   s.round = n
@@ -3248,7 +3289,12 @@ async function command(a) {
   const [x, t] = a.split(/:(.*)/s),
     s = state(),
     p = byId(t)
-  if (network && !activeEngine && ['live', 'auto', 'more', 'redraw', 'compose', 'repair-flow'].includes(x)) {
+  if (
+    network &&
+    !activeEngine &&
+    !(x === 'compose' && !current.live) &&
+    ['live', 'auto', 'more', 'redraw', 'compose', 'repair-flow'].includes(x)
+  ) {
     const labelMap = {
       live: '从新需求生成三种风格',
       auto: 'AI 自动选择剩余页面',
@@ -3283,6 +3329,7 @@ async function command(a) {
     case 'demo':
     case 'resume':
       if (!p) return
+      if (p.trash) return flash('请先从回收站恢复项目')
       if (x === 'open') p.last = Date.now()
       if (p.live && !collection[t].variants.length && !states[t].notes.length) {
         if (workFor(p).stream) return route(p.id)
@@ -3310,19 +3357,22 @@ async function command(a) {
       )
       break
     case 'fav':
+      if (!p) return
       p.star = !p.star
       scheduleSave(p.id)
       drawCards()
       flash(p.star ? '已加入我的收藏' : '已取消收藏')
       break
     case 'manage':
+      if (!p) return
       rows(p.title, [
         ['resume:' + p.id, '探索视觉和页面', collection[p.id].variants.length + ' 版', 'PanelsTopLeft'],
-        ['trash:' + p.id, '移到回收站', '可在本次预览中恢复', 'Trash2'],
+        ['trash:' + p.id, '移到回收站', '可从回收站恢复', 'Trash2'],
       ])
       break
     case 'trash':
     case 'restore':
+      if (!p) return
       p.trash = x === 'trash'
       scheduleSave(p.id)
       hide()
@@ -3345,7 +3395,7 @@ async function command(a) {
       break
     case 'sort':
       rows('排序方式', [
-        ['order:0', '最近编辑', '按示例中的编辑时间排列', 'Clock3', !prefs.sort],
+        ['order:0', '最近编辑', '按项目的实际修改时间排列', 'Clock3', !prefs.sort],
         ['order:1', '按名称', '按项目名称排序', 'ArrowDownUp', !!prefs.sort],
       ])
       break
@@ -3355,6 +3405,7 @@ async function command(a) {
       home()
       break
     case 'fill':
+      if (!p) return
       prefs.draft = p.desc
       $('#idea').value = p.desc
       $('#idea').focus()
@@ -3417,10 +3468,16 @@ async function command(a) {
       break
     case 'account':
       sheet(
-        '个人空间',
+        '本机工作区',
         '<div class="account">' +
           avatar +
-          '<b>个人空间</b></div><p class="text">示例中的选择和画板修改保留在当前窗口。关闭前可从画板导出 HTML。</p>',
+          '<b id="build-version">ProtoFlow Studio ' +
+          esc(buildInfo.display) +
+          '</b></div><p class="text">' +
+          (desktop
+            ? '项目、画板和预览进度保存在这台设备上。无需账号，没有云端同步。'
+            : '本地预览仅在当前窗口保留编辑进度。关闭前可从画板导出 HTML。') +
+          '</p>',
       )
       break
     case 'guide':
@@ -3428,9 +3485,9 @@ async function command(a) {
         '体验 ProtoFlow Studio',
         [
           [
-            'demo:' + projects[0].id,
-            '比较视觉方向',
-            '比较三种首屏，再选定视觉基调。',
+            'demo:habit',
+            '体验内置打卡示例',
+            '先选风格，再设计首屏，离线试选下级页面。',
             'GalleryHorizontalEnd',
           ],
           ['engine', '连接引擎', '使用这台电脑上的 Agent 或自定义 API', 'Monitor'],
@@ -3471,7 +3528,8 @@ async function command(a) {
       imageReads.delete(info())
       Object.assign(info(), { img: '', fileName: '' })
       showAttachment()
-      scheduleSave()
+      if (info() !== prefs) markEdited()
+      else scheduleSave()
       break
     case 'collapse':
       if (innerWidth <= 1000) {
@@ -3523,7 +3581,7 @@ async function command(a) {
       s.fileName = ''
       hide()
       study()
-      scheduleSave()
+      markEdited()
       break
     }
     case 'confirm-redraw':
@@ -3645,10 +3703,15 @@ async function command(a) {
       rulesPanel()
       break
     case 'applyrules':
-      s.rules = $$('.checks input', modal).map((c) => c.checked)
+      const flags = projectRules($$('.checks input', modal).map((c) => c.checked)).map((r) => r.enabled)
+      if (flags.some((v, i) => v !== s.rules[i])) {
+        cancelPrefetch()
+        s.rules = flags
+        markEdited()
+      }
       hide()
       $('.rule-count').textContent = s.rules.filter(Boolean).length
-      flash('已更新本次预览的规则')
+      flash('已应用项目规则')
       break
     case 'send':
       if (pendingImage()) return
@@ -3668,7 +3731,7 @@ async function command(a) {
         s.img = ''
         s.fileName = ''
         cancelPrefetch()
-        scheduleSave()
+        markEdited()
         await applyChatNote(note.id, target.id)
         $('#note')?.focus()
       }
@@ -3681,7 +3744,7 @@ async function command(a) {
       if (s !== state()) return
       s.notes = ensureNoteIds(s).filter((m) => m.id !== t)
       cancelPrefetch()
-      scheduleSave()
+      markEdited()
       study()
       flash('已移除该条要求')
       break
@@ -3716,7 +3779,9 @@ async function command(a) {
       if (locks.has(t)) locks.delete(t)
       else locks.add(t)
       s.locked = Array.from(locks)
-      document.getElementById(t).innerHTML = laneHeading(board.lanes[lanePos(t)])
+      markEdited()
+      const element = document.getElementById(t)
+      if (element) element.innerHTML = laneHeading(board.lanes[lanePos(t)])
       $('.outline-tree').innerHTML = tree()
       flash(locks.has(t) ? '已锁定本条链路，不能修改单页' : '已解锁这条链路')
       break
@@ -3779,7 +3844,8 @@ async function attach(f) {
     obj.img = src
     obj.fileName = f.name
     showAttachment()
-    scheduleSave()
+    if (obj !== prefs) markEdited()
+    else scheduleSave()
   } catch {
     if (active()) flash(invalidImage)
   } finally {
@@ -3791,6 +3857,7 @@ root.oninput = (e) => {
   const el = e.target
   if (el.id === 'idea' || el.id === 'note') {
     info().draft = el.value
+    if (el.id === 'note') markEdited()
     if (el.id === 'note') $('.send').disabled = !el.value.trim() && !info().img
   }
   if (el.type === 'search') {
@@ -3816,6 +3883,7 @@ document.addEventListener('keydown', (e) => {
     e.preventDefault()
     $('.search input').focus()
   }
+  if (!(e.target instanceof HTMLElement)) return
   if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && e.target.id === 'idea') start()
   if (e.key === 'Enter' && !e.shiftKey && e.target.id === 'note') {
     e.preventDefault()
@@ -3823,8 +3891,9 @@ document.addEventListener('keydown', (e) => {
   }
 })
 document.addEventListener('click', (e) => {
+  if (!(e.target instanceof Element)) return
   const hit = e.target.closest('[data-act]')
-  if (hit && !hit.disabled)
+  if (hit instanceof HTMLElement && !hit.matches(':disabled') && hit.dataset.act)
     command(hit.dataset.act)
       .catch(fail)
       .finally(() => scheduleSave())
@@ -3891,7 +3960,7 @@ function resume() {
   if (!network) return
   for (const p of projects)
     try {
-      const saved = JSON.parse(sessionStorage.getItem('studio:v2:' + p.id))
+      const saved = JSON.parse(sessionStorage.getItem('studio:v2:' + p.id) || 'null')
       if (!saved || !saved.steps?.[saved.at]) continue
       const src = collection[p.id]
       const max = collection[p.id + '-locked']?.variants.length || src.variants.length
@@ -3911,6 +3980,7 @@ function resume() {
         })
       )
         continue
+      saved.rules = projectRules(saved.rules).map((r) => r.enabled)
       Object.assign(states[p.id], saved)
       for (const g of [saved.graph, ...saved.snapshots.map((s) => s.graph)]) {
         for (const n of g?.nodes || []) if (n.htmlFragment) fragments[n.id] = n.htmlFragment
@@ -3918,6 +3988,7 @@ function resume() {
     } catch {}
 }
 function restoreDesktop() {
+  if (!desktop) return
   const result = desktop.load()
   if (!result?.ok) throw Error('无法读取工作区')
   const { entries, view, warnings, legacy, unfinished, isolated = [] } = result.data
@@ -3925,7 +3996,12 @@ function restoreDesktop() {
     try {
       const { project: p, state: s, first, markup } = decodeProject(json)
       if (p.live) projects.unshift(p)
-      else Object.assign(byId(p.id), p)
+      else {
+        const sample = byId(p.id)
+        if (!sample) throw Error('示例已移除')
+        Object.assign(sample, p)
+      }
+      s.rules = projectRules(s.rules).map((r) => r.enabled)
       states[p.id] = s
       ensureNoteIds(s)
       archiveOrphans(s)
@@ -3978,7 +4054,6 @@ function restoreDesktop() {
         live: true,
         source: old.key,
         symbol: 'FolderClosed',
-        time: '旧版候选',
       })
       states[id] = freshState()
       setTimeout(() => scheduleSave(id), 0)

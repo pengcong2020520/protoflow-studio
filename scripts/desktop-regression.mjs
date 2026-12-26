@@ -13,6 +13,7 @@ const executablePath = process.argv[2] && resolve(process.argv[2])
 const root = mkdtempSync(join(tmpdir(), 'protoflow-check-'))
 async function endpoint(intercept) {
   const requests = []
+  const failures = []
   const server = createServer(async (request, response) => {
     try {
       let raw = ''
@@ -21,18 +22,31 @@ async function endpoint(intercept) {
       const system = messages.find((m) => m.role === 'system').content
       const user = messages.find((m) => m.role === 'user').content
       const prompt = typeof user === 'string' ? user : user.find((m) => m.type === 'text').text
-      const schema = Object.keys(schemas).find((key) => system.includes(JSON.stringify(schemas[key])))
+      const keys = /** @type {(keyof typeof schemas)[]} */ (Object.keys(schemas))
+      const schema = keys.find((key) => system.includes(JSON.stringify(schemas[key])))
+      assert.ok(schema, 'Missing expected schema')
       const images = Array.isArray(user) ? user.filter((m) => m.type === 'image_url') : []
       const data = JSON.parse(prompt.split('素材 JSON\n')[1].split('\n上次输出不合规')[0])
       const record = { schema, data, images, retry: prompt.split('\n上次输出不合规')[1] }
       requests.push(record)
-      const reply = (await intercept?.(record)) ?? (await mock.run({ schema, prompt, images: [] }))
+      const override = await intercept?.(record)
+      const reply =
+        override ??
+        (await mock.run({
+          schema,
+          prompt,
+          images: [],
+          agentId: 'fixture',
+          instructions: system,
+          step: () => {},
+          settings: { defaultAdapter: 'mock', fallback: '', agentOverrides: {} },
+        }))
       if (reply.httpError) {
         response.writeHead(reply.httpError, { 'content-type': 'application/json' })
         response.end(JSON.stringify({ error: { message: 'rate limit', code: 'rate_limit_exceeded' } }))
         return
       }
-      const chunk = (delta, finish_reason = null) =>
+      const chunk = (delta, finish_reason = /** @type {string|null} */ (null)) =>
         'data: ' +
         JSON.stringify({
           id: 'test',
@@ -49,17 +63,21 @@ async function endpoint(intercept) {
           'data: [DONE]\n\n',
       )
     } catch (error) {
+      failures.push(String(error))
       console.error('Loopback fixture failed', error)
       response.writeHead(500).end()
     }
   })
-  await new Promise((ready) => server.listen(0, '127.0.0.1', ready))
+  await new Promise((ready) => server.listen(0, '127.0.0.1', () => ready(true)))
+  const address = server.address()
+  assert.ok(address && typeof address !== 'string')
   return {
-    url: 'http://127.0.0.1:' + server.address().port + '/v1',
+    url: 'http://127.0.0.1:' + address.port + '/v1',
     requests,
     close() {
       server.closeAllConnections()
       server.close()
+      assert.deepEqual(failures, [], 'Unexpected loopback model failures')
     },
   }
 }
@@ -143,7 +161,7 @@ async function checkOwnership() {
   const started = Promise.withResolvers()
   const api = await endpoint(async ({ schema, data }) => {
     if (schema === 'visual-recipes' && data.brief.includes('项目甲')) {
-      started.resolve()
+      started.resolve(undefined)
       await hold.promise
     }
   })
@@ -161,7 +179,7 @@ async function checkOwnership() {
       await click('projects')
       await click('open:' + second)
       await page.waitForFunction((id) => location.hash === '#' + id, second)
-      hold.resolve()
+      hold.resolve(undefined)
       await page.waitForFunction(
         (id) =>
           window.studioWorkspace
@@ -206,7 +224,7 @@ async function checkOwnership() {
       'Desktop: delayed project completion, independent drafts, restart and damage isolation passed',
     )
   } finally {
-    hold.resolve()
+    hold.resolve(undefined)
     api.close()
   }
 }
@@ -246,7 +264,7 @@ async function checkProviderSwitch() {
       const submitted = await nextJob
       const job = await submitted.json()
       const project = new URL(submitted.url()).pathname.replace('/explore/generate', '')
-      const file = join(profile, 'workspace', 'projects', project.split('/').at(-1), 'project.json')
+      const file = join(profile, 'workspace', 'projects', project.split('/').at(-1) || '', 'project.json')
       const persisted = () => JSON.parse(readFileSync(file, 'utf8')).job
       for (let i = 0; i < 100 && !a.requests.some((r) => r.data.userRequest); i++)
         await page.waitForTimeout(50)
@@ -256,7 +274,7 @@ async function checkProviderSwitch() {
       await connect(b)
       assert.notEqual((await status()).connectionId, sessionA)
       assert.equal(persisted().status, 'cancelled')
-      holdA.resolve()
+      holdA.resolve(undefined)
       await page.locator('.note-status').filter({ hasText: '已停止生成' }).first().waitFor()
       const post = (url, old) =>
         page.evaluate(
@@ -290,7 +308,7 @@ async function checkProviderSwitch() {
       assert.equal(persisted().status, 'cancelled')
       assert.equal(await post(project + '/jobs/' + jobB.id + '/cancel', sessionA), 200)
       const before = b.requests.length
-      hold.resolve()
+      hold.resolve(undefined)
       await page.waitForTimeout(1200)
       assert.equal(b.requests.length, before)
       assert.equal(await act('stop-stream').count(), 0)
@@ -300,8 +318,8 @@ async function checkProviderSwitch() {
       'Desktop: A → B with a paused image request, stale session, disconnect and late cancel passed',
     )
   } finally {
-    hold.resolve()
-    holdA.resolve()
+    hold.resolve(undefined)
+    holdA.resolve(undefined)
     a.close()
     b.close()
   }
@@ -341,7 +359,7 @@ async function checkPrefetch() {
       assert.ok(!JSON.stringify(api.requests.at(-1)).includes('MANUAL-ONLY'))
       await click('next')
       await act('stop-stream').waitFor()
-      hold.resolve()
+      hold.resolve(undefined)
       await page.locator('.stream-bar[role=alert]').filter({ hasText: '429' }).waitFor()
       assert.equal(await act('stop-stream').count(), 0)
       await click('save-now')
@@ -352,7 +370,7 @@ async function checkPrefetch() {
     })
     console.log('Desktop: opt-in idle request without chat or images, promotion, 429 and retry passed')
   } finally {
-    hold.resolve()
+    hold.resolve(undefined)
     api.close()
   }
 }
@@ -382,7 +400,7 @@ async function checkReviewGate() {
     if (mode === 'error') return { httpError: 429 }
     if (count === 1) await hold.promise
     if (mode === 'pause') {
-      paused.resolve()
+      paused.resolve(undefined)
       await restart.promise
     }
     return {
@@ -402,7 +420,7 @@ async function checkReviewGate() {
       await act('enlarge-stream:A').waitFor()
       await page.locator('.stream-count').filter({ hasText: '3/3' }).waitFor()
       assert.equal(await act('pick:0').count(), 0)
-      hold.resolve()
+      hold.resolve(undefined)
       await act('pick:0').waitFor()
       assert.equal(count, 2)
       assert.deepEqual(
@@ -450,7 +468,7 @@ async function checkReviewGate() {
       await page.locator('.stream-count').filter({ hasText: '3/3' }).waitFor()
       await click('save-now')
     })
-    restart.resolve()
+    restart.resolve(undefined)
     const calls = api.requests.length
     await desktop('review', async ({ page, act, entries, profile }) => {
       await act('more').waitFor()
@@ -469,8 +487,8 @@ async function checkReviewGate() {
       'Desktop: preview gate, automatic redraw, 429, wrong image code, 3/12/21 pairs and review interruption passed',
     )
   } finally {
-    hold.resolve()
-    restart.resolve()
+    hold.resolve(undefined)
+    restart.resolve(undefined)
     api.close()
   }
 }
@@ -601,17 +619,27 @@ async function checkReconciliation() {
       assert.equal(next.archivedNotes[0].img, prev.notes[0].img)
       const [weather, map] = next.steps.first.children
       assert.deepEqual([next.steps[weather].name, next.steps[map].name], ['天气详情', '地图标记'])
+      await click('rules')
+      await page.locator('.checks input').first().uncheck()
+      await click('applyrules')
       const since = service.requests.length
       await click('createboard')
       await click('auto')
       await act('compose').waitFor({ timeout: 60000 })
       const recent = service.requests.slice(since)
-      assert.ok(recent.some((r) => r.schema === 'studio-preferences'))
+      assert.deepEqual(recent.find((r) => r.schema === 'studio-preferences')?.data.rules, [
+        '唯一入口',
+        '零孤立按钮',
+      ])
       assert.ok(recent.every((r) => !r.images.length && !JSON.stringify(r.data).includes('OLD-ONLY')))
       await page.uncheck('#inspect-copy')
       assert.ok(await page.isChecked('#link-actions'))
       await click('compose')
       await act('play').waitFor()
+      assert.deepEqual(service.requests.slice(since).find((r) => r.schema === 'interactions')?.data.rules, [
+        '唯一入口',
+        '零孤立按钮',
+      ])
       const { graph, consistency } = await snapshot()
       assert.equal(consistency.interaction.verified.length, 2)
       assert.equal(consistency.interaction.repairs, 0)
@@ -671,11 +699,11 @@ async function checkRequests() {
   const api = await endpoint(async ({ data }) => {
     if (failing && data.userRequest?.startsWith('BROKEN')) return { raw: '{' + poison + '}' }
     if (data.userRequest?.startsWith('STOP-ME')) {
-      cancelReceived.resolve()
+      cancelReceived.resolve(undefined)
       await cancel.promise
     }
     if (data.userRequest?.startsWith('PAUSE-ME')) {
-      quitReceived.resolve()
+      quitReceived.resolve(undefined)
       await quit.promise
     }
   })
@@ -751,7 +779,7 @@ async function checkRequests() {
       await note('STOP-ME')
       await received(cancelReceived, 'stop request')
       await click('stop-stream')
-      cancel.resolve()
+      cancel.resolve(undefined)
       await page.locator('.note-status').filter({ hasText: '已停止生成' }).waitFor()
       const afterStop = api.requests.length
       await click('next')
@@ -779,7 +807,7 @@ async function checkRequests() {
       assert.equal(progress.pending.noteId, progress.notes.at(-1).id)
       assert.equal(progress.notes.at(-1).status, 'generating')
     })
-    quit.resolve()
+    quit.resolve(undefined)
     const last = api.requests.length
     await desktop('requests', async ({ page, entries, click }) => {
       await page.locator('.note-status').filter({ hasText: '上次生成中断' }).waitFor()
@@ -798,13 +826,161 @@ async function checkRequests() {
       'Desktop: empty list, home image, duplicate brief, malformed reply isolation, exact retry, cancellation, long history and interrupted note recovery passed',
     )
   } finally {
-    cancel.resolve()
-    quit.resolve()
+    cancel.resolve(undefined)
+    quit.resolve(undefined)
+    api.close()
+  }
+}
+
+async function checkSample() {
+  for (const index of [0, 1, 2]) {
+    const name = 'sample-' + index
+    const requested = []
+    const watch = (page) =>
+      page.on('request', (request) => {
+        if (request.method() === 'POST' || request.url().endsWith('/api/studio/scan'))
+          requested.push(new URL(request.url()).pathname)
+      })
+    await desktop(name, async ({ page, click, act }) => {
+      watch(page)
+      await click('account')
+      const info = JSON.parse(await page.locator('#data').textContent()).buildInfo
+      assert.equal(await page.textContent('#build-version'), 'ProtoFlow Studio ' + info.display)
+      await page.keyboard.press('Escape')
+      await click('open:habit')
+      await act('pick:0').waitFor()
+      const names = () => page.locator('article.variant h3').allTextContents()
+      const styles = await names()
+      assert.equal(styles.length, 3)
+      await click('pick:' + index)
+      await page.locator('#note[placeholder*="首屏设计"]').waitFor()
+      const first = await names()
+      assert.equal(new Set([...styles, ...first]).size, 6)
+      assert.equal(await page.locator('.redraw-btn').count(), 0)
+      await click('delegate')
+      assert.equal(await act('auto').count(), 0)
+      await click('offline')
+      await act('compose').waitFor()
+      assert.match(await page.innerText('#modal'), /未调用模型/)
+      await click('compose')
+      await act('play').waitFor({ timeout: 12000 })
+      assert.equal(await page.locator('.node').count(), 4)
+      await click('save-now')
+      const data = await page.evaluate(() => JSON.parse(window.studioWorkspace.load().data.entries[0]))
+      assert.equal(data.state.graph.edges.length, 3)
+      for (const key of ['first', 'record', 'timer', 'week']) {
+        assert.equal(data.state.series[key].variants.length, 3)
+        assert.equal(data.state.steps[key].selected, index)
+      }
+      await click('play')
+      const player = page.frameLocator('.prototype-player iframe')
+      const press = (id) => player.locator('[data-action="' + id + '"]').click()
+      await press('record')
+      await press('timer')
+      await player.getByText('25:00').waitFor()
+      const back = await player.locator('[data-action="back"]').evaluate((button) => {
+        const rect = button.getBoundingClientRect()
+        return { left: rect.left, width: rect.width, height: rect.height }
+      })
+      assert.ok(back.left < 50 && back.width >= 44 && back.height >= 44)
+      await press('back')
+      await player.locator('[data-action="timer"]').waitFor()
+      await press('back')
+      await press('week')
+      await player.getByText('17 次').waitFor()
+      await press('details')
+      await page.locator('.prototype-player footer').filter({ hasText: '最近七天' }).waitFor()
+    })
+    if (index === 1)
+      await desktop(name, async ({ page }) => {
+        watch(page)
+        await page.frameLocator('.prototype-player iframe').getByText('17 次').waitFor()
+        assert.match(await page.innerText('.prototype-player footer'), /最近七天/)
+        assert.equal(await page.locator('.node').count(), 4)
+      })
+    assert.deepEqual(requested, [])
+  }
+  console.log(
+    'Desktop: all three offline themes, four pages, both branches, back and restored preview passed',
+  )
+}
+
+async function checkSettings() {
+  const api = await endpoint(undefined)
+  let older, newer, edited
+  try {
+    await desktop('settings', async ({ page, click, act, connect, create, entries }) => {
+      await connect(api)
+      older = await create('甲项目')
+      await act('pick:0').waitFor()
+      assert.ok(
+        api.requests.some((r) => r.schema === 'visual-recipes' && r.data.rules.includes('禁止 Emoji')),
+      )
+      await click('home')
+      newer = await create('乙项目')
+      await act('pick:0').waitFor()
+      await click('home')
+      const firstCard = () => page.locator('#cards .project-link').first().getAttribute('data-act')
+      assert.equal(await firstCard(), 'open:' + newer)
+      await click('open:' + older)
+      await act('pick:0').waitFor()
+      await click('home')
+      await page.waitForSelector('#cards .project-link')
+      assert.equal(await firstCard(), 'open:' + newer)
+      await click('open:' + older)
+      await click('rules')
+      const rules = page.locator('.checks input')
+      assert.equal(await rules.count(), 3)
+      assert.ok((await rules.nth(1).isDisabled()) && (await rules.nth(2).isDisabled()))
+      await rules.first().uncheck()
+      await click('applyrules')
+      const before = api.requests.length
+      await click('next')
+      await act('pick:3').waitFor()
+      const planning = api.requests.slice(before).find((r) => r.schema === 'recipes')
+      assert.ok(planning)
+      assert.deepEqual(planning.data.rules, ['唯一入口', '零孤立按钮'])
+      await click('save-now')
+      const original = (await entries()).find((e) => e.project.id === older).first.variants[3].id
+      const offset = api.requests.length
+      const request = page.waitForResponse('**/explore/redraw')
+      await click('redraw:3')
+      assert.ok((await request).ok())
+      await page.locator('[data-act="pick:3"]:enabled').first().waitFor()
+      const redraw = api.requests.slice(offset).filter((r) => r.data.rules)
+      assert.ok(redraw.length > 0)
+      assert.ok(redraw.every((r) => !r.data.rules.includes('禁止 Emoji')))
+      await click('save-now')
+      const all = await entries()
+      const entry = all.find((e) => e.project.id === older)
+      assert.notEqual(entry.first.variants[3].id, original)
+      edited = entry.project.updatedAt
+      assert.deepEqual(entry.state.rules, [false, true, true])
+      assert.ok(edited > all.find((e) => e.project.id === newer).project.updatedAt)
+      assert.deepEqual(all.find((e) => e.project.id === newer).state.rules, [true, true, true])
+      await click('home')
+      await page.waitForSelector('#cards .project-link')
+      assert.equal(await firstCard(), 'open:' + older)
+    })
+    await desktop('settings', async ({ page, click, entries }) => {
+      assert.equal(
+        await page.locator('#cards .project-link').first().getAttribute('data-act'),
+        'open:' + older,
+      )
+      await click('open:' + older)
+      await click('rules')
+      assert.equal(await page.locator('.checks input').first().isChecked(), false)
+      assert.equal((await entries()).find((e) => e.project.id === older).project.updatedAt, edited)
+    })
+    console.log('Desktop: saved rules applied to planning and redraw, recent edits sort and restore passed')
+  } finally {
     api.close()
   }
 }
 
 try {
+  await checkSample()
+  await checkSettings()
   await checkRequests()
   await checkReconciliation()
   await checkReviewGate()

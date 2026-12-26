@@ -230,16 +230,14 @@ export function withReturn(html: string, actions: Variant['actions'], guide: Gui
     return { html, actions }
   const back = el || t.ownerDocument.createElement('button')
   const v = guide.visual
-  back.style.cssText =
-    'display:flex;flex:0 0 34px;align-items:center;justify-content:center;width:34px;height:34px;margin:-5px 0;border:1px solid ' +
-    v.ink +
-    '22;background:' +
-    v.surface +
-    ';color:' +
-    v.ink +
-    ';border-radius:' +
-    guide.radius +
-    ';font-size:18px;padding:0'
+  // Keep the hit area of an explicitly sized return control. Compact
+  // header inserts still need to fit in the available title row.
+  const reserved =
+    el &&
+    [el.style.height, el.style.minHeight].some((value) => value.endsWith('px') && parseFloat(value) >= 44)
+  const size = reserved ? 44 : 34
+  const margin = reserved ? '0' : '-5px 0'
+  back.style.cssText = `display:flex;flex:0 0 ${size}px;align-items:center;justify-content:center;width:${size}px;height:${size}px;margin:${margin};border:1px solid ${v.ink}22;background:${v.surface};color:${v.ink};border-radius:${guide.radius};font-size:18px;padding:0`
   back.innerHTML = '<i data-icon="back"></i>'
   back.setAttribute('aria-label', '返回上一级')
   if (!el) {

@@ -4,15 +4,26 @@ import { fitDetails } from './detail'
 // Trusted parent-side event handling, shared by Studio and its standalone HTML.
 // Page fragments stay inert inside the same script-disabled, network-disabled frames.
 ;(() => {
+  /** @template {Element} T
+   * @param {ParentNode} parent
+   * @param {string} selector
+   * @param {new () => T} ctor
+   * @returns {T}
+   */
+  function required(parent, selector, ctor) {
+    const el = parent.querySelector(selector)
+    if (!(el instanceof ctor)) throw Error('预览控件缺失')
+    return el
+  }
   const panel = document.createElement('dialog')
   panel.className = 'prototype-player'
   panel.setAttribute('aria-label', '交互预览')
   panel.innerHTML =
     '<header><button type="button" class="player-back" aria-label="返回上一级"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button><span><small>交互预览</small><b></b></span><button type="button" class="player-close" aria-label="关闭预览"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></header><div class="player-frame"></div><footer role="status" aria-live="polite"></footer>'
-  const back = panel.querySelector('.player-back'),
-    close = panel.querySelector('.player-close'),
-    surface = panel.querySelector('.player-frame'),
-    feedback = panel.querySelector('footer')
+  const back = required(panel, '.player-back', HTMLButtonElement),
+    close = required(panel, '.player-close', HTMLButtonElement),
+    surface = required(panel, '.player-frame', HTMLElement),
+    feedback = required(panel, 'footer', HTMLElement)
   close.onclick = () => panel.close()
   panel.onclick = (e) => {
     if (e.target !== panel) return
@@ -28,13 +39,18 @@ import { fitDetails } from './detail'
     back.onclick = null
     panel.remove()
   }
-  window.playPanorama = (nodes, start = 0, { saved, onChange } = {}) => {
+  window.playPanorama = (nodes, start = 0, options = {}) => {
+    const { saved, onChange } = options
+    if (!nodes.length) throw Error('缺少可预览的页面')
     const byId = (id) => nodes.find((n) => n.id === id)
-    const history = (saved?.history || []).map(byId).filter(Boolean)
+    const history = (saved?.history || []).map(byId).filter((n) => n !== undefined)
     const controls = new Map(saved?.controls)
     const plan = nodes[0].behavior
     const runtime = plan && session(plan, saved?.runtime)
-    const reset = panel.querySelector('.player-reset') || document.createElement('button')
+    const reset =
+      panel.querySelector('button.player-reset') instanceof HTMLButtonElement
+        ? required(panel, '.player-reset', HTMLButtonElement)
+        : document.createElement('button')
     if (onChange) {
       reset.className = 'player-reset'
       reset.type = 'button'
@@ -46,15 +62,15 @@ import { fitDetails } from './detail'
     let node
     const checkpoint = (open = true) => {
       if (!onChange) return
-      const field = panel.querySelector('form textarea')
+      const field = panel.querySelector('textarea')
       onChange({
         open,
         node: node.id,
         history: history.map((x) => x.id),
         controls: [...controls],
         runtime: runtime?.snapshot(),
-        feedback: feedback.textContent,
-        draft: field ? { button: field.dataset.button, value: field.value } : undefined,
+        feedback: feedback.textContent || '',
+        draft: field?.dataset.button ? { button: field.dataset.button, value: field.value } : undefined,
       })
     }
     onDismiss = () => {
@@ -74,7 +90,7 @@ import { fitDetails } from './detail'
         if (up) draw(history.pop() || up)
       }
       back.onclick = goBack
-      panel.querySelector('header b').textContent = n.title
+      required(panel, 'header b', HTMLElement).textContent = n.title
       feedback.textContent =
         resume?.feedback ??
         (plan ? (onChange ? '演示进度自动保存到本机' : '演示数据 · 关闭预览后重置') : '仅演示跳转和操作说明')
@@ -83,8 +99,9 @@ import { fitDetails } from './detail'
       iframe.sandbox = 'allow-same-origin'
       iframe.srcdoc = n.doc
       iframe.onload = () => {
+        if (!iframe.isConnected || !iframe.contentDocument?.defaultView) return
         const doc = iframe.contentDocument
-        if (!iframe.isConnected || !doc) return
+        const realm = iframe.contentDocument.defaultView
         const style = doc.createElement('style')
         style.textContent =
           'button[data-action]{cursor:pointer;transition:opacity .12s}button[data-action]:active{opacity:.68}button:focus-visible{outline:2px solid currentColor;outline-offset:1px}'
@@ -96,7 +113,7 @@ import { fitDetails } from './detail'
         doc.body.style.setProperty('--pf-active', nodes[0].primary || '#116453')
         let update
         try {
-          if (plan)
+          if (plan && runtime)
             update = bindPage(
               doc.body,
               page,
@@ -118,8 +135,9 @@ import { fitDetails } from './detail'
           }
         }
         doc.onclick = (e) => {
+          if (!(e.target instanceof realm.Element)) return
           const el = e.target.closest('button[data-action]')
-          if (!el) return
+          if (!(el instanceof realm.HTMLButtonElement)) return
           e.preventDefault()
           const a = n.actions.find((a) => a.actionId === el.dataset.action)
           if (!a) return
@@ -130,7 +148,7 @@ import { fitDetails } from './detail'
           }
           if (up && popsHistory(a)) return goBack()
           const rule = runtime?.events.get(buttonKey(page, n.actions.indexOf(a)))
-          if (rule) {
+          if (rule && runtime) {
             const apply = (input) => {
               try {
                 feedback.textContent = runtime.fire(rule, input) || a.label
@@ -146,8 +164,8 @@ import { fitDetails } from './detail'
             surface.inert = true
             form.innerHTML =
               '<label><strong></strong><textarea maxlength="120" required></textarea></label><div><button type="button">取消</button><button type="submit" class="primary">确认</button></div>'
-            form.querySelector('strong').textContent = a.label
-            const field = form.querySelector('textarea')
+            required(form, 'strong', HTMLElement).textContent = a.label
+            const field = required(form, 'textarea', HTMLTextAreaElement)
             field.dataset.button = rule.button
             field.oninput = () => checkpoint()
             try {
@@ -163,7 +181,7 @@ import { fitDetails } from './detail'
               el.focus()
               checkpoint()
             }
-            form.querySelector('button').onclick = dismiss
+            required(form, 'button', HTMLButtonElement).onclick = dismiss
             form.onkeydown = (e) => {
               if (e.key === 'Escape') {
                 e.preventDefault()
@@ -189,7 +207,7 @@ import { fitDetails } from './detail'
         }
         function highlight() {
           const id = controls.get(n.id)
-          for (const b of doc.querySelectorAll('button[data-action]')) {
+          for (const b of doc.querySelectorAll('button')) {
             if (id && b.dataset.action === id) b.setAttribute('data-preview-active', 'true')
             else b.removeAttribute('data-preview-active')
           }
@@ -202,11 +220,11 @@ import { fitDetails } from './detail'
             (a, index) => buttonKey(page, index) === draft.button && a.kind === 'inline-state',
           )
           if (!action) return
-          const source = [...doc.querySelectorAll('button[data-action]')].find(
+          const source = [...doc.querySelectorAll('button')].find(
             (el) => el.dataset.action === action.actionId,
           )
           source?.click()
-          const field = panel.querySelector('form textarea')
+          const field = panel.querySelector('textarea')
           if (field) {
             field.value = draft.value
             checkpoint()
@@ -224,19 +242,20 @@ import { fitDetails } from './detail'
   }
   const store = document.getElementById('play-data')
   if (store) {
-    const nodes = JSON.parse(store.textContent)
+    const nodes = JSON.parse(store.textContent || '[]')
     const items = [...document.querySelectorAll('.node')]
-    const paper = document.querySelector('.paper')
+    const paper = required(document, '.paper', HTMLElement)
     const fit = () => {
       const ratio = Math.min(1, innerWidth / paper.offsetWidth)
-      paper.style.zoom = ratio
+      paper.style.zoom = String(ratio)
       paper.style.marginTop = ratio < 0.6 ? 56 / ratio + 'px' : '0'
     }
     fit()
     window.addEventListener('resize', fit)
     for (const el of items) {
+      if (!(el instanceof HTMLElement)) continue
       const n = nodes.find((n) => n.id === el.dataset.node)
-      const frame = el.querySelector('iframe')
+      const frame = required(el, 'iframe', HTMLIFrameElement)
       n.doc = frame.srcdoc
       const render = () => {
         const body = frame.contentDocument?.body
@@ -256,6 +275,6 @@ import { fitDetails } from './detail'
       if (frame.contentDocument?.readyState === 'complete') render()
       el.onclick = () => window.playPanorama(nodes, nodes.indexOf(n))
     }
-    document.querySelector('.start-tour').onclick = () => window.playPanorama(nodes)
+    required(document, '.start-tour', HTMLElement).onclick = () => window.playPanorama(nodes)
   }
 })()

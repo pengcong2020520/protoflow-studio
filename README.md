@@ -18,7 +18,7 @@
 
 准备一个已经登录、支持读图的本机 CLI，或一组兼容的 API 配置。公开下载的 v0.2.0 仍依赖本机浏览器。当前主分支使用独立的截图组件，详见[源码启动说明](docs/reference/commands.md)。
 
-1. 从上方链接下载安装包，无需登录 GitHub。Mac 用户将 DMG 中的 **ProtoFlow Studio** 拖入「应用程序」，Windows 用户运行 EXE 按提示安装。Mac 版使用临时签名，尚未公证。Windows 版未签名，系统可能提示发布者未验证。
+1. 从上方链接下载安装包，无需登录 GitHub。Mac 用户将 DMG 中的 **ProtoFlow Studio** 拖入「应用程序」，Windows 用户运行 EXE 按提示安装。v0.2.0 的 Mac 包使用临时签名，尚未公证。该版 Windows 包未签名，系统可能提示发布者未验证。
 2. 打开客户端，点右上角「连接」。只有一个可用的 CLI 时会自动验证，有多个时首次选一个。连接成功后，右上角显示引擎名称。
 3. 输入自己的需求，点「生成 3 版」并选择「从新需求生成三种风格」。例如，输入「为周末散步设计一款应用，首页展示路线、时长和距离，可以查看路线详情或收藏夹」。
 
@@ -33,4 +33,4 @@
 
 ## 开发
 
-在特性分支上修改代码，完成本地验证后提交 PR，通过 GitHub Actions 的 `verify` 检查后合入 `main` 并同步本地。维护者可查看[发布桌面版](docs/guides/releases.md)。向用户分享[公开下载页](https://github.com/pengcong2020520/protoflow-studio-releases)即可。
+在特性分支上修改代码，完成本地验证后提交 PR，通过 `verify` 和 Mac、Windows 安装回归后合入 `main` 并同步本地。维护者可查看[发布桌面版](docs/guides/releases.md)。向用户分享[公开下载页](https://github.com/pengcong2020520/protoflow-studio-releases)即可。

@@ -11,15 +11,28 @@ concurrency:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm
       - run: npm ci
+      - run: npm audit --audit-level=high
+      - run: npm run format:check
       - run: npm run setup:renderer
       - run: npm run schemas && git diff --exit-code -- schemas
       - run: npm run build
-      - run: npm test
+      - name: Run all tests and reject skipped browser cases
+        shell: bash
+        env:
+          NO_COLOR: 1
+        run: |
+          set -euo pipefail
+          node --import tsx --test --test-concurrency=2 --test-reporter=spec tests/*.test.ts | tee "$RUNNER_TEMP/tests.log"
+          grep -E 'skipped 0$' "$RUNNER_TEMP/tests.log"
+      - name: Exercise the desktop workflow in a disposable display and profiles
+        run: xvfb-run -a -s "-screen 0 1600x1100x24" npm run test:desktop

@@ -199,7 +199,10 @@ test('浏览器点击真实控件，原值不变时拒绝，反馈交给适配�
     assert.match(data.repair.issue, /实际「还可借 3 本」/)
     return plan
   })
-  const result = await interactions(library(), '#166554', '图书馆自助借阅', true)
+  const graph = library()
+  graph.nodes[0].title += '\u{1f4da}'
+  await assert.rejects(interactions(structuredClone(graph), '#166554', '图书馆自助借阅', true), /Emoji/)
+  const result = await interactions(graph, '#166554', '图书馆自助借阅', true, undefined, [false, true, true])
   assert.equal(spy.mock.calls.length, 3)
   assert.equal(result?.inspected, true)
   assert.equal(result?.repairs, 1)

@@ -87,6 +87,16 @@ export const initialRules: Rule[] = [
   { id: 'unique-entry', label: '唯一入口', enabled: true },
   { id: 'zero-orphan-actions', label: '零孤立按钮', enabled: true },
 ]
+// A malformed navigation graph is never an optional project preference.
+export function projectRules(flags?: readonly boolean[], prior: Rule[] = initialRules): Rule[] {
+  return [
+    ...initialRules.map((r, i) => ({
+      ...r,
+      enabled: r.id !== 'no-emoji' || (flags?.[i] ?? prior.find((p) => p.id === r.id)?.enabled ?? true),
+    })),
+    ...prior.filter((r) => !initialRules.some((initial) => initial.id === r.id)),
+  ]
+}
 export function findCard(p: Project, id: string) {
   const [round, key] = id.split(':')
   return p.rounds.find((r) => r.id === round)?.cards.find((c) => c.variantKey === key)

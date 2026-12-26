@@ -32,7 +32,7 @@ export function refineContrast(fragment: DocumentFragment | HTMLElement | null =
       continue
     let color = '',
       size = 0
-    const layers = []
+    const layers: { rgb: number[]; a: number }[] = []
     let solid = false
     for (let node: HTMLElement | null = el; node; node = node.parentElement) {
       const s = fragment ? node.style : getComputedStyle(node)

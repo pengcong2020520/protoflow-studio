@@ -30,7 +30,9 @@ console.log(JSON.stringify({ type:'item.completed', item:{type:'agent_message',t
 )
 
 async function check(reopen) {
-  const env = { ...process.env }
+  const env = Object.fromEntries(
+    Object.entries(process.env).flatMap(([k, v]) => (v === undefined ? [] : [[k, v]])),
+  )
   for (const key of Object.keys(env)) if (key.toLowerCase() === 'path') delete env[key]
   env.PATH = [bin, dirname(process.execPath), process.env.PATH].join(delimiter)
   const app = await electron.launch({
@@ -58,7 +60,18 @@ async function check(reopen) {
     assert.equal(await page.title(), 'ProtoFlow Studio')
     assert.equal(await page.evaluate(() => typeof window.require), 'undefined')
     const data = await page.locator('#data').textContent()
-    assert.deepEqual(Object.keys(JSON.parse(data).collection), ['habit'])
+    assert.ok(data)
+    const { collection, buildInfo } = JSON.parse(data)
+    assert.deepEqual(Object.keys(collection), ['habit', 'habit-locked', 'record', 'timer', 'week'])
+    assert.equal(
+      new Set(Object.values(collection).flatMap((group) => group.variants.map((card) => card.id))).size,
+      15,
+    )
+    for (const group of Object.values(collection)) assert.equal(group.variants.length, 3)
+    assert.ok(buildInfo.display.includes(buildInfo.version))
+    if (executablePath) assert.equal(await app.evaluate(({ app }) => app.getVersion()), buildInfo.version)
+    if (process.env.GITHUB_SHA) assert.equal(buildInfo.commit, process.env.GITHUB_SHA)
+    assert.equal(buildInfo.release, Boolean(process.env.PF_RELEASE_TAG))
     const api = (path, method = 'GET') =>
       page.evaluate(
         async ([p, m]) => {
@@ -98,14 +111,16 @@ async function check(reopen) {
     const count = Object.entries(engines).filter(([id, e]) => id.endsWith('-cli') && e.available).length
     if (!reopen && count > 1) await button('connect:codex-cli').click()
     if (!reopen) {
-      await page.waitForFunction(() => document.querySelector('.connect span')?.innerText.includes('验证中'))
+      await page.waitForFunction(() =>
+        document.querySelector('.connect span')?.textContent?.includes('验证中'),
+      )
       await page.keyboard.press('Escape')
       await button('engine').click()
       assert.equal(await button('connect:codex-cli').isDisabled(), true)
       assert.equal(await button('connect:codex-cli').innerText(), '验证中')
       writeFileSync(releaseProbe, 'ok')
     }
-    await page.waitForFunction(() => document.querySelector('.connect span')?.innerText === 'Codex')
+    await page.waitForFunction(() => document.querySelector('.connect span')?.textContent === 'Codex')
     assert.equal(await page.locator('#modal[open]').count(), 0)
     assert.equal(await api('projects'), 200)
     assert.equal(readFileSync(record, 'utf8'), reopen ? 'probe\nprobe\n' : 'probe\n')

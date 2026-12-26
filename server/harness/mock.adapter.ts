@@ -133,6 +133,13 @@ function fixture(req: import('./types').Request) {
         }
       }),
     }
+  if (req.schema === 'variant' && !data.plan && data.key && data.avoidRecipes) {
+    const i = examples.findIndex((c) => c.variantKey === data.key)
+    if (i < 0) throw Error('未知测试方案')
+    const n = data.excludedRecipes.length + 3
+    const { recipe } = offlinePlan(i, n)
+    return { ...examples[i], recipe, htmlFragment: offlinePage(i, data.visual, n) }
+  }
   if (req.schema === 'variant') {
     const i = examples.findIndex((c) => c.variantKey === data.plan.variantKey)
     const n = Number(/^offline-(\d+)-grid-/.exec(data.plan.recipe.layoutSkeleton)?.[1] ?? 0)

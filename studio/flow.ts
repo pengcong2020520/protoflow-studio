@@ -8,6 +8,7 @@ export interface Step {
   actionId?: string
   viaKind?: Variant['actions'][number]['kind']
   selectedRevision?: string
+  reason?: string
   entry: string
   round: number
   mobileChoice: number

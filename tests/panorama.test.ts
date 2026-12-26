@@ -14,7 +14,7 @@ import {
 import { assemble, type Selection } from '../studio/panorama'
 import { sampleLooks, examples } from '../shared/example'
 import { layout } from '../shared/layout'
-import { initialRules } from '../shared/project'
+import { initialRules, projectRules } from '../shared/project'
 import { lint } from '../shared/lint'
 import { build } from 'esbuild'
 import { chromium } from 'playwright'
@@ -274,6 +274,38 @@ test('只准对照实际截图修正匹配的文本，不得改首屏、重复�
   for (const item of [{ page: 'P1' }, { index: 2 }, { before: '两件' }, { after: '<script>' }])
     assert.throws(() => inspect({ ...base, ...item }))
   assert.throws(() => checkedChanges({ imageCode: '000000', changes: [] }, '654321', []), /校验码/)
+})
+test('项目规则保留自定义约束，校对和入口检查使用同一份开关', async () => {
+  const { readRuleFlags } = await import('../server/project-rules')
+  for (const bad of [null, [1, true, true], {}, [true], new Array(4).fill(true)])
+    assert.throws(() => readRuleFlags(bad))
+  const flags = readRuleFlags([false, false, false])
+  const additional = { id: 'custom', label: '不使用行业缩写', enabled: true }
+  const revised = projectRules(flags, [...initialRules, additional])
+  assert.deepEqual(
+    revised.map((rule) => rule.enabled),
+    [false, true, true, true],
+  )
+  assert.deepEqual(projectRules(undefined, revised), revised)
+  assert.equal(revised.at(-1)?.label, additional.label)
+  assert.equal(initialRules[0].enabled, true)
+  const change = { page: 'P2', index: 0, before: '完成', after: '完成\u{1f44d}', reason: '按项目要求' }
+  const verify = (enabled: boolean, after: string) =>
+    checkedChanges(
+      { imageCode: '103244', changes: [{ ...change, after }] },
+      '103244',
+      [{ page: 'P2', texts: ['完成'] }],
+      enabled,
+    )
+  assert.throws(() => verify(true, change.after))
+  assert.deepEqual(verify(false, change.after), [change])
+  assert.throws(() => verify(false, '<button>'))
+  const graph = assemble('项目规则', draft(), 1, false)
+  graph.nodes[1].title += ' \u{1f44d}'
+  await assert.rejects(reviewPanorama(structuredClone(graph), [], false), /Emoji/)
+  await reviewPanorama(structuredClone(graph), [], false, flags)
+  graph.nodes[0].htmlFragment += '<button>多余</button>'
+  await assert.rejects(reviewPanorama(graph, [], false, flags))
 })
 test('实机检查浅色切深色、控件继承、跨页文字修改和操作保护', async (t) => {
   if (!chromePath) return t.skip('缺少 Chromium')
