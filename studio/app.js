@@ -22,7 +22,8 @@ let board,
   engines,
   task = 0
 const network = location.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(location.hostname)
-let activeEngine = null
+let activeEngine = null,
+  connectionId
 const desktop = runtime === 'desktop' && window.studioWorkspace
 let recorder, captureEditor
 const scheduleSave = (id = current?.id) => recorder?.change(id)
@@ -32,13 +33,20 @@ const saveBadge = () =>
     : ''
 async function api(path, body) {
   if (!network) throw Error('离线文件无法连接引擎。请打开本机预览。')
+  const session = connectionId
+  const headers = session ? { 'X-ProtoFlow-Connection': session } : {}
   const res = await fetch(
     '/api/' + path,
     body
-      ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
-      : {},
+      ? {
+          method: 'POST',
+          headers: { ...headers, 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        }
+      : { headers },
   )
   const result = await res.json()
+  if (session !== connectionId && path !== 'studio/connect') throw Error('连接已变更，请重试')
   if (res.status === 409) updateEngine(null)
   if (!res.ok) throw Error(result.error || '请求失败')
   return result
@@ -184,7 +192,6 @@ const prefs = {
   img: '',
   fileName: '',
   engine: network ? '连接' : '离线预览',
-  prefetch: true,
 }
 // In-flight jobs belong to the project that launched them, even when the
 // user is viewing another project's candidates. Never serialize request handles.
@@ -217,6 +224,37 @@ function stopIdleTimer() {
   clearTimeout(idleTimer)
   idleTimer = null
 }
+function finishRequest(owner, currentJob) {
+  const s = states[owner.id]
+  if (currentJob?.jobId && s.pending?.job === currentJob.jobId) {
+    delete s.pending
+    scheduleSave(owner.id)
+  }
+}
+function retireConnection() {
+  task++
+  stopIdleTimer()
+  stopReviewTimer()
+  for (const project of projects) {
+    const work = projectJobs.get(project)
+    if (!work) continue
+    work.prefetch = false
+    const s = states[project.id]
+    if (work.stream) finishRequest(project, work.stream)
+    for (const note of ensureNoteIds(s)) {
+      if (note.status === 'generating') {
+        note.status = 'cancelled'
+        scheduleSave(project.id)
+      }
+    }
+    if (s.pending) {
+      delete s.pending
+      scheduleSave(project.id)
+    }
+    work.stream = work.redraw = work.creating = null
+  }
+  if (modal.classList.contains('working')) hide()
+}
 function cancelActiveRequest(stateObj) {
   if (stateObj?.remoteId && stateObj?.jobId)
     return api('projects/' + stateObj.remoteId + '/jobs/' + stateObj.jobId + '/cancel', {}).catch(() => {})
@@ -241,6 +279,7 @@ async function stopRunningJob() {
       const note = states[projId].notes.find((m) => m.id === cur.noteId)
       if (note && note.status === 'generating') note.status = 'cancelled'
     }
+    finishRequest(current, cur)
     await cancelActiveRequest(cur)
   }
   if (work.redraw) {
@@ -300,6 +339,8 @@ function flash(text) {
   tipTimer = setTimeout(() => bar.classList.remove('visible'), 2700)
 }
 function hide() {
+  if (modal.open && modal.classList.contains('engine-pane') && page === 'study')
+    queueMicrotask(schedulePrefetch)
   if (modal.open && modal.classList.contains('working')) task++
   if (modal.open && modal.classList.contains('engine-pane') && !activeEngine && !verifying)
     pendingAfterConnect = null
@@ -666,13 +707,29 @@ function streamBarHtml(t = stepNow()) {
   if (!isStreamingHere(t)) return ''
   return `<div class="stream-bar" role="status" aria-live="polite"><span class="pulse-dot"></span><b>${esc(workFor().stream.taskName || '正在生成三版')}</b><span class="stream-text">${esc(workFor().stream.statusText || '准备中…')}</span><span class="grow"></span><span class="stream-count">${workFor().stream.doneCount || 0}/3</span>${btn('stop-stream', '停止', 'soft stop-inline')}</div>`
 }
+function prefetchControl(t) {
+  if (!workFor().prefetch || isStreamingHere(t)) return ''
+  return btn(
+    'toggle-prefetch',
+    isPrefetchingHere(t) ? '预备中 · 停止' : '已开预备 · 关闭',
+    'soft',
+    'title="本项目在本次连接期间预备下一轮，可能消耗额外额度"',
+  )
+}
 function nextBtnHtml(t = stepNow()) {
-  return btn('next', i('Shuffle', 16) + '换一换', 'outline next', isStreamingHere(t) ? 'disabled' : '')
+  return (
+    '<span class="prefetch-state" aria-live="polite">' +
+    prefetchControl(t) +
+    '</span>' +
+    btn('next', i('Shuffle', 16) + '换一换', 'outline next', isStreamingHere(t) ? 'disabled' : '')
+  )
 }
 function refreshPrefetchControls() {
   const t = stepNow()
   const nx = $('.actions .next')
   if (nx) nx.disabled = isStreamingHere(t)
+  const hint = $('.prefetch-state')
+  if (hint && hint.innerHTML !== prefetchControl(t)) hint.innerHTML = prefetchControl(t)
 }
 function refreshStreamDom() {
   if (page !== 'study') return
@@ -757,6 +814,7 @@ function study() {
  ${reviews?.length ? btn('review', i('ScanEye', 15) + '已比对 ' + reviews.at(-1).checks.length + ' 对' + (reviews.at(-1).redraw.length ? ' · 有相似' : ''), 'review-link') : reviewState === 'pending' ? '<span class="review-pending">' + i('ScanEye', 14) + '后台比对中…</span>' : ''}</div>
  <div class="actions">${btn('gallery', i('GalleryHorizontalEnd', 16) + '全部 ' + total + ' 版', 'soft all')}<span class="sep"></span>${nextBtnHtml(t)}${delegateBtn}</div></div>
  ${streamBarHtml(t)}
+ ${stepErr && !streaming && roundItems().length ? `<div class="stream-bar problem" role="alert">${esc(stepErr)}<span class="grow"></span>${btn('more', '重新生成', 'soft')}</div>` : ''}
  <div class="mobile-tabs">${letters.map((l, j) => btn('switch:' + j, '方案 ' + l + (t.selected === r * 3 + j ? i('Check', 14) : ''), 'switchtab ' + ((t.mobileChoice || 0) === j ? 'on' : ''), 'aria-pressed="' + ((t.mobileChoice || 0) === j) + '"')).join('')}</div>
  ${emptyStageHtml || '<div class="study">' + cardsHtml + '</div>'}
  </div></section>`
@@ -1853,10 +1911,13 @@ function requireEngineFor(label, runFn) {
   scan(true)
   return false
 }
-function updateEngine(id) {
-  if (!id) cancelPrefetch()
+function updateEngine(id, session = connectionId) {
+  const changed = connectionId && (!id || connectionId !== session)
+  if (changed) retireConnection()
+  connectionId = id ? session : undefined
   activeEngine = id || null
   prefs.engine = verifying ? names[verifying.id] + ' 验证中' : names[id] || '连接'
+  if (changed && page === 'study') study()
   document.body.classList.toggle('has-engine', !!id)
   $$('.connect span').forEach((el) => (el.textContent = prefs.engine))
 }
@@ -1895,15 +1956,14 @@ function engineView(tab = 'agents', loading = false, error = '') {
     modalTitle('连接引擎') +
       connectNote +
       `<div class="tabs engine-tabs">${btn('engine', i('Monitor', 16) + '本地 Agent', 'tab ' + (tab === 'agents' ? 'active' : ''))}${btn('custom', i('KeyRound', 16) + '自定义 API', 'tab ' + (tab === 'api' ? 'active' : ''))}</div>${body}
- ${rules}${network ? `<label class="prefetch-opt"><input type="checkbox" id="prefetch-opt" ${prefs.prefetch ? 'checked' : ''}><span>浏览方案时在后台静默预备下一轮，加快「换一换」响应</span></label>` : ''}<div class="error" role="status">${esc(error || (!network ? '当前为离线文件，请打开本机预览连接。' : engines?.browser === false ? '未找到 Chrome、Edge 或 Chromium。请安装其中一款并重启，才能进行页面截图与交互验证。' : ''))}</div>`,
+ ${rules}${network && current && page === 'study' && !loading ? `<label class="prefetch-opt"><input type="checkbox" id="prefetch-opt" ${workFor().prefetch ? 'checked' : ''}><span>仅本项目本次连接，允许空闲时向${esc(engines.engines[current]?.detail || names[current])} 发送设计内容并预备下一轮。可能额外计费，不附带历史对话或参考图。</span></label>` : ''}<div class="error" role="status">${esc(error || (!network ? '当前为离线文件，请打开本机预览连接。' : engines?.browser === false ? '缺少专用截图组件，请重新安装客户端。源码用户请运行 npm run setup:renderer。' : ''))}</div>`,
     'engine-pane',
   )
   if ($('#prefetch-opt'))
     $('#prefetch-opt').onchange = (e) => {
-      prefs.prefetch = e.target.checked
-      if (!prefs.prefetch) cancelPrefetch()
-      else schedulePrefetch()
-      scheduleSave()
+      workFor().prefetch = e.target.checked
+      if (!workFor().prefetch) cancelPrefetch()
+      refreshPrefetchControls()
     }
   if ($('#provider'))
     $('#provider').onsubmit = (e) => {
@@ -1943,7 +2003,7 @@ async function scan(auto = false) {
     const scanned = await api('studio/scan')
     if (!marker?.isConnected || verifying) return
     engines = scanned
-    updateEngine(engines.settings.defaultAdapter)
+    updateEngine(engines.settings.defaultAdapter, engines.connectionId)
     engineView(activeEngine === 'compatible' ? 'api' : 'agents')
     if (auto && !activeEngine) {
       const available = Object.keys(engineIcons).filter((id) => engines.engines[id]?.available)
@@ -1965,15 +2025,18 @@ async function connect(id, config) {
   showVerification()
   const tick = setInterval(showVerification, 1000)
   try {
-    await api('studio/connect', { id, config })
+    const connected = await api('studio/connect', { id, config })
     delete recentErrors[id]
-    activeEngine = id
+    updateEngine(id, connected.connectionId)
     engines = null
     const pending = pendingAfterConnect
     pendingAfterConnect = null
     if (modal.open && modal.classList.contains('engine-pane')) hide()
     flash('已验证并切换到 ' + names[id])
-    if (pending) setTimeout(() => pending.run().catch(fail), 0)
+    if (pending)
+      setTimeout(() => {
+        if (connectionId === connected.connectionId) pending.run().catch(fail)
+      }, 0)
   } catch (err) {
     if (id !== 'compatible')
       recentErrors[id] = err.message.includes('403')
@@ -2272,7 +2335,7 @@ function progress(title, desc) {
     'working',
   )
 }
-function buildExplorePayload(t) {
+function buildExplorePayload(t, prefetch = false, noteId = '') {
   const s = state(),
     first = t.id === 'first',
     style = t.id === 'style'
@@ -2280,7 +2343,7 @@ function buildExplorePayload(t) {
     base = selectedAt(s.steps.style),
     parent = s.steps[t.parent]
   const prev = parent && selectedAt(parent)
-  const pageNotes = notesForStep(s, t)
+  const pageNotes = prefetch ? [] : notesForStep(s, t)
   const textNotes = pageNotes.map((m) => (m.text || '').trim()).filter(Boolean)
   const latestNote = textNotes.at(-1) || ''
   const earlierNotes = textNotes.slice(-5, -1)
@@ -2290,6 +2353,7 @@ function buildExplorePayload(t) {
       : latestNote
     : ''
   const referenceImages = pageNotes
+    .filter((note) => note.id === noteId)
     .map((m) => m.img)
     .filter((src) => typeof src === 'string' && src.startsWith('data:image/'))
     .slice(-2)
@@ -2317,8 +2381,7 @@ function buildExplorePayload(t) {
         : '\n路径 ' +
           ancestry(t)
             .map((x) => x.name)
-            .join(' > ')) +
-      (userRequest ? '\n用户最新明确要求：' + userRequest : ''),
+            .join(' > ')),
     brand: brandStyle,
   }
   const parentRef = !style && !first && current.live ? prev?.ref : ''
@@ -2364,6 +2427,7 @@ function buildExplorePayload(t) {
 async function ensureProjectId(project, plan) {
   if (project.source) return project.source
   const work = workFor(project)
+  const sessionId = connectionId
   work.creating ??= api(project.live ? 'projects' : 'studio/replay', { ...plan, sample: project.id })
     .then(({ id }) => {
       project.source = id
@@ -2371,7 +2435,7 @@ async function ensureProjectId(project, plan) {
       return id
     })
     .finally(() => {
-      delete work.creating
+      if (connectionId === sessionId) delete work.creating
     })
   return work.creating
 }
@@ -2422,8 +2486,9 @@ async function applyChatNote(noteId, stepId) {
     requireEngineFor('按新要求重画「' + t.name + '」', () => applyChatNote(note.id, t.id))
     return
   }
+  const sessionId = connectionId
   await stopRunningJob()
-  if (state() !== s || s.steps[t.id] !== t) return
+  if (sessionId !== connectionId || state() !== s || s.steps[t.id] !== t) return
   note.status = 'generating'
   delete note.error
   scheduleSave()
@@ -2434,6 +2499,7 @@ async function applyChatNote(noteId, stepId) {
 async function generate(t, token = ++task, opts = {}) {
   const owner = current,
     work = workFor(owner)
+  const sessionId = connectionId
   const blocking = opts.blocking === true
   const prefetch = opts.prefetch === true
   const freshPrompt = opts.freshPrompt === true
@@ -2441,6 +2507,11 @@ async function generate(t, token = ++task, opts = {}) {
   if (desktop && !activeEngine) throw Error('已保留进度，请先点击右上角「连接」后继续生成。')
   if (!blocking && !prefetch && !freshPrompt && isPrefetchingHere(t)) {
     work.stream.mode = 'generate'
+    delete lastStepError[owner.id + ':' + t.id]
+    if (desktop && work.stream.jobId) {
+      state().pending = { job: work.stream.jobId, step: t.id }
+      scheduleSave(owner.id)
+    }
     work.stream.taskName =
       t.id === 'style' && !current.brand ? '视觉方向' : t.id === 'first' ? '首屏' : t.name
     setActive(t.id)
@@ -2448,7 +2519,7 @@ async function generate(t, token = ++task, opts = {}) {
     return
   }
   if (!prefetch) await cancelPrefetch()
-  if (current !== owner || state().steps[t.id] !== t) return
+  if (sessionId !== connectionId || current !== owner || state().steps[t.id] !== t) return
   if (work.stream || work.redraw) {
     if (prefetch) return
     if (!blocking && isStreamingHere(t)) return setActive(t.id)
@@ -2466,12 +2537,15 @@ async function generate(t, token = ++task, opts = {}) {
     prompt,
     userRequest,
     referenceImages,
-  } = buildExplorePayload(t)
+  } = buildExplorePayload(t, prefetch, noteId)
   const linkedNote = noteId ? ensureNoteIds(s).find((m) => m.id === noteId) : null
   const projId = owner.id
   const visualFrom = !style && !parentRef ? selectedAt(s.steps.style)?.ref : undefined
   const validTarget = () =>
-    s.steps[t.id] === t && states[projId] === s && originals(t, owner).variants === target.variants
+    connectionId === sessionId &&
+    s.steps[t.id] === t &&
+    states[projId] === s &&
+    originals(t, owner).variants === target.variants
   if (!prefetch) delete lastStepError[projId + ':' + t.id]
   if (blocking) {
     progress(
@@ -2484,7 +2558,8 @@ async function generate(t, token = ++task, opts = {}) {
     )
   }
   const remoteId = await ensureProjectId(owner, plan)
-  if (work.stream || work.redraw || !validTarget() || (prefetch && current !== owner)) return
+  if (work.stream || work.redraw || !validTarget() || (prefetch && (current !== owner || !work.prefetch)))
+    return
   t.remote = remoteId
   if (blocking && (token !== task || current !== owner)) throw Error('已退出')
   const streamObj = !blocking
@@ -2507,6 +2582,8 @@ async function generate(t, token = ++task, opts = {}) {
         doneCount: 0,
       }
     : null
+  const background = () => streamObj?.mode === 'prefetch'
+  let jobId = ''
   if (streamObj) {
     work.stream = streamObj
     if (!prefetch && current === owner) {
@@ -2527,6 +2604,7 @@ async function generate(t, token = ++task, opts = {}) {
       userRequest,
       referenceImages,
     })
+    jobId = start.id
     if (streamObj) {
       if (work.stream !== streamObj) {
         cancelActiveRequest({ remoteId, jobId: start.id })
@@ -2534,7 +2612,7 @@ async function generate(t, token = ++task, opts = {}) {
       }
       streamObj.jobId = start.id
     }
-    if (desktop && !prefetch) {
+    if (desktop && !background()) {
       s.pending = { job: start.id, step: t.id }
       scheduleSave(projId)
     }
@@ -2544,11 +2622,15 @@ async function generate(t, token = ++task, opts = {}) {
       if (blocking && (token !== task || current !== owner)) throw Error('已退出')
       if (streamObj && work.stream !== streamObj) return
       p = await api('projects/' + remoteId)
+      if (!validTarget() || (streamObj && work.stream !== streamObj)) return
       if (p.job?.id !== start.id) {
-        if (prefetch) return
+        if (background()) return
         throw Error('该轮次已变更，请重试')
       }
-      const noteText = friendlyStatus(p.job?.steps.at(-1), prefetch ? '后台预备下一轮…' : '正在生成设计方案…')
+      const noteText = friendlyStatus(
+        p.job?.steps.at(-1),
+        background() ? '后台预备下一轮…' : '正在生成设计方案…',
+      )
       if (blocking) {
         const note = $('.working .modal-head p')
         if (note) note.textContent = noteText
@@ -2568,20 +2650,18 @@ async function generate(t, token = ++task, opts = {}) {
         scheduleSave(projId)
         if (page === 'study' && pid() === projId && stepNow().id === t.id) study()
       }
-      if (!prefetch) flash('已停止生成')
+      if (!background()) flash('已停止生成')
       return
     }
     if (p.job?.status === 'error') {
-      if (prefetch) return
       throw Error(p.job.steps.at(-1))
     }
     const r = p.rounds.find((x) => x.id === p.job?.roundId) || p.rounds.at(-1)
     if (!r?.complete) {
-      if (prefetch) return
       throw Error('未生成完整的三版，请重试')
     }
     if (!validTarget() || owner.source !== remoteId) return
-    if (!prefetch) delete s.pending
+    if (!background()) delete s.pending
     const next = appendRound(target, r)
     if (style) collection[projId] = next
     else s.series[t.id] = next
@@ -2604,27 +2684,38 @@ async function generate(t, token = ++task, opts = {}) {
       study()
     }
   } catch (err) {
+    if (connectionId !== sessionId || (streamObj && work.stream !== streamObj)) return
+    work.prefetch = false
+    if (background()) {
+      if (owner === current) flash('预备失败，已停止自动预备。可手动换一换。')
+      return
+    }
     if (linkedNote) {
       linkedNote.status = 'error'
       linkedNote.error = err.message || '生成失败，请重试'
       scheduleSave(projId)
     }
-    if (!prefetch) lastStepError[projId + ':' + t.id] = err.message || '生成失败，请重试'
+    if (!background()) lastStepError[projId + ':' + t.id] = err.message || '生成失败，请重试'
     if (streamObj && work.stream === streamObj) {
       work.stream = null
       if (page === 'study' && pid() === projId && stepNow().id === t.id) study()
-    } else if (!blocking && !prefetch && page === 'study' && pid() === projId && stepNow().id === t.id) {
+    } else if (!blocking && !background() && page === 'study' && pid() === projId && stepNow().id === t.id) {
       study()
     }
-    if (!prefetch && (blocking || current === owner)) throw err
+    if (!background() && (blocking || current === owner)) throw err
   } finally {
+    finishRequest(owner, { jobId })
     if (streamObj && work.stream === streamObj) {
       work.stream = null
-      if (page === 'study' && current === owner && stepNow() === t) study()
+      if (page === 'study' && current === owner && stepNow() === t) {
+        if (background()) refreshPrefetchControls()
+        else study()
+      }
     }
   }
 }
 async function startRedraw(index) {
+  const sessionId = connectionId
   if (network && !activeEngine) return scan(false)
   const owner = current,
     work = workFor(owner)
@@ -2636,7 +2727,8 @@ async function startRedraw(index) {
   const origCard = rawList.variants[index]
   if (!origCard || work.redraw || isStreamingHere(t)) return
   await cancelPrefetch()
-  if (owner !== current || s.steps[t.id] !== t || work.redraw || work.stream) return
+  if (connectionId !== sessionId || owner !== current || s.steps[t.id] !== t || work.redraw || work.stream)
+    return
   const projId = pid()
   const [roundId, variantKey] = (origCard.ref || '').split(':')
   if (!roundId || !variantKey) {
@@ -2646,7 +2738,7 @@ async function startRedraw(index) {
   const { plan, requiredPages, userRequest, referenceImages } = buildExplorePayload(t)
   const visualFrom = !style && owner.live ? selectedAt(s.steps.style)?.ref : undefined
   const remoteId = await ensureProjectId(owner, plan)
-  if (s.steps[t.id] !== t || work.redraw || work.stream) return
+  if (connectionId !== sessionId || s.steps[t.id] !== t || work.redraw || work.stream) return
   const detached = !owner.live && first
   const jobState = {
     projectId: projId,
@@ -2738,7 +2830,7 @@ async function startRedraw(index) {
 }
 function pollAsyncReview(t = stepNow()) {
   stopReviewTimer()
-  if (!network || !current.source || page !== 'study') return
+  if (!network || !activeEngine || !current.source || page !== 'study') return
   const rIdx = t.round
   if (roundReviewState(t, rIdx) !== 'pending') return
   const owner = current,
@@ -2779,7 +2871,7 @@ function schedulePrefetch() {
   if (
     !network ||
     !activeEngine ||
-    !prefs.prefetch ||
+    !workFor().prefetch ||
     page !== 'study' ||
     modal.open ||
     workFor().stream ||
@@ -2795,7 +2887,7 @@ function schedulePrefetch() {
     if (
       !network ||
       !activeEngine ||
-      !prefs.prefetch ||
+      !workFor().prefetch ||
       page !== 'study' ||
       modal.open ||
       workFor().stream ||
@@ -3290,6 +3382,8 @@ async function command(a) {
           if (note && note.status === 'generating') note.status = 'cancelled'
           scheduleSave()
         }
+        workFor().prefetch = false
+        finishRequest(current, cur)
         cancelActiveRequest(cur)
         study()
         flash('已停止生成')
@@ -3303,12 +3397,11 @@ async function command(a) {
       break
     }
     case 'toggle-prefetch':
-      prefs.prefetch = !prefs.prefetch
-      if (!prefs.prefetch) cancelPrefetch()
-      scheduleSave()
+      if (!workFor().prefetch) return
+      workFor().prefetch = false
+      cancelPrefetch()
       refreshPrefetchControls()
-      if (prefs.prefetch) schedulePrefetch()
-      flash(prefs.prefetch ? '已开启闲时自动预备下一轮' : '已关闭自动预备')
+      flash('已关闭自动预备')
       break
     case 'gallery':
       route(pid() + '/gallery')
@@ -3694,7 +3787,8 @@ function restoreDesktop() {
   if (viewData) {
     const { order, route, home } = viewData
     if (Array.isArray(order)) projects.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id))
-    Object.assign(prefs, home, { engine: '连接', prefetch: home?.prefetch ?? true })
+    Object.assign(prefs, home, { engine: '连接' })
+    delete prefs.prefetch
     collapsed = !!viewData.collapsed
     if (typeof route === 'string' && byId(route.split('/')[0])) history.replaceState(null, '', '#' + route)
   }
@@ -3708,7 +3802,7 @@ function restoreDesktop() {
         if (!p || (p.live && !p.source)) continue
         entries.push([id, encodeProject(p, states[id], collection[id], fragments)])
       }
-      const { filter, sort, view, search, draft, img, fileName, brand, prefetch } = prefs
+      const { filter, sort, view, search, draft, img, fileName, brand } = prefs
       const route = page === 'home' ? 'home' : pid() + (page === 'study' ? '' : '/' + page)
       return {
         entries,
@@ -3716,7 +3810,7 @@ function restoreDesktop() {
           order: projects.map((p) => p.id),
           route,
           collapsed,
-          home: { filter, sort, view, search, draft, img, fileName, brand, prefetch },
+          home: { filter, sort, view, search, draft, img, fileName, brand },
         }),
       }
     },
@@ -3780,7 +3874,7 @@ for (const ev of ['pointerdown', 'keydown', 'input'])
 if (network)
   api('studio/status')
     .then((r) => {
-      if (!activeEngine) updateEngine(r.settings.defaultAdapter)
+      if (!activeEngine) updateEngine(r.settings.defaultAdapter, r.connectionId)
     })
     .catch(() => {})
 

@@ -36,7 +36,12 @@ async function check(reopen) {
   const app = await electron.launch({
     executablePath,
     env,
-    args: [...(executablePath ? [] : ['.']), '--user-data-dir=' + profile],
+    args: [
+      ...(executablePath ? [] : ['.']),
+      '--use-mock-keychain',
+      '--password-store=basic',
+      '--user-data-dir=' + profile,
+    ],
     timeout: 30000,
   })
   try {
@@ -47,6 +52,7 @@ async function check(reopen) {
         : page.locator('[data-act="' + name + '"]:visible').first()
     page.setDefaultTimeout(15000)
     await button('engine').waitFor()
+    await page.waitForLoadState('load')
     const requests = []
     page.on('request', (req) => requests.push(new URL(req.url()).pathname))
     assert.equal(await page.title(), 'ProtoFlow Studio')
@@ -58,7 +64,10 @@ async function check(reopen) {
         async ([p, m]) => {
           const response = await fetch('/api/' + p, {
             method: m,
-            headers: { 'content-type': 'application/json' },
+            headers: {
+              'content-type': 'application/json',
+              'X-ProtoFlow-Connection': (await (await fetch('/api/studio/status')).json()).connectionId || '',
+            },
             body: m === 'POST' ? '{}' : undefined,
           })
           return response.status
@@ -81,7 +90,8 @@ async function check(reopen) {
     assert.equal(existsSync(record) ? readFileSync(record, 'utf8') : '', reopen ? 'probe\n' : '')
     const scanned = page.waitForResponse('**/api/studio/scan')
     await button('engine').click()
-    const { settings, preferred, engines } = await (await scanned).json()
+    const { settings, preferred, engines, browser } = await (await scanned).json()
+    assert.equal(browser, true, '专用截图组件未打包或未安装')
     assert.equal(settings.defaultAdapter, null)
     assert.equal(preferred, reopen ? 'codex-cli' : null)
     assert.equal(engines['codex-cli'].available, true)

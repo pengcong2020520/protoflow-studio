@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto'
 import { resolve } from 'node:path'
 import express from 'express'
 import { studio, requireConnection } from './studio'
-import { projects } from './projects'
+import { projects, projectsCancel } from './projects'
 import { loadProjects } from './graph/store'
 export { unavailableProjects } from './graph/store'
 
@@ -39,6 +39,9 @@ app.use(express.json({ limit: '256kb' }))
 app.use('/api/studio', studio)
 // Keep legacy developer console endpoints explicitly closed.
 app.use('/api/system', (_, res) => void res.sendStatus(404))
+// Cancellation is idempotent even after the provider has been revoked. It
+// still requires the desktop token and can only address this exact job.
+app.post('/api/projects/:id/jobs/:jobId/cancel', projectsCancel)
 app.use('/api/projects', requireConnection, projects)
 app.use('/api', (_, res) => {
   res.status(404).json({ error: '接口不存在' })

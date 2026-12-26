@@ -1,5 +1,6 @@
-name: Windows desktop
+name: Desktop packages
 on:
+  pull_request:
   push:
     branches: [main]
     tags: ['v*']
@@ -13,6 +14,8 @@ on:
       - schemas/**
       - package*.json
       - scripts/desktop-smoke.mjs
+      - scripts/desktop-regression.mjs
+      - scripts/prepare-renderer.mjs
       - .github/workflows/desktop.yml
   workflow_dispatch:
 permissions:
@@ -41,10 +44,36 @@ jobs:
           if ($result.ExitCode -ne 0) { throw 'Installer failed' }
           node scripts/desktop-smoke.mjs "$destination\ProtoFlow Studio.exe"
           if ($LASTEXITCODE -ne 0) { throw 'Installed app did not pass' }
+          node --import tsx scripts/desktop-regression.mjs "$destination\ProtoFlow Studio.exe"
+          if ($LASTEXITCODE -ne 0) { throw 'Installed app regression failed' }
           Get-FileHash $installer -Algorithm SHA256 | Format-List
       - uses: actions/upload-artifact@v4
+        if: github.event_name != 'pull_request'
         with:
           name: ProtoFlow-Windows-x64
           path: .local/installers/ProtoFlow-Studio-Setup.exe
           if-no-files-found: error
           retention-days: 2
+  mac-universal:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run package:desktop -- --mac --dir --universal
+      - name: Verify both included renderers and open the packaged app
+        run: |
+          app='.local/installers/mac-universal/ProtoFlow Studio.app/Contents'
+          for arch in arm64 x64; do
+            binary="$app/Resources/runtime/renderers/$arch/chrome-headless-shell"
+            test -x "$binary"
+            lipo "$binary" -verify_arch "${arch/x64/x86_64}"
+          done
+          node scripts/desktop-smoke.mjs "$app/MacOS/ProtoFlow Studio"
+          node --import tsx scripts/desktop-regression.mjs "$app/MacOS/ProtoFlow Studio"

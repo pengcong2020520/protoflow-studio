@@ -2,8 +2,8 @@ import { readability } from './readability'
 import { grouping } from './grouping'
 import { refineContrast } from '../../shared/contrast'
 import type { FrameLayout } from '../../shared/project'
-import { chromium, type Browser } from 'playwright'
-import { chromePath } from '../harness/registry'
+import type { Browser } from 'playwright'
+import { chromePath, launchRenderer } from '../harness/renderer'
 import type { PageNode, Variant } from '../../shared/contracts'
 import { H, W } from '../../shared/layout'
 import { frameDoc } from '../../shared/render'
@@ -260,11 +260,7 @@ export async function anchors(
   const measured: FrameLayout[] = []
   if (!chromePath || !nodes.length) return measured
   const ownBrowser = !opts?.browser
-  const browser =
-    opts?.browser ??
-    (await chromium
-      .launch({ executablePath: chromePath, args: ['--force-device-scale-factor=2'] })
-      .catch(() => undefined))
+  const browser = opts?.browser ?? (await launchRenderer().catch(() => undefined))
   if (!browser) return measured
   let page: Awaited<ReturnType<Browser['newPage']>> | undefined
   try {

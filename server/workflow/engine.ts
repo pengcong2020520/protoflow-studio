@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { busy, branch, type Project, type Job } from '../../shared/project'
 import { dir, persist } from '../graph/store'
 import { check } from '../config/loader'
+import { sessionSignal } from '../harness/session'
 import { run, settings } from '../harness/registry'
 import type { Schema, Variant } from '../../shared/contracts'
 
@@ -15,6 +16,13 @@ export function registerBackgroundReview(projectId: string, roundId: string) {
   const key = projectId + ':' + roundId
   bgReviews.get(key)?.abort()
   const controller = new AbortController()
+  const owner = sessionSignal()
+  owner?.throwIfAborted()
+  const abort = () => controller.abort()
+  owner?.addEventListener('abort', abort, { once: true })
+  controller.signal.addEventListener('abort', () => owner?.removeEventListener('abort', abort), {
+    once: true,
+  })
   bgReviews.set(key, controller)
   return controller
 }
@@ -24,7 +32,7 @@ export function clearBackgroundReview(projectId: string, roundId: string, contro
   const cur = bgReviews.get(key)
   if (!cur) return
   if (controller && cur !== controller) return
-  if (!controller) cur.abort()
+  cur.abort()
   bgReviews.delete(key)
 }
 
@@ -76,6 +84,8 @@ export function job(
   ) => Promise<'waiting' | 'done'>,
   opts?: { priority?: 'foreground' | 'prefetch'; roundId?: string; targetKey?: Variant['variantKey'] },
 ) {
+  const owner = sessionSignal()
+  owner?.throwIfAborted()
   const priority = opts?.priority ?? 'foreground'
   const current = activeJobs.get(p.id)
   if (priority === 'foreground' && current?.priority === 'prefetch') cancelJob(p)
@@ -101,8 +111,11 @@ export function job(
   p.job = j
   p.queued = 0
   persist(p)
+  const cancel = () => cancelJob(p, j.id)
+  owner?.addEventListener('abort', cancel, { once: true })
   setImmediate(async () => {
     if (controller.signal.aborted || j.status === 'cancelled') {
+      owner?.removeEventListener('abort', cancel)
       j.status = 'cancelled'
       if (activeJobs.get(p.id)?.jobId === j.id) activeJobs.delete(p.id)
       persist(p)
@@ -122,6 +135,7 @@ export function job(
         j.steps.push(e instanceof Error ? e.message : '任务失败')
       }
     } finally {
+      owner?.removeEventListener('abort', cancel)
       if (activeJobs.get(p.id)?.jobId === j.id) activeJobs.delete(p.id)
       persist(p)
     }
@@ -130,6 +144,7 @@ export function job(
 }
 
 export function runner(p: Project, step: (s: string) => void, signal?: AbortSignal) {
+  signal = sessionSignal(signal)
   const prefs = structuredClone(settings)
   const refs = p.refs.slice()
   return <K extends Schema>(

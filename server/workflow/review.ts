@@ -2,14 +2,14 @@ import { randomInt } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { chromium, type Browser } from 'playwright'
+import type { Browser } from 'playwright'
 import type { Variant, Output } from '../../shared/contracts'
 import { H, W } from '../../shared/layout'
 import type { VisualReview } from '../../shared/project'
 import { frameDoc } from '../../shared/render'
 import { check } from '../config/loader'
 import { clean } from '../graph/sanitize'
-import { chromePath } from '../harness/registry'
+import { launchRenderer } from '../harness/renderer'
 import type { Call } from './engine'
 
 const keys = ['A', 'B', 'C'] as const
@@ -26,14 +26,8 @@ export async function capture(
   file: string,
   sharedBrowser?: Browser,
 ) {
-  check(chromePath, '首屏看图去重需要 Chrome 或 Chromium')
   const ownBrowser = !sharedBrowser
-  const browser =
-    sharedBrowser ??
-    (await chromium.launch({
-      executablePath: chromePath,
-      args: ['--force-device-scale-factor=2'],
-    }))
+  const browser = sharedBrowser ?? (await launchRenderer())
   let page: Awaited<ReturnType<Browser['newPage']>> | undefined
   try {
     page = await browser.newPage({

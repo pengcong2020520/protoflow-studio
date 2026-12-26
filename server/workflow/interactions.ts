@@ -3,9 +3,10 @@ import { randomInt } from 'node:crypto'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { capture } from './review'
-import { chromium, type Page } from 'playwright'
+import type { Page } from 'playwright'
 import { check, validate } from '../config/loader'
-import { chromePath, run } from '../harness/registry'
+import { run } from '../harness/registry'
+import { launchRenderer } from '../harness/renderer'
 import { reviewPanorama } from './panorama-review'
 import { frameDoc } from '../../shared/render'
 import type { Graph } from '../../shared/contracts'
@@ -360,8 +361,7 @@ export async function interactions(
 ) {
   await reviewPanorama(graph, [], false)
   check(/^#[a-f\d]{6}$/i.test(primary), '主色无效')
-  check(chromePath, '没有可用的 Chrome，无法验证联动')
-  const browser = await chromium.launch({ executablePath: chromePath })
+  const browser = await launchRenderer()
   try {
     const page = await browser.newPage({ viewport: { width: 390, height: 844 }, offline: true })
     page.setDefaultTimeout(4000)

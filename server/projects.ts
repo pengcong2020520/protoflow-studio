@@ -1,4 +1,4 @@
-import { Router } from 'express'
+import { Router, type RequestHandler } from 'express'
 import { randomUUID } from 'node:crypto'
 import { check } from './config/loader'
 import { create, get, list } from './graph/store'
@@ -85,6 +85,6 @@ projects.post('/:id/explore/redraw', (req, res) => {
   )
 })
 
-projects.post('/:id/jobs/:jobId/cancel', (req, res) => {
+export const projectsCancel: RequestHandler<{ id: string; jobId: string }> = (req, res) => {
   res.json(cancelJob(get(req.params.id), req.params.jobId))
-})
+}
