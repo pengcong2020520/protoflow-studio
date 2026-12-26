@@ -1,3 +1,4 @@
+import { inSession } from './harness/session'
 import { Router, type RequestHandler } from 'express'
 import { demo } from '../shared/example'
 import { create, persist } from './graph/store'
@@ -30,17 +31,16 @@ studio.get('/scan', async (_, res) => {
   res.json(await scanLocal())
 })
 studio.post('/connect', async (req, res) => {
-  await connectEngine(req.body.id, req.body.config)
-  res.json({ ok: true })
+  const connectionId = await connectEngine(req.body.id, req.body.config)
+  res.json({ ok: true, connectionId })
 })
 studio.post('/disconnect', (_, res) => {
   clearConnection()
   res.json({ ok: true })
 })
-export const requireConnection: RequestHandler = (_, res, next) => {
-  if (!studioStatus().settings.defaultAdapter)
-    return void res.status(409).json({ error: '请先连接本机 Agent 或自定义 API' })
-  next()
+export const requireConnection: RequestHandler = (req, res, next) => {
+  if (!inSession(req.get('X-ProtoFlow-Connection'), next))
+    res.status(409).json({ error: '连接已变更，请确认引擎后重试' })
 }
 studio.use(requireConnection)
 studio.post('/interactions', async (req, res) => {

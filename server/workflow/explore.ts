@@ -1,5 +1,5 @@
-import { chromium, type Browser } from 'playwright'
-import { chromePath } from '../harness/registry'
+import type { Browser } from 'playwright'
+import { chromePath, launchRenderer } from '../harness/renderer'
 import { destinations, isReturn } from '../../shared/destinations'
 import { directionCollision, labelKey, repeatedLayout } from './directions'
 import { reviewScreens } from './review'
@@ -50,9 +50,7 @@ function createBrowserPool() {
   return {
     get() {
       if (!chromePath) return Promise.resolve(undefined)
-      promise ??= chromium
-        .launch({ executablePath: chromePath, args: ['--force-device-scale-factor=2'] })
-        .catch(() => undefined)
+      promise ??= launchRenderer().catch(() => undefined)
       return promise
     },
     async close() {
@@ -155,16 +153,10 @@ export function explore(
     prefetch?: boolean
   } = {},
 ) {
-  const {
-    parent = p.selected,
-    prompt = '',
-    visualFrom,
-    fresh,
-    asyncReview = false,
-    prefetch = false,
-  } = opts
+  const { parent = p.selected, prompt = '', visualFrom, fresh, asyncReview = false, prefetch = false } = opts
   const userRequest = (opts.userRequest || '').trim()
   const referenceImages = opts.referenceImages ?? []
+  check(!prefetch || (!userRequest && !referenceImages.length), '后台预备不接受对话和附图')
   const required = opts.requiredPages ?? []
   check(
     Array.isArray(required) &&
@@ -204,10 +196,8 @@ export function explore(
     async (call, step, signal) => {
       const pool = createBrowserPool()
       const refFiles = materializeRefs(referenceImages)
-      const chatImages = mergedImages(p, refFiles.files)
-      const refTask = refFiles.files.length
-        ? '请参考附带的参考图片理解用户期望的构图与视觉元素。'
-        : ''
+      const chatImages = prefetch ? [] : mergedImages(p, refFiles.files)
+      const refTask = refFiles.files.length ? '请参考附带的参考图片理解用户期望的构图与视觉元素。' : ''
       const planReqTask = userRequest
         ? '用户对本页提出了明确要求（最高优先级），三套方案都必须严格落实要求中的核心视觉元素、交互状态与控件，不得忽略或替换为无关结构；同时三套方案需在辅助信息排布、操作细节和视觉重心上各具差异，保持三个不同的 layoutSkeleton、infoDimension 和 interactionModel。用户要求：' +
           userRequest +
@@ -226,6 +216,7 @@ export function explore(
         const previous = history.flatMap((r) => Object.values(r.visuals ?? {}))
         const data = {
           ...context(p),
+          ...(prefetch && { references: [], updates: [] }),
           path,
           prompt,
           userRequest: userRequest || undefined,
@@ -277,7 +268,9 @@ export function explore(
             sig.some((s) => excluded.includes(s)) ||
             (compare &&
               plans.some((r) =>
-                oldRecipes.some((prev) => labelKey(prev.layoutSkeleton) === labelKey(r.recipe.layoutSkeleton)),
+                oldRecipes.some(
+                  (prev) => labelKey(prev.layoutSkeleton) === labelKey(r.recipe.layoutSkeleton),
+                ),
               ))
           let reason = redundant ? '页面骨架、信息组织或操作方式重复' : ''
           if (compare && !reason) {
@@ -326,8 +319,7 @@ export function explore(
               '',
               chatImages ?? true,
             )
-            const brand =
-              result.recipes.find((r) => r.variantKey === 'A')?.visual ?? result.recipes[0].visual
+            const brand = result.recipes.find((r) => r.variantKey === 'A')?.visual ?? result.recipes[0].visual
             plans = result.recipes.map((r) => ({ ...r, visual: compare ? r.visual : brand }))
           }
           const reason = conflict(plans)
@@ -400,6 +392,7 @@ export function explore(
               browser,
               autoPolish: true,
             })
+            signal.throwIfAborted()
             // All comparisons and the insertion are synchronous after measuring parallel candidates.
             const reason =
               feedback &&
@@ -460,6 +453,7 @@ export function explore(
         } else {
           await finish(plans.map((plan) => draw(plan)))
         }
+        signal.throwIfAborted()
         if (compare) {
           const earlier = history.flatMap((r) => r.cards)
           if (asyncReview) {
@@ -486,6 +480,7 @@ export function explore(
               changed: changedKeys,
               browser,
             })
+            signal.throwIfAborted()
             round.reviews.push(review)
             const { redraw, checks } = review
             if (!redraw.length) {
@@ -580,9 +575,7 @@ export function redrawCard(
       const pool = createBrowserPool()
       const refFiles = materializeRefs(referenceImages)
       const chatImages = mergedImages(p, refFiles.files)
-      const refTask = refFiles.files.length
-        ? '请参考附带的参考图片理解用户期望的构图与视觉元素。'
-        : ''
+      const refTask = refFiles.files.length ? '请参考附带的参考图片理解用户期望的构图与视觉元素。' : ''
       const drawReqTask = userRequest
         ? '。必须严格落实用户最新明确要求：' + userRequest + '，不可遗漏其中的核心组件、状态文案或交互操作。'
         : ''
@@ -635,9 +628,8 @@ export function redrawCard(
         const feedback =
           round.reviews
             ?.at(-1)
-            ?.checks.filter(
-              (c) => (c.similarStyle || c.similarLayout) && c.pair.split('/').includes(key),
-            ) ?? []
+            ?.checks.filter((c) => (c.similarStyle || c.similarLayout) && c.pair.split('/').includes(key)) ??
+          []
         let issue = ''
         step('正在单独重新设计方案 ' + key)
         for (let attempt = 0; attempt < 2; attempt++) {
@@ -649,10 +641,7 @@ export function redrawCard(
             const result = await call(
               agent,
               'visual-replacement',
-              redesignTask(key, issue) +
-                (prompt ? '。用户补充要求：' + prompt : '') +
-                drawReqTask +
-                refTask,
+              redesignTask(key, issue) + (prompt ? '。用户补充要求：' + prompt : '') + drawReqTask + refTask,
               {
                 ...data,
                 compare: true,
@@ -663,7 +652,14 @@ export function redrawCard(
                 discarded,
                 feedback: feedback.length
                   ? feedback
-                  : [{ pair: key + '/OLD', similarLayout: true, similarStyle: true, evidence: '用户主动请求更换该版' }],
+                  : [
+                      {
+                        pair: key + '/OLD',
+                        similarLayout: true,
+                        similarStyle: true,
+                        evidence: '用户主动请求更换该版',
+                      },
+                    ],
                 key,
               },
               '',
@@ -704,6 +700,7 @@ export function redrawCard(
             browser,
             autoPolish: true,
           })
+          signal.throwIfAborted()
           const compareRounds: Round[] = [
             ...history,
             {
@@ -717,20 +714,33 @@ export function redrawCard(
             },
           ]
           const dupRecipe =
-            excluded.includes(signature(card.recipe)) &&
-            signature(card.recipe) !== signature(oldCard.recipe)
-          const repeated =
-            compareMode && repeatedLayout(compareRounds, card.htmlFragment, geometry)
+            excluded.includes(signature(card.recipe)) && signature(card.recipe) !== signature(oldCard.recipe)
+          const repeated = compareMode && repeatedLayout(compareRounds, card.htmlFragment, geometry)
           const visualConflict =
             compareMode &&
             (directionCollision([nextDirection!], priorDirections) ||
               !distinct(
                 [nextVisual, ...siblingVisuals.slice(0, 2)].slice(0, 3).length === 3
-                  ? [
+                  ? [nextVisual, ...siblingVisuals.slice(0, 2)]
+                  : [
                       nextVisual,
-                      ...siblingVisuals.slice(0, 2),
-                    ]
-                  : [nextVisual, { ...nextVisual, name: '占位甲', motif: '占位甲', treatment: '占位甲', primary: '#111111', canvas: '#FAFAFA' }, { ...nextVisual, name: '占位乙', motif: '占位乙', treatment: '占位乙', primary: '#EEEEEE', canvas: '#111111' }],
+                      {
+                        ...nextVisual,
+                        name: '占位甲',
+                        motif: '占位甲',
+                        treatment: '占位甲',
+                        primary: '#111111',
+                        canvas: '#FAFAFA',
+                      },
+                      {
+                        ...nextVisual,
+                        name: '占位乙',
+                        motif: '占位乙',
+                        treatment: '占位乙',
+                        primary: '#EEEEEE',
+                        canvas: '#111111',
+                      },
+                    ],
                 history.flatMap((r) => Object.values(r.visuals ?? {})),
               ))
           issue =

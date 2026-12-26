@@ -3,12 +3,13 @@
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
 import { createServer } from 'node:http'
-import { join, dirname } from 'node:path'
+import { join, dirname, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { _electron } from 'playwright'
 import { schemas } from '../shared/contracts.ts'
 import { mock } from '../server/harness/mock.adapter.ts'
 
+const executablePath = process.argv[2] && resolve(process.argv[2])
 const root = mkdtempSync(join(tmpdir(), 'protoflow-check-'))
 async function endpoint(intercept) {
   const requests = []
@@ -26,6 +27,11 @@ async function endpoint(intercept) {
       const record = { schema, data, images }
       requests.push(record)
       const reply = (await intercept?.(record)) ?? (await mock.run({ schema, prompt, images: [] }))
+      if (reply.httpError) {
+        response.writeHead(reply.httpError, { 'content-type': 'application/json' })
+        response.end(JSON.stringify({ error: { message: 'rate limit', code: 'rate_limit_exceeded' } }))
+        return
+      }
       const chunk = (delta, finish_reason = null) =>
         'data: ' +
         JSON.stringify({
@@ -59,12 +65,20 @@ async function endpoint(intercept) {
 async function desktop(name, scenario) {
   const profile = join(root, name)
   const app = await _electron.launch({
-    args: ['.', '--user-data-dir=' + profile],
+    executablePath,
+    args: [
+      ...(executablePath ? [] : ['.']),
+      '--use-mock-keychain',
+      '--password-store=basic',
+      '--user-data-dir=' + profile,
+    ],
     env: { ...process.env, PATH: dirname(process.execPath) },
   })
   try {
     const page = await app.firstWindow({ timeout: 20000 })
-    page.setDefaultTimeout(18000)
+    if (name === 'switch')
+      await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1024, 720))
+    page.setDefaultTimeout(30000)
     const errors = []
     page.on('pageerror', (error) => errors.push(error.message))
     // firstWindow resolves at construction, before the first navigation.
@@ -77,7 +91,8 @@ async function desktop(name, scenario) {
       await page.locator('.connect:visible').first().click()
       await scanned
       await click('custom')
-      await page.locator('#prefetch-opt').setChecked(false)
+      if (await page.locator('#prefetch-opt').count())
+        assert.equal(await page.locator('#prefetch-opt').isChecked(), false)
       await page.fill('[name=baseUrl]', service.url)
       await page.fill('[name=apiKey]', 'test-only')
       await page.fill('[name=model]', 'test')
@@ -192,8 +207,156 @@ async function checkOwnership() {
   }
 }
 
+const testImage = {
+  name: 'synthetic.png',
+  mimeType: 'image/png',
+  buffer: Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+    'base64',
+  ),
+}
+async function sendImage(page, click, text) {
+  await page.setInputFiles('#attach', testImage)
+  await page.locator('.file-pill').waitFor()
+  await page.fill('#note', text)
+  await click('send')
+}
+async function checkProviderSwitch() {
+  const hold = Promise.withResolvers()
+  const holdA = Promise.withResolvers()
+  const a = await endpoint(async ({ data }) => {
+    if (data.userRequest?.includes('A-ONLY')) await holdA.promise
+  })
+  const b = await endpoint(async ({ schema }) => {
+    if (schema !== 'probe') await hold.promise
+  })
+  try {
+    await desktop('provider', async ({ page, profile, connect, create, act, click, entries }) => {
+      await connect(a)
+      await create('切换服务')
+      await act('pick:0').waitFor()
+      const status = () => page.evaluate(async () => (await fetch('/api/studio/status')).json())
+      const sessionA = (await status()).connectionId
+      const nextJob = page.waitForResponse('**/explore/generate')
+      await sendImage(page, click, 'A-ONLY')
+      const submitted = await nextJob
+      const job = await submitted.json()
+      const project = new URL(submitted.url()).pathname.replace('/explore/generate', '')
+      const file = join(profile, 'workspace', 'projects', project.split('/').at(-1), 'project.json')
+      const persisted = () => JSON.parse(readFileSync(file, 'utf8')).job
+      for (let i = 0; i < 100 && !a.requests.some((r) => r.data.userRequest); i++)
+        await page.waitForTimeout(50)
+      assert.equal(a.requests.at(-1).images.length, 1)
+      assert.equal(persisted().id, job.id)
+      assert.equal(persisted().status, 'running')
+      await connect(b)
+      assert.notEqual((await status()).connectionId, sessionA)
+      assert.equal(persisted().status, 'cancelled')
+      holdA.resolve()
+      await page.locator('.note-status').filter({ hasText: '已停止生成' }).first().waitFor()
+      const post = (url, old) =>
+        page.evaluate(
+          async ([url, old]) =>
+            (
+              await fetch(url, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-ProtoFlow-Connection': old },
+                body: '{}',
+              })
+            ).status,
+          [url, old],
+        )
+      assert.equal(await post(submitted.url(), sessionA), 409)
+      await page.waitForTimeout(950)
+      assert.deepEqual(
+        b.requests.map((r) => [r.schema, r.images.length]),
+        [['probe', 0]],
+      )
+      assert.ok(!JSON.stringify(b.requests).includes('A-ONLY'))
+      assert.equal(await act('stop-stream').count(), 0)
+      await click('save-now')
+      assert.equal((await entries())[0].state.pending, undefined)
+      const newJob = page.waitForResponse('**/explore/generate')
+      await click('next')
+      const jobB = await (await newJob).json()
+      await page.locator('.connect:visible').first().click()
+      await click('disconnect')
+      await act('connect:codex-cli').waitFor()
+      assert.equal(persisted().id, jobB.id)
+      assert.equal(persisted().status, 'cancelled')
+      assert.equal(await post(project + '/jobs/' + jobB.id + '/cancel', sessionA), 200)
+      const before = b.requests.length
+      hold.resolve()
+      await page.waitForTimeout(1200)
+      assert.equal(b.requests.length, before)
+      assert.equal(await act('stop-stream').count(), 0)
+      assert.equal((await status()).settings.defaultAdapter, null)
+    })
+    console.log(
+      'Desktop: A → B with a paused image request, stale session, disconnect and late cancel passed',
+    )
+  } finally {
+    hold.resolve()
+    holdA.resolve()
+    a.close()
+    b.close()
+  }
+}
+
+async function checkPrefetch() {
+  const hold = Promise.withResolvers()
+  let limited = false
+  const api = await endpoint(async () => {
+    if (limited) {
+      await hold.promise
+      return { httpError: 429 }
+    }
+  })
+  try {
+    await desktop('idle', async ({ page, create, connect, act, click, entries }) => {
+      await connect(api)
+      await create('预备测试')
+      await act('pick:0').waitFor()
+      await sendImage(page, click, 'MANUAL-ONLY')
+      await page.locator('.note-status.applied').waitFor()
+      assert.ok(api.requests.some((r) => r.images.length && r.data.userRequest === 'MANUAL-ONLY'))
+      const manual = api.requests.length
+      await page.waitForTimeout(5800)
+      assert.equal(api.requests.length, manual, '预备必须默认关闭')
+      await page.locator('.connect:visible').first().click()
+      const option = page.locator('#prefetch-opt')
+      await option.waitFor()
+      assert.equal(await option.isChecked(), false)
+      await option.check()
+      limited = true
+      await page.keyboard.press('Escape')
+      await page.locator('.prefetch-state').getByText('预备中', { exact: false }).waitFor()
+      for (let i = 0; i < 80 && api.requests.length <= manual; i++) await page.waitForTimeout(50)
+      assert.equal(api.requests.length, manual + 1)
+      assert.equal(api.requests.at(-1).images.length, 0)
+      assert.ok(!JSON.stringify(api.requests.at(-1)).includes('MANUAL-ONLY'))
+      await click('next')
+      await act('stop-stream').waitFor()
+      hold.resolve()
+      await page.locator('.stream-bar[role=alert]').filter({ hasText: '429' }).waitFor()
+      assert.equal(await act('stop-stream').count(), 0)
+      await click('save-now')
+      assert.equal((await entries())[0].state.pending, undefined)
+      limited = false
+      await click('more')
+      await act('pick:6').waitFor()
+    })
+    console.log('Desktop: opt-in idle request without chat or images, promotion, 429 and retry passed')
+  } finally {
+    hold.resolve()
+    api.close()
+  }
+}
+
 try {
   await checkOwnership()
+  await checkProviderSwitch()
+  await checkPrefetch()
 } finally {
   rmSync(root, { recursive: true, force: true, maxRetries: 4 })
 }

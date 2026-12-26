@@ -16,6 +16,8 @@
     "studio": "node --import tsx studio/build.mjs && node --import tsx studio/launch.mjs",
     "build:desktop": "node --import tsx studio/build.mjs --desktop",
     "desktop": "npm run build:desktop && electron .",
+    "setup:renderer": "playwright install --only-shell chromium",
+    "prepackage:desktop": "node scripts/prepare-renderer.mjs",
     "package:desktop": "npm run build:desktop && electron-builder --config desktop/builder.yml --publish never"
   },
   "dependencies": {

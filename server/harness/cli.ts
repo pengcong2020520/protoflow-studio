@@ -1,3 +1,4 @@
+import { childEnv } from './environment'
 import { launchTool } from './discovery'
 import { cliFailure } from './local-cli'
 import { execFile, spawn } from 'node:child_process'
@@ -19,15 +20,16 @@ export class Cli implements HarnessAdapter {
   async doctor() {
     try {
       const { command, args } = launchTool(this.bin)
+      const context = { cwd: tmpdir(), env: childEnv(this.bin, tmpdir()), windowsHide: true }
       const version = (
-        await execute(command, [...args, '--version'], { timeout: 5000, windowsHide: true })
+        await execute(command, [...args, '--version'], { ...context, timeout: 5000 })
       ).stdout.trim()
       let authenticated = false
       try {
         const { stdout } = await execute(
           command,
           [...args, ...(this.bin === 'agy' ? ['usage', '--json'] : ['login', 'status'])],
-          { timeout: 9000, windowsHide: true },
+          { ...context, timeout: 9000 },
         )
         authenticated = this.bin === 'codex' || JSON.parse(stdout).status === 'SUCCESS'
       } catch {}
@@ -98,7 +100,7 @@ export class Cli implements HarnessAdapter {
       const tool = launchTool(this.bin)
       const child = spawn(tool.command, [...tool.args, ...args], {
         cwd,
-        env: { ...process.env, PWD: cwd },
+        env: childEnv(this.bin, cwd),
         timeout: req.schema === 'probe' ? 65000 : 310000,
         stdio: 'pipe',
         windowsHide: true,

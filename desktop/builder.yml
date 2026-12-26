@@ -13,6 +13,8 @@ files:
   - '!node_modules/esbuild/**'
   - '!node_modules/@esbuild/**'
 extraResources:
+  - from: .local/renderers
+    to: runtime/renderers
   - from: .
     to: runtime
     filter:
@@ -24,6 +26,7 @@ extraResources:
       - .local/desktop/ProtoFlow-Studio.html
       - .local/desktop/check-player.js
 mac:
+  x64ArchFiles: 'Contents/Resources/runtime/renderers/**/*'
   identity: '-'
   category: public.app-category.developer-tools
   target:

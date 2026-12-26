@@ -1,3 +1,4 @@
+import { childEnv } from './environment'
 import { launchTool, localBins as bins } from './discovery'
 import { execFile } from 'node:child_process'
 import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -56,9 +57,7 @@ export function openCodeText(output: string) {
 function openCodeEnv(cwd: string) {
   const permission = { '*': 'deny' }
   return {
-    ...process.env,
-    // OpenCode resolves attachments relative to PWD, even when execFile sets cwd.
-    PWD: cwd,
+    ...childEnv('opencode', cwd),
     OPENCODE_DISABLE_AUTOUPDATE: 'true',
     OPENCODE_PERMISSION: JSON.stringify(permission),
     OPENCODE_CONFIG_CONTENT: JSON.stringify({
@@ -77,6 +76,7 @@ export class LocalCli implements HarnessAdapter {
         windowsHide: true,
         timeout: 5000,
         cwd: tmpdir(),
+        env: childEnv(bins[this.id], tmpdir()),
         maxBuffer: 8192,
       })
       const version = result.stdout.match(/\d+\.\d+(?:\.\d+)?/)?.[0]
@@ -99,6 +99,7 @@ export class LocalCli implements HarnessAdapter {
     const bin = bins[this.id]
     const cwd = mkdtempSync(join(tmpdir(), 'protoflow-design-'))
     let onAbort: (() => void) | undefined
+    let forceKill: ReturnType<typeof setTimeout> | undefined
     try {
       const files = req.images.map((p, i) => {
         const name = 'ref' + i + extname(p)
@@ -197,7 +198,7 @@ export class LocalCli implements HarnessAdapter {
           {
             cwd,
             windowsHide: true,
-            env: bin === 'opencode' ? openCodeEnv(cwd) : process.env,
+            env: bin === 'opencode' ? openCodeEnv(cwd) : childEnv(bin, cwd),
             timeout: req.schema === 'probe' ? 60000 : 300000,
             maxBuffer: 4 * 1024 * 1024,
           },
@@ -208,9 +209,14 @@ export class LocalCli implements HarnessAdapter {
           },
         )
         if (req.signal) {
-          onAbort = () => child.kill('SIGTERM')
+          onAbort = () => {
+            child.kill('SIGTERM')
+            forceKill ??= setTimeout(() => {
+              if (child.exitCode === null) child.kill('SIGKILL')
+            }, 1500)
+          }
           req.signal.addEventListener('abort', onAbort, { once: true })
-          if (req.signal.aborted) child.kill('SIGTERM')
+          if (req.signal.aborted) onAbort()
         }
         // OpenCode retries an exhausted free plan internally, often past the probe timeout.
         // Stop on a definitive quota error. Never relay provider logs to the browser.
@@ -240,6 +246,7 @@ export class LocalCli implements HarnessAdapter {
       return value
     } finally {
       if (onAbort && req.signal) req.signal.removeEventListener('abort', onAbort)
+      if (forceKill) clearTimeout(forceKill)
       rmSync(cwd, { recursive: true, force: true })
     }
   }
