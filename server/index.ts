@@ -1,3 +1,5 @@
+import { publicFailure } from './errors'
+import { requestBytes } from '../shared/inputs'
 import { createServer as httpServer } from 'node:http'
 import { randomBytes } from 'node:crypto'
 import { resolve } from 'node:path'
@@ -33,7 +35,7 @@ app.use((req, res, next) => {
 app.use(['/api/studio/panorama', '/api/studio/interactions'], express.json({ limit: '2mb' }))
 app.use(
   ['/api/projects/:id/explore/generate', '/api/projects/:id/explore/redraw'],
-  express.json({ limit: '16mb' }),
+  express.json({ limit: requestBytes }),
 )
 app.use(express.json({ limit: '256kb' }))
 app.use('/api/studio', studio)
@@ -47,7 +49,8 @@ app.use('/api', (_, res) => {
   res.status(404).json({ error: '接口不存在' })
 })
 app.use(((err, _req, res, _next) => {
-  res.status(400).json({ error: err.message?.slice(0, 320) || '请求失败' })
+  const failure = publicFailure(err)
+  res.status(400).json({ code: failure.code, error: failure.message.slice(0, 320) })
 }) as express.ErrorRequestHandler)
 
 app.get(['/', '/ProtoFlow-Studio.html'], (_, res) =>

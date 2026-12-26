@@ -24,7 +24,7 @@ async function endpoint(intercept) {
       const schema = Object.keys(schemas).find((key) => system.includes(JSON.stringify(schemas[key])))
       const images = Array.isArray(user) ? user.filter((m) => m.type === 'image_url') : []
       const data = JSON.parse(prompt.split('素材 JSON\n')[1].split('\n上次输出不合规')[0])
-      const record = { schema, data, images }
+      const record = { schema, data, images, retry: prompt.split('\n上次输出不合规')[1] }
       requests.push(record)
       const reply = (await intercept?.(record)) ?? (await mock.run({ schema, prompt, images: [] }))
       if (reply.httpError) {
@@ -44,7 +44,9 @@ async function endpoint(intercept) {
         '\n\n'
       response.writeHead(200, { 'content-type': 'text/event-stream' })
       response.end(
-        chunk({ role: 'assistant', content: JSON.stringify(reply) }) + chunk({}, 'stop') + 'data: [DONE]\n\n',
+        chunk({ role: 'assistant', content: reply.raw ?? JSON.stringify(reply) }) +
+          chunk({}, 'stop') +
+          'data: [DONE]\n\n',
       )
     } catch (error) {
       console.error('Loopback fixture failed', error)
@@ -213,7 +215,7 @@ const testImage = {
   name: 'synthetic.png',
   mimeType: 'image/png',
   buffer: Buffer.from(
-    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+    'iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAEUlEQVR4nGP4z8Dwn+tE038AEX8EUhdUoKAAAAAASUVORK5CYII=',
     'base64',
   ),
 }
@@ -646,7 +648,164 @@ async function checkReconciliation() {
   }
 }
 
+async function received(pending, label) {
+  let timer
+  try {
+    await Promise.race([
+      pending.promise,
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(Error('Fixture did not receive ' + label)), 30000)
+      }),
+    ])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+async function checkRequests() {
+  const poison = 'SYNTHETIC-RAW-CONTENT-NOT-FOR-LOGS'
+  const cancel = Promise.withResolvers()
+  const cancelReceived = Promise.withResolvers()
+  const quit = Promise.withResolvers()
+  const quitReceived = Promise.withResolvers()
+  let failing = true
+  const api = await endpoint(async ({ data }) => {
+    if (failing && data.userRequest?.startsWith('BROKEN')) return { raw: '{' + poison + '}' }
+    if (data.userRequest?.startsWith('STOP-ME')) {
+      cancelReceived.resolve()
+      await cancel.promise
+    }
+    if (data.userRequest?.startsWith('PAUSE-ME')) {
+      quitReceived.resolve()
+      await quit.promise
+    }
+  })
+  try {
+    let id
+    await desktop('requests', async ({ page, click, act, connect, entries, profile }) => {
+      const note = async (text) => {
+        await page.fill('#note', text)
+        await click('send')
+      }
+      await connect(api)
+      await page.locator('#cards article').first().hover()
+      await click('manage:habit')
+      await click('trash:habit')
+      assert.equal(await page.locator('#cards article').count(), 0)
+      const create = async () => {
+        await page.fill('#idea', '设计「同名新项目」')
+        await click('start')
+        await click('live')
+        await act('pick:0').waitFor()
+        return new URL(page.url()).hash.slice(1)
+      }
+      await click('style')
+      await click('stylemode:1')
+      await page.setInputFiles('#attach', { ...testImage, name: 'broken.jpg', mimeType: 'image/jpeg' })
+      await page.locator('.flash').filter({ hasText: '图片内容' }).waitFor()
+      assert.equal(await page.locator('.file-pill').count(), 0)
+      await page.setInputFiles('#attach', testImage)
+      await page.locator('.file-pill').waitFor()
+      await click('discard')
+      assert.equal(await page.locator('.file-pill').count(), 0)
+      await page.setInputFiles('#attach', testImage)
+      await page.locator('.file-pill').waitFor()
+      const first = await create()
+      assert.ok(api.requests.some((r) => r.images.length === 1 && r.schema === 'visual-recipes'))
+      await click('home')
+      const cut = api.requests.length
+      id = await create()
+      assert.notEqual(id, first)
+      assert.ok(api.requests.slice(cut).every((r) => !r.images.length))
+      const saved = async () => {
+        await click('save-now')
+        const items = await entries()
+        assert.equal(items.length, 2)
+        return items.find((e) => e.project.id === id)
+      }
+      const record = await saved()
+      const folder = join(profile, 'workspace', 'projects', record.key)
+      const bad = api.requests.length
+      await sendImage(page, click, 'BROKEN-ONE 蓝色')
+      await page.locator('.note-status.err').waitFor()
+      await note('BROKEN-TWO 红色')
+      await page.locator('.note-status.err').nth(1).waitFor()
+      assert.equal(api.requests.length - bad, 4)
+      const failed = await saved()
+      assert.equal(failed.state.notes[1].status, 'error')
+      assert.ok(!JSON.stringify(failed).includes(poison))
+      assert.ok(!JSON.stringify(api.requests).includes(poison))
+      assert.ok(!(await page.locator('body').innerText()).includes(poison))
+      for (const file of readdirSync(folder).filter((name) => /^(project|studio)\.json/.test(name))) {
+        assert.ok(!readFileSync(join(folder, file), 'utf8').includes(poison))
+      }
+      assert.equal(JSON.parse(readFileSync(join(folder, 'project.json'), 'utf8')).job.errorCode, 'MODEL_JSON')
+      failing = false
+      const retry = api.requests.length
+      await click('retry-note:' + failed.state.notes[0].id)
+      await page.locator('.note-status.applied').first().waitFor()
+      assert.ok(
+        api.requests
+          .slice(retry)
+          .every((r) => r.data.userRequest === 'BROKEN-ONE 蓝色' && r.images.length === 1),
+      )
+      await note('STOP-ME')
+      await received(cancelReceived, 'stop request')
+      await click('stop-stream')
+      cancel.resolve()
+      await page.locator('.note-status').filter({ hasText: '已停止生成' }).waitFor()
+      const afterStop = api.requests.length
+      await click('next')
+      await act('pick:6').waitFor()
+      assert.ok(
+        api.requests
+          .slice(afterStop)
+          .every((r) => !r.images.length && r.data.userRequest === 'BROKEN-ONE 蓝色'),
+      )
+      const turns = api.requests.length
+      for (const [j, text] of ['甲'.repeat(1000), '乙'.repeat(1000), '丙'.repeat(1000), '用白色'].entries()) {
+        await note(text)
+        await page
+          .locator('.note-status.applied')
+          .nth(j + 1)
+          .waitFor()
+      }
+      const lengths = api.requests.slice(turns).map((r) => r.data.userRequest.length)
+      assert.ok(lengths.length >= 16 && Math.max(...lengths) <= 3000)
+      assert.ok(api.requests.at(-1).data.userRequest.startsWith('用白色'))
+      assert.equal((await saved()).state.notes.at(-1).trimmed, true)
+      await note('PAUSE-ME')
+      await received(quitReceived, 'pause request')
+      const progress = (await saved()).state
+      assert.equal(progress.pending.noteId, progress.notes.at(-1).id)
+      assert.equal(progress.notes.at(-1).status, 'generating')
+    })
+    quit.resolve()
+    const last = api.requests.length
+    await desktop('requests', async ({ page, entries, click }) => {
+      await page.locator('.note-status').filter({ hasText: '上次生成中断' }).waitFor()
+      const saved = (await entries()).find((e) => e.project.id === id).state
+      const row = page.locator('.note-item').filter({ hasText: 'PAUSE-ME' })
+      await row.locator('[data-act^="retry-note:"]').waitFor()
+      assert.equal(api.requests.length, last)
+      await click('save-now')
+      const restored = (await entries()).find((e) => e.project.id === id).state
+      assert.equal(restored.pending, undefined)
+      assert.equal(restored.notes.at(-1).status, 'interrupted')
+      assert.equal(saved.notes.at(-1).id, restored.notes.at(-1).id)
+      assert.equal(api.requests.length, last)
+    })
+    console.log(
+      'Desktop: empty list, home image, duplicate brief, malformed reply isolation, exact retry, cancellation, long history and interrupted note recovery passed',
+    )
+  } finally {
+    cancel.resolve()
+    quit.resolve()
+    api.close()
+  }
+}
+
 try {
+  await checkRequests()
   await checkReconciliation()
   await checkReviewGate()
   await checkOwnership()

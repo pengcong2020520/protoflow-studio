@@ -18,7 +18,7 @@ test('断开时同步中止旧连接等待中的异步步骤，禁止旧请求�
   const id = connectionId()
   const pending = Promise.withResolvers<void>()
   const done = Promise.withResolvers<unknown>()
-  const call = runner(demo, () => {})
+  const call = runner(() => {})
   assert.ok(
     inSession(id, () => {
       setImmediate(async () => {

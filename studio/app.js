@@ -4,6 +4,8 @@ const $ = (s, el = document) => el.querySelector(s),
 import { select } from 'd3-selection'
 import { zoom as d3Zoom, zoomIdentity } from 'd3-zoom'
 import interact from 'interactjs'
+import { requestFor, settleNotes } from './requests'
+import { inputLimits, imageLimitText, invalidImage, imageProblem } from '../shared/inputs'
 import { frameDoc } from '../shared/render'
 import { autosaver, encodeProject, decodeProject } from './checkpoint'
 import { fitDetails } from './detail'
@@ -60,7 +62,9 @@ async function api(path, body) {
         }
       : { headers },
   )
-  const result = await res.json()
+  const result = await res.json().catch(() => {
+    throw Error('本机服务响应格式异常，请重试')
+  })
   if (session !== connectionId && path !== 'studio/connect') throw Error('连接已变更，请重试')
   if (res.status === 409) updateEngine(null)
   if (!res.ok) throw Error(result.error || '请求失败')
@@ -405,7 +409,7 @@ function panel() {
 }
 function composer() {
   return `<div class="new-project"><div class="copyzone"><h1>今天想设计什么？</h1>
-   <div class="promptbox" data-drop><textarea id="idea" aria-label="原型需求" placeholder="描述你的产品、使用场景和关键操作，或粘贴参考图…" maxlength="1600">${esc(prefs.draft)}</textarea><div class="file-preview"></div>
+   <div class="promptbox" data-drop><textarea id="idea" aria-label="原型需求" placeholder="描述你的产品、使用场景和关键操作，或粘贴参考图…" maxlength="${inputLimits.brief}">${esc(prefs.draft)}</textarea><div class="file-preview"></div>
    <div class="promptbar">${btn('attach', i('Paperclip', 17) + '参考图', 'soft attach')}<span class="sep"></span>${btn('style', i(prefs.brand ? 'SwatchBook' : 'Shapes', 17) + '<span>' + (prefs.brand ? '沿用已有风格' : '自由探索') + '</span>' + i('ChevronDown', 14), 'soft stylepick')}<span class="grow"></span>${btn('start', '生成 3 版' + i('ArrowRight', 17), 'primary start', 'title="开始生成"')}</div>
    </div><div class="ideas"><span>试试</span>${[['habit', '习惯养成']]
      .filter(([id]) => collection[id])
@@ -451,7 +455,7 @@ function drawCards() {
   $('#cards').className = 'projects ' + prefs.view
   $('#cards').innerHTML =
     contents ||
-    `<div class="empty">${i(prefs.search ? 'Search' : prefs.filter === 'trash' ? 'Trash2' : 'Star', 28)}<b>${prefs.search ? '没有找到匹配的项目' : prefs.filter === 'trash' ? '回收站为空' : '还没有收藏项目'}</b>${btn(prefs.search ? 'clear' : 'filter:home', prefs.search ? '清除搜索' : '返回项目空间', 'soft')}</div>`
+    `<div class="empty">${i(prefs.search ? 'Search' : prefs.filter === 'trash' ? 'Trash2' : 'Star', 28)}<b>${prefs.search ? '没有找到匹配的项目' : prefs.filter === 'trash' ? '回收站为空' : prefs.filter === 'home' ? '输入需求或添加参考图，新建第一个项目' : '还没有收藏项目'}</b>${btn(prefs.search ? 'clear' : 'filter:home', prefs.search ? '清除搜索' : '返回项目空间', 'soft')}</div>`
 }
 function home() {
   page = 'home'
@@ -668,6 +672,10 @@ function discussion() {
        metaHtml =
          '<span class="note-status warn">等待连接引擎后自动重画</span>' +
          btn('retry-note:' + m.id, '连接并重画', 'note-act primary-link')
+     } else if (m.status === 'interrupted') {
+       metaHtml =
+         '<span class="note-status warn">上次生成中断，未重新发送</span>' +
+         btn('retry-note:' + m.id, '重试', 'note-act primary-link')
      } else if (m.status === 'cancelled') {
        metaHtml =
          '<span class="note-status">已停止生成</span>' +
@@ -683,12 +691,14 @@ function discussion() {
          '<span class="note-status warn">尚未应用到当前方案</span>' +
          btn('retry-note:' + m.id, '按此要求重画', 'note-act primary-link')
      }
+     if (m.trimmed)
+       metaHtml += '<span class="note-status">已保留本条要求，较早的补充要求超出长度上限，未发送。</span>'
      return `<div class="note-item"><div class="bubble">${tool('remove-note:' + m.id, 'X', '移除此条要求', 'note-del', 13)}${esc(m.text)}${m.img ? '<img alt="补充参考" src="' + esc(m.img) + '">' : ''}</div><div class="note-meta">${metaHtml}</div></div>`
    })
    .join('')}</div></div>
  <div class="compose-mini">
  ${btn('rules', i('ShieldCheck', 16) + '全局规则<span class="rule-count">' + s.rules.filter(Boolean).length + '</span><span class="grow"></span>' + i('Settings2', 15), 'soft rules')}
- <div class="small-prompt" data-drop><textarea id="note" aria-label="补充需求" placeholder="告诉 AI 怎么改「${esc(t.name)}」（布局、控件、交互），发送即重画本页…" maxlength="1200">${esc(s.draft)}</textarea><div class="file-preview"></div><div class="promptbar">${tool('attach', 'Paperclip', '添加参考图')}<span class="send-hint">Enter 发送并重画</span><span class="grow"></span>${tool('send', 'ArrowUp', '发送并按此要求重画「' + esc(t.name) + '」', 'send', 18, s.draft.trim() || s.img ? '' : 'disabled')}</div></div>
+ <div class="small-prompt" data-drop><textarea id="note" aria-label="补充需求" placeholder="告诉 AI 怎么改「${esc(t.name)}」（布局、控件、交互），发送即重画本页…" maxlength="${inputLimits.note}">${esc(s.draft)}</textarea><div class="file-preview"></div><div class="promptbar">${tool('attach', 'Paperclip', '添加参考图')}<span class="send-hint">Enter 发送并重画</span><span class="grow"></span>${tool('send', 'ArrowUp', '发送并按此要求重画「' + esc(t.name) + '」', 'send', 18, s.draft.trim() || s.img ? '' : 'disabled')}</div></div>
  </div></div>`
 }
 function dots(v) {
@@ -2372,7 +2382,7 @@ async function autoSelect(online) {
             preferences: preference.map(summarize),
             options,
             notes: s.notes
-              .filter((m) => Object.hasOwn(s.steps, m.stepId) && (!m.status || m.status === 'applied'))
+              .filter((m) => Object.hasOwn(s.steps, m.stepId) && m.status === 'applied')
               .map((m) => (m.text ? (m.stepName ? '[' + m.stepName + '] ' + m.text : m.text) : ''))
               .filter(Boolean),
           })
@@ -2436,19 +2446,9 @@ function buildExplorePayload(t, prefetch = false, noteId = '') {
     parent = s.steps[t.parent]
   const prev = parent && selectedAt(parent)
   const pageNotes = prefetch ? [] : notesForStep(s, t)
-  const textNotes = pageNotes.map((m) => (m.text || '').trim()).filter(Boolean)
-  const latestNote = textNotes.at(-1) || ''
-  const earlierNotes = textNotes.slice(-5, -1)
-  const userRequest = latestNote
-    ? earlierNotes.length
-      ? latestNote + '\n补充要求：' + earlierNotes.join('；')
-      : latestNote
-    : ''
-  const referenceImages = pageNotes
-    .filter((note) => note.id === noteId)
-    .map((m) => m.img)
-    .filter((src) => typeof src === 'string' && src.startsWith('data:image/'))
-    .slice(-2)
+  const { userRequest, referenceImages, trimmed } = requestFor(pageNotes, noteId)
+  if (noteId) pageNotes.find((m) => m.id === noteId).trimmed = trimmed
+  if (trimmed) flash('已优先保留本次输入，较早的要求超出长度上限，未发送。')
   const brandStyle = style && current.brand
   const taskName = brandStyle ? '统一风格首屏' : style ? '视觉方向' : first ? '首屏' : t.name
   const instructions =
@@ -2557,6 +2557,7 @@ function applyRoundProgress(streamObj, r) {
   }
 }
 async function applyChatNote(noteId, stepId) {
+  const owner = current
   const s = state()
   const note = ensureNoteIds(s).find((m) => m.id === noteId)
   const t = s.steps[stepId]
@@ -2583,7 +2584,24 @@ async function applyChatNote(noteId, stepId) {
   scheduleSave()
   if (s.at !== t.id) setActive(t.id)
   else study()
-  await generate(t, ++task, { noteId: note.id, freshPrompt: true })
+  const runId = crypto.randomUUID()
+  note.runId = runId
+  try {
+    await generate(t, ++task, { noteId: note.id, freshPrompt: true })
+  } catch (err) {
+    if (note.runId === runId && note.status === 'generating') {
+      note.status = 'error'
+      note.error = err.message || '发送失败，可重试'
+    }
+    throw err
+  } finally {
+    if (note.runId === runId) {
+      delete note.runId
+      if (note.status === 'generating') note.status = 'interrupted'
+      scheduleSave(owner.id)
+      if (current === owner && page === 'study' && stepNow() === t && !workFor(owner).stream) study()
+    }
+  }
 }
 async function generate(t, token = ++task, opts = {}) {
   const owner = current,
@@ -2701,7 +2719,7 @@ async function generate(t, token = ++task, opts = {}) {
       streamObj.jobId = start.id
     }
     if (desktop && !background()) {
-      s.pending = { job: start.id, step: t.id }
+      s.pending = { job: start.id, step: t.id, noteId }
       scheduleSave(projId)
     }
     let p
@@ -3019,27 +3037,56 @@ function appendRound(target, r) {
     ...(reviewStates.length ? { reviewStates } : {}),
   }
 }
-function liveStart() {
+let creating = false
+async function liveStart() {
+  if (creating || pendingImage()) return
+  const img = prefs.img
+  const desc = prefs.draft.trim() || (img ? '依据参考图探索原型' : '')
+  if (!desc) return
+  const session = connectionId
+  const title =
+    desc.match(/(?:设计|创建|制作|搭建|开发)\s*「([^」\n]{1,28})」/)?.[1] ||
+    Array.from(desc).slice(0, 14).join('') ||
+    '新项目'
+  const brand = prefs.brand
+  let source
+  creating = true
+  try {
+    const result = await api('projects', { name: title, brief: desc, brand })
+    source = result.id
+  } finally {
+    creating = false
+  }
   let n = Date.now()
   while (byId('live' + n)) n++
-  const id = 'live' + n,
-    desc = prefs.draft.trim()
-  const p = {
-    id,
-    title:
-      desc.match(/(?:设计|创建|制作|搭建|开发)\s*「([^」\n]{1,28})」/)?.[1] || desc.slice(0, 14) || '新项目',
-    time: '刚刚',
-    symbol: 'FolderClosed',
-    live: true,
-    brand: prefs.brand,
-    desc,
-  }
+  const id = 'live' + n
+  const p = { id, title, source, time: '刚刚', symbol: 'FolderClosed', live: true, brand, desc }
   projects.unshift(p)
-  states[id] = freshState()
+  const s = (states[id] = freshState())
   collection[id] = { variants: [], reviews: [] }
+  const noteId = 'note-' + crypto.randomUUID()
+  if (img)
+    s.notes.push({
+      id: noteId,
+      stepId: 'style',
+      stepName: s.steps.style.name,
+      text: '',
+      img,
+      status: 'pending',
+      at: Date.now(),
+    })
+  if (session !== connectionId || page !== 'home') {
+    if (img) s.notes[0].status = 'interrupted'
+    scheduleSave(id)
+    return
+  }
+  if (prefs.img === img) Object.assign(prefs, { img: '', fileName: '' })
   current = p
-  scheduleSave()
-  visit('style').catch(fail)
+  scheduleSave(id)
+  if (img) {
+    setActive('style')
+    await applyChatNote(noteId, 'style')
+  } else await visit('style')
 }
 function fail(err) {
   if (modal.classList.contains('working') && !modal.open) return
@@ -3113,29 +3160,32 @@ function reviews() {
 }
 
 function start() {
+  if (pendingImage()) return
   if (!prefs.draft.trim() && !prefs.img) {
     $('#idea').focus()
-    flash('先描述产品，或者选择下面的一个示例')
+    flash('先描述产品或添加参考图，也可以选择下方示例')
     return
   }
-  const match = projects.find((p) => p.desc === prefs.draft)
-  const sorted = [...projects]
+  const rowsData = projects
     .filter((p) => !p.trash)
-    .sort((a, b) => (a === match ? -1 : b === match ? 1 : 0))
-  if (!sorted.length) {
-    flash('可以先从回收站恢复一个示例项目')
-    return
-  }
-  if (match && !match.trash) return route(match.id)
-  const rowsData = sorted.map((p) => ['demo:' + p.id, p.title, meta(p), p.symbol, false])
-  if (network && prefs.draft.trim() && !prefs.img)
-    rowsData.unshift(['live', '从新需求生成三种风格', '使用当前引擎，通常需要几分钟', 'WandSparkles', false])
+    .map((p) => ['open:' + p.id, p.title, meta(p), p.symbol, false])
+  if (network)
+    rowsData.unshift([
+      'live',
+      prefs.brand ? '新建项目并沿用已有风格' : '新建项目并生成三种风格',
+      prefs.img ? '首次生成会将需求和参考图发给所选引擎' : '使用当前需求创建独立项目',
+      'WandSparkles',
+      false,
+    ])
+  if (!rowsData.length) return flash('请在桌面端新建设计，或先恢复一个已有项目')
   rows(
     '开始探索',
     rowsData,
-    prefs.img
-      ? '当前版本暂不支持带参考图直接生成，请移除参考图后重试，或先体验内置示例。'
-      : '也可以选择已生成的示例体验流程。',
+    network
+      ? rowsData.length > 1
+        ? '也可以从列表继续已有项目。'
+        : '新项目保存在这台电脑上。'
+      : '离线预览可打开已有项目。请在桌面端连接引擎后生成新设计。',
   )
 }
 function rulesPanel() {
@@ -3234,7 +3284,7 @@ async function command(a) {
     case 'resume':
       if (!p) return
       if (x === 'open') p.last = Date.now()
-      if (p.live && !collection[t].variants.length) {
+      if (p.live && !collection[t].variants.length && !states[t].notes.length) {
         if (workFor(p).stream) return route(p.id)
         current = p
         await visit('style')
@@ -3328,7 +3378,7 @@ async function command(a) {
       await scan()
       break
     case 'live':
-      liveStart()
+      await liveStart()
       break
     case 'canceljob':
       hide()
@@ -3418,8 +3468,10 @@ async function command(a) {
       file.click()
       break
     case 'discard':
-      info().img = ''
+      imageReads.delete(info())
+      Object.assign(info(), { img: '', fileName: '' })
       showAttachment()
+      scheduleSave()
       break
     case 'collapse':
       if (innerWidth <= 1000) {
@@ -3599,6 +3651,7 @@ async function command(a) {
       flash('已更新本次预览的规则')
       break
     case 'send':
+      if (pendingImage()) return
       if (s.draft.trim() || s.img) {
         const target = stepNow()
         const note = {
@@ -3624,6 +3677,8 @@ async function command(a) {
       await applyChatNote(t, stepNow().id)
       break
     case 'remove-note':
+      if (workFor().stream?.noteId === t) await stopRunningJob()
+      if (s !== state()) return
       s.notes = ensureNoteIds(s).filter((m) => m.id !== t)
       cancelPrefetch()
       scheduleSave()
@@ -3683,30 +3738,53 @@ async function command(a) {
       break
   }
 }
-function attach(f) {
+const imageReads = new WeakMap()
+function pendingImage() {
+  if (!imageReads.has(info())) return false
+  flash('正在读取参考图，请稍后重试')
+  return true
+}
+async function attach(f) {
   if (!f) return
-  if (!['image/png', 'image/jpeg', 'image/webp'].includes(f.type) || f.size > 12 * 1024 * 1024) {
-    flash('请选择 12 MB 以内的 PNG、JPG 或 WebP 图片')
-    return
-  }
   const obj = info(),
-    owner = pid()
-  if (desktop || network) {
-    const reader = new FileReader()
-    reader.onload = () => {
-      obj.img = reader.result
-      obj.fileName = f.name
-      if (obj === info()) showAttachment()
-      scheduleSave(owner)
+    step = obj.at,
+    request = Symbol()
+  imageReads.set(obj, request)
+  const active = () => imageReads.get(obj) === request && obj === info() && obj.at === step
+  try {
+    if (!network || !f.size || f.size > inputLimits.imageBytes) {
+      flash(network ? imageLimitText : '请在桌面端添加参考图')
+      return
     }
-    reader.onerror = () => flash('参考图读取失败')
-    reader.readAsDataURL(f)
-    return
+    const bytes = new Uint8Array(await f.arrayBuffer())
+    if (!active()) return
+    const issue = imageProblem(bytes, f.type)
+    if (issue) return flash(issue)
+    const decoded = await createImageBitmap(f)
+    const tooLarge =
+      decoded.width * decoded.height > inputLimits.pixels ||
+      Math.max(decoded.width, decoded.height) > inputLimits.side
+    decoded.close()
+    if (tooLarge) {
+      if (active()) flash(imageLimitText)
+      return
+    }
+    const src = await new Promise((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(reader.result)
+      reader.onerror = () => reject(new Error())
+      reader.readAsDataURL(f)
+    })
+    if (!active()) return
+    obj.img = src
+    obj.fileName = f.name
+    showAttachment()
+    scheduleSave()
+  } catch {
+    if (active()) flash(invalidImage)
+  } finally {
+    if (imageReads.get(obj) === request) imageReads.delete(obj)
   }
-  if (obj.img) URL.revokeObjectURL(obj.img)
-  obj.img = URL.createObjectURL(f)
-  obj.fileName = f.name
-  showAttachment()
 }
 file.onchange = () => attach(file.files[0])
 root.oninput = (e) => {
@@ -3849,8 +3927,10 @@ function restoreDesktop() {
       if (p.live) projects.unshift(p)
       else Object.assign(byId(p.id), p)
       states[p.id] = s
+      ensureNoteIds(s)
       archiveOrphans(s)
       collection[p.id] = first
+      let completedRound
       if (s.pending) {
         const step = s.steps[s.pending.step]
         const done = unfinished.find((r) => r.key === p.source)
@@ -3858,20 +3938,26 @@ function restoreDesktop() {
           const bucket = step.id === 'style' ? collection : s.series
           const key = step.id === 'style' ? p.id : step.id
           const target = bucket[key] || { variants: [], reviews: [] }
-          if (!target.variants.some((v) => v.ref.startsWith(done.round.id + ':'))) {
+          if (!target.variants.some((v) => v.ref?.startsWith(done.round.id + ':'))) {
             bucket[key] = appendRound(target, done.round)
             step.round = bucket[key].variants.length / 3 - 1
           }
+          completedRound = Math.floor(
+            bucket[key].variants.findIndex((v) => v.ref?.startsWith(done.round.id + ':')) / 3,
+          )
         }
-        delete s.pending
         setTimeout(() => scheduleSave(p.id), 0)
         if (!done || !acceptedRound(done.round))
           setTimeout(() => flash('上次生成中断，已恢复已完成的设计。连接引擎后可以重试。'), 350)
       }
+      if (settleNotes(s, completedRound)) setTimeout(() => scheduleSave(p.id), 0)
+      delete s.pending
       for (const [id, html] of Object.entries(markup)) fragments[id] = html
-      first.reviewStates = first.reviewStates?.map((status) => (status === 'pending' ? 'failed' : status))
+      collection[p.id].reviewStates = collection[p.id].reviewStates?.map((status) =>
+        status === 'pending' ? 'failed' : status,
+      )
       const style = s.steps.style
-      if (style.selected !== null && !eligibleStyle(p, first, Math.floor(style.selected / 3))) {
+      if (style.selected !== null && !eligibleStyle(p, collection[p.id], Math.floor(style.selected / 3))) {
         style.selected = null
         visitStep(s, 'style')
         setTimeout(() => scheduleSave(p.id), 0)

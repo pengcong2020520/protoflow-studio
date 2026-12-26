@@ -1,3 +1,5 @@
+import { imageMime } from '../../shared/inputs'
+import { providerFailure } from '../errors'
 import { readFileSync } from 'node:fs'
 import type { Models } from '@earendil-works/pi-ai'
 import { schemas } from '../../shared/contracts'
@@ -63,7 +65,7 @@ async function runPi(
       req.prompt,
       req.images.map((p) => ({
         type: 'image',
-        mimeType: 'image/' + p.split('.').pop(),
+        mimeType: imageMime(p),
         data: readFileSync(p).toString('base64'),
       })),
     )
@@ -71,7 +73,7 @@ async function runPi(
     const msg = agent.state.messages.at(-1)
     check(msg?.role === 'assistant', 'Pi 无响应')
     if (msg.errorMessage)
-      throw Error(
+      throw providerFailure(
         /quota|429|rate.limit/i.test(msg.errorMessage) ? '429 Pi 限流' : 'Pi 调用失败，请检查模型和凭据',
       )
     return msg.content.map((b) => (b.type === 'text' ? b.text : '')).join('')

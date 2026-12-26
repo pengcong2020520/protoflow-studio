@@ -1,3 +1,5 @@
+import { imageMime } from '../../shared/inputs'
+import { providerFailure } from '../errors'
 import { childEnv } from './environment'
 import { launchTool, localBins as bins } from './discovery'
 import { execFile } from 'node:child_process'
@@ -42,11 +44,11 @@ export function openCodeText(output: string) {
     try {
       event = JSON.parse(line)
     } catch {
-      throw Error(cliFailure('opencode', line))
+      throw providerFailure(cliFailure('opencode', line))
     }
-    if (event?.type === 'error') throw Error(cliFailure('opencode', line))
+    if (event?.type === 'error') throw providerFailure(cliFailure('opencode', line))
     if (event?.type === 'step_finish' && event.part?.reason === 'length')
-      throw Error('OpenCode 回复过长，内容被截断')
+      throw providerFailure('OpenCode 回复过长，内容被截断')
     if (event?.type === 'text' && typeof event.part?.text === 'string') parts.push(event.part.text)
   }
   const text = parts.join('').trim()
@@ -181,8 +183,7 @@ export class LocalCli implements HarnessAdapter {
               ...files.map((f) => ({
                 type: 'image_url',
                 image_url: {
-                  url:
-                    'data:image/' + extname(f).slice(1) + ';base64,' + readFileSync(join(cwd, f), 'base64'),
+                  url: 'data:' + imageMime(f) + ';base64,' + readFileSync(join(cwd, f), 'base64'),
                 },
               })),
             ],
@@ -204,7 +205,7 @@ export class LocalCli implements HarnessAdapter {
           },
           (error, out, err) => {
             if (req.signal?.aborted) return reject(abortError())
-            if (error || quotaReached) return reject(Error(cliFailure(bin, err + '\n' + out)))
+            if (error || quotaReached) return reject(providerFailure(cliFailure(bin, err + '\n' + out)))
             resolve(out)
           },
         )
@@ -239,7 +240,7 @@ export class LocalCli implements HarnessAdapter {
       try {
         record = JSON.parse(result)
       } catch {
-        throw Error(bin + ' 未返回 JSON')
+        throw providerFailure(bin + ' 未返回 JSON')
       }
       const value = record.result
       check(!record.is_error && value, cliFailure(bin, result))

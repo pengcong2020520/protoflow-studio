@@ -1,6 +1,7 @@
+import { publicFailure } from '../errors'
 import { randomUUID } from 'node:crypto'
 import { busy, branch, type Project, type Job } from '../../shared/project'
-import { dir, persist } from '../graph/store'
+import { persist } from '../graph/store'
 import { check } from '../config/loader'
 import { sessionSignal } from '../harness/session'
 import { run, settings } from '../harness/registry'
@@ -30,7 +31,7 @@ export function cancelJob(p: Project, jobId?: string) {
   return { ok: true, cancelled }
 }
 
-export function context(p: Project, target = '') {
+export function context(p: Project) {
   return {
     name: p.name,
     rules: p.rules.filter((r) => r.enabled).map((r) => r.label),
@@ -40,7 +41,7 @@ export function context(p: Project, target = '') {
       .filter((m) => !m.suggestions?.length || m.from === 'me')
       .slice(-14)
       .map((m) => m.text),
-    references: p.refs.filter((r) => !r.target || r.target === target).map((r) => r.summary),
+    references: [],
     path: branch(p, p.selected),
   }
 }
@@ -82,7 +83,7 @@ export function job(
       persist(p)
     }
   }
-  const call = runner(p, step, controller.signal)
+  const call = runner(step, controller.signal)
   p.job = j
   p.queued = 0
   persist(p)
@@ -107,7 +108,9 @@ export function job(
         if (j.steps.at(-1) !== '已停止生成') j.steps.push('已停止生成')
       } else {
         j.status = 'error'
-        j.steps.push(e instanceof Error ? e.message : '任务失败')
+        const failure = publicFailure(e)
+        j.errorCode = failure.code
+        j.steps.push(failure.message)
       }
     } finally {
       owner?.removeEventListener('abort', cancel)
@@ -118,36 +121,11 @@ export function job(
   return j
 }
 
-export function runner(p: Project, step: (s: string) => void, signal?: AbortSignal) {
+export function runner(step: (s: string) => void, signal?: AbortSignal) {
   signal = sessionSignal(signal)
   const prefs = structuredClone(settings)
-  const refs = p.refs.slice()
-  return <K extends Schema>(
-    agent: string,
-    key: K,
-    task: string,
-    data: unknown,
-    target = '',
-    images: boolean | string[] = true,
-  ) =>
-    run(
-      agent,
-      key,
-      task,
-      data,
-      Array.isArray(images)
-        ? images
-        : images
-          ? refs
-              .filter((r) => !r.target || r.target === target)
-              .slice(-3)
-              .map((r) => dir(p.id) + '/references/' + r.file)
-          : [],
-      step,
-      prefs,
-      undefined,
-      signal,
-    )
+  return <K extends Schema>(agent: string, key: K, task: string, data: unknown, images: string[] = []) =>
+    run(agent, key, task, data, images, step, prefs, undefined, signal)
 }
 
 export type Call = ReturnType<typeof runner>
