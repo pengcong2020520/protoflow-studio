@@ -28,7 +28,11 @@ async function start() {
       .filter(Boolean)
       .join(delimiter)
   }
-  const { listening, desktopToken, unavailableProjects } = await import('../.local/desktop/backend.mjs')
+  // Type-check the server source, even on a second build with an existing
+  // esbuild bundle. Electron still loads the packaged ESM entry at runtime.
+  const entry = '../.local/desktop/backend.mjs'
+  /** @type {typeof import('../server/index')} */
+  const { listening, desktopToken, unavailableProjects } = await import(entry)
   if (!desktopToken) throw Error('桌面会话初始化失败')
   const origin = await listening
   const store = workspace(process.env.PROTOFLOW_DATA, unavailableProjects)
