@@ -9,7 +9,7 @@ import { initialSteps, setBranches } from '../studio/flow'
 import { mock } from '../server/harness/mock.adapter'
 import { chromium } from 'playwright'
 import { build } from 'esbuild'
-import { grouping } from '../server/graph/grouping'
+import { grouping } from '../shared/grouping'
 
 const dir = mkdtempSync(join(tmpdir(), 'protoflow-behavior-'))
 process.env.PROTOFLOW_DATA = dir

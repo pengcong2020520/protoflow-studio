@@ -7,7 +7,18 @@ export function clean(html: string) {
       ),
     allowedAttributes: {
       i: ['data-icon'],
-      '*': ['style', 'data-action', 'data-part', 'class', 'aria-label', 'value', 'max'],
+      '*': [
+        'style',
+        'data-action',
+        'data-part',
+        'class',
+        'aria-label',
+        'aria-selected',
+        'aria-current',
+        'aria-checked',
+        'value',
+        'max',
+      ],
     },
     transformTags: {
       '*': (tagName, attribs) => {

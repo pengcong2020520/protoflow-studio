@@ -218,3 +218,80 @@ test('实机检查浅色切深色、控件继承、跨页文字修改和操作�
     await browser.close()
   }
 })
+test('同令牌首屏和子页使用同一实际衬线字体、主按钮和语义色，嵌套分组阻止不合格画板生成', async (t) => {
+  if (!chromePath) return t.skip('需要专用截图组件')
+  const bundle = await build({
+    stdin: {
+      contents: "export * from './studio/theme'; export * from './studio/acceptance'",
+      resolveDir: process.cwd(),
+    },
+    bundle: true,
+    format: 'iife',
+    globalName: 'ui',
+    write: false,
+  })
+  const browser = await chromium.launch({ executablePath: chromePath })
+  try {
+    const page = await browser.newPage({ offline: true })
+    await page.addScriptTag({ content: bundle.outputFiles[0].text })
+    const graph = assemble('原型', draft(), 1, false)
+    const result = await page.evaluate(
+      async ({ graph, visual }) => {
+        const ui = (window as any).ui as typeof import('../studio/theme') &
+          typeof import('../studio/acceptance')
+        const main =
+          '<main style="width:375px;height:706px"><button data-action="go" style="width:210px;height:44px;background:' +
+          visual.primary +
+          ';color:' +
+          visual.onPrimary +
+          ';border-radius:15px">提交更改</button></main>'
+        const first = ui.alignPage(main, visual, ui.visualGuide(visual, main))
+        const child = ui.alignPage(
+          main.replace('15px', '3px').replace('<main style="', '<main style="font-family:monospace;'),
+          visual,
+          ui.visualGuide(visual, first),
+        )
+        graph.nodes.forEach((n, i) => {
+          n.htmlFragment = i ? child : first
+        })
+        await ui.inspectTheme(graph, visual)
+        const template = document.createElement('template')
+        template.innerHTML = first
+        const root = template.content.firstElementChild as HTMLElement
+        const errors: string[] = []
+        for (const html of [
+          child.replace(/font-family:[^;]+;/, 'font-family: monospace;'),
+          child.replace('border-radius: 15px', 'border-radius: 3px'),
+          child.replace(
+            '</main>',
+            '<button style="width:210px;height:44px;background:#fe00fa;color:' +
+              visual.onPrimary +
+              '">第二项</button></main>',
+          ),
+          child.replace(
+            '</main>',
+            '<div style="border:1px solid;width:260px;height:88px"><div style="background:#eee;border-radius:10px;width:200px;height:50px">统计</div></div></main>',
+          ),
+        ]) {
+          graph.nodes[1].htmlFragment = html
+          try {
+            await ui.inspectTheme(graph, visual)
+            errors.push('')
+          } catch (e) {
+            errors.push(String(e))
+          }
+        }
+        return { font: root.style.fontFamily, errors, leaked: document.querySelectorAll('iframe').length }
+      },
+      { graph, visual: { ...sampleLooks[0], display: 'serif' as const } },
+    )
+    assert.match(result.font, /Georgia/)
+    assert.match(result.errors[0], /基础字体/)
+    assert.match(result.errors[1], /主按钮样式/)
+    assert.match(result.errors[2], /主按钮样式/)
+    assert.match(result.errors[3], /嵌套面板/)
+    assert.equal(result.leaked, 0)
+  } finally {
+    await browser.close()
+  }
+})

@@ -10,15 +10,14 @@ import { childEnv } from '../server/harness/environment'
 import { resolveShell } from '../server/harness/renderer'
 import { connectionId, inSession, replaceSession } from '../server/harness/session'
 import { run } from '../server/harness/registry'
-import { registerBackgroundReview, clearBackgroundReview, runner } from '../server/workflow/engine'
+import { runner } from '../server/workflow/engine'
 import { demo } from '../shared/example'
 
-test('断开时同步中止旧的后台复核与等待中的异步步骤，禁止旧请求借用新连接', async () => {
+test('断开时同步中止旧连接等待中的异步步骤，禁止旧请求借用新连接', async () => {
   replaceSession(true)
   const id = connectionId()
   const pending = Promise.withResolvers<void>()
   const done = Promise.withResolvers<unknown>()
-  const background = registerBackgroundReview('test-project', 'test-round')
   const call = runner(demo, () => {})
   assert.ok(
     inSession(id, () => {
@@ -31,7 +30,6 @@ test('断开时同步中止旧的后台复核与等待中的异步步骤，禁�
   )
   replaceSession(true)
   try {
-    assert.equal(background.signal.aborted, true)
     assert.notEqual(connectionId(), id)
     assert.equal(
       inSession(id, () => assert.fail()),
@@ -41,7 +39,6 @@ test('断开时同步中止旧的后台复核与等待中的异步步骤，禁�
     await assert.rejects(done.promise, { name: 'AbortError' })
     await assert.rejects(call('architect-diverger', 'probe', 'old', {}), { name: 'AbortError' })
   } finally {
-    clearBackgroundReview('test-project', 'test-round', background)
     replaceSession(false)
   }
 })

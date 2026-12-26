@@ -12,7 +12,8 @@ export type Round = {
   kind: string
   nodeId: string
   version: number
-  visualMode?: 'compare' | 'shared'
+  visualMode?: 'compare' | 'shared' | 'sample'
+  comparedScreens?: number
   geometry?: Partial<Record<Variant['variantKey'], FrameLayout>>
   directions?: Partial<Record<Variant['variantKey'], Direction & { key: string; display: string }>>
   reviews?: VisualReview[]
@@ -21,6 +22,36 @@ export type Round = {
   cards: Variant[]
   complete: boolean
 }
+// A stored "done" flag alone cannot certify a round. Check the final review,
+// including all pairs after incremental repairs. Legacy records lack a count.
+export function passedReview(reviews?: VisualReview[], history?: number) {
+  const last = reviews?.at(-1)
+  if (!last || !Array.isArray(last.redraw) || last.redraw.length || !Array.isArray(last.checks)) return false
+  const count = history ?? (last.checks.length - 3) / 3
+  if (count < 0 || count % 3 !== 0 || last.checks.length !== 3 + 3 * count) return false
+  const pairs = new Set(['A/B', 'A/C', 'B/C'])
+  for (let i = 1; i <= count; i++) for (const key of ['A', 'B', 'C']) pairs.add(key + '/H' + i)
+  return (
+    last.checks.every(
+      (c) =>
+        c &&
+        c.similarStyle === false &&
+        c.similarLayout === false &&
+        typeof c.evidence === 'string' &&
+        c.evidence.trim().length >= 4 &&
+        pairs.delete(c.pair),
+    ) && !pairs.size
+  )
+}
+
+export function acceptedRound(r: Round) {
+  return (
+    r.complete &&
+    r.cards.length === 3 &&
+    (r.visualMode !== 'compare' || (r.reviewState === 'done' && passedReview(r.reviews, r.comparedScreens)))
+  )
+}
+
 export type Rule = { id: string; label: string; enabled: boolean }
 export type Job = {
   id: string

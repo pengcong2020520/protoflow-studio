@@ -211,7 +211,10 @@ test('增量看图审查仅发送涉及变更卡片的组合，跳过无关历�
       const pairs = (data as { pairs: string[] }).pairs
       asked.push(pairs)
       const [file] = images as string[]
-      const code = file.split('/').at(-1)!.replace(/\.png$/, '')
+      const code = file
+        .split('/')
+        .at(-1)!
+        .replace(/\.png$/, '')
       return {
         imageCode: code,
         checks: pairs.map((pair) => ({
@@ -228,12 +231,90 @@ test('增量看图审查仅发送涉及变更卡片的组合，跳过无关历�
   const sent = asked.flat()
   assert.equal(sent.length, 11) // C/A? No: A/C, B/C + C/H1..H9
   assert.ok(sent.every((pair) => pair.split('/').includes('C')))
-  assert.equal(
-    incremental.checks.filter((c) => c.evidence === '增量复核通过').length,
-    11,
-  )
-  assert.equal(
-    incremental.checks.filter((c) => c.evidence === '离线模拟对照').length,
-    19,
-  )
+  assert.equal(incremental.checks.filter((c) => c.evidence === '增量复核通过').length, 11)
+  assert.equal(incremental.checks.filter((c) => c.evidence === '离线模拟对照').length, 19)
+})
+test('待审、失败、相似或缺少组合的记录均不能选用，也不会进入后续历史', async (t) => {
+  const { acceptedRound, passedReview } = await import('../shared/project')
+  const { visualOf } = await import('../shared/visual')
+  const p = create('review-gate', '等待复核')
+  const hold = Promise.withResolvers<void>()
+  const reviewing = Promise.withResolvers<void>()
+  t.mock.method(mock, 'run', async (req: Request) => {
+    if (req.schema === 'visual-review') {
+      reviewing.resolve()
+      await hold.promise
+      throw Error('429 复核繁忙')
+    }
+    return original(req)
+  })
+  explore(p)
+  try {
+    await reviewing.promise
+    const round = p.rounds[0]
+    assert.equal(round.cards.length, 3)
+    assert.equal(round.reviewState, 'pending')
+    assert.equal(round.complete, false)
+    assert.equal(visualOf(p, round.id + ':A'), undefined)
+    assert.throws(() => explore(p, { visualFrom: round.id + ':A' }), /视觉来源/)
+    assert.throws(() => explore(p, { parent: round.id + ':B' }), /上级方案/)
+  } finally {
+    hold.resolve()
+  }
+  while (busy(p)) await wait(5)
+  const rejected = p.rounds[0]
+  assert.equal(p.job?.status, 'error')
+  assert.equal(rejected.reviewState, 'failed')
+  assert.equal(acceptedRound({ ...rejected, complete: true }), false)
+  t.mock.restoreAll()
+  assert.equal(await generate(p), 'waiting')
+  const accepted = p.rounds.at(-1)!
+  assert.equal(accepted.comparedScreens, 0)
+  assert.equal(acceptedRound(accepted), true)
+  const proof = structuredClone(accepted.reviews!)
+  assert.equal(passedReview(proof, 3), false)
+  proof[0].checks[0].similarStyle = true
+  assert.equal(passedReview(proof), false)
+  proof[0].checks[0] = proof[0].checks[1]
+  assert.equal(passedReview(proof), false)
+})
+
+test('重画未通过看图复核，原卡、视图、历史与审查结论保持不变', async (t) => {
+  const { redrawCard } = await import('../server/workflow/explore')
+  const p = create('atomic-review', '更换卡片')
+  assert.equal(await generate(p), 'waiting')
+  const before = structuredClone(p.rounds[0])
+  let reviews = 0
+  t.mock.method(mock, 'run', async (req: Request) => {
+    const response = await original(req)
+    if (req.schema === 'visual-review') {
+      reviews++
+      const value = response as Output<'visual-review'>
+      value.checks.find((c) => c.pair === 'A/B')!.similarLayout = true
+    }
+    return response
+  })
+  redrawCard(p, { roundId: before.id, variantKey: 'B' })
+  while (busy(p)) await wait(5)
+  assert.equal(p.job?.status, 'error')
+  assert.ok(reviews >= 1)
+  assert.deepEqual(p.rounds[0], before)
+})
+test('重启将待审与伪完成的旧轮次标为失败，保留原预览供恢复', async () => {
+  const { create, get, loadProjects, persist } = await import('../server/graph/store')
+  const { demo } = await import('../shared/example')
+  const p = create('restart-review', '重启审查')
+  p.rounds = ['pending', 'done', 'failed'].map((status, index) => ({
+    ...structuredClone(demo.rounds[0]),
+    id: 'stored' + index,
+    visualMode: 'compare' as const,
+    complete: true,
+    reviewState: status as 'pending' | 'done' | 'failed',
+  }))
+  p.job = { id: 'working', type: 'review', status: 'running', steps: [] }
+  persist(p)
+  loadProjects()
+  const loaded = get(p.id)
+  assert.equal(loaded.job?.status, 'error')
+  assert.ok(loaded.rounds.every((r) => !r.complete && r.reviewState === 'failed' && r.cards.length === 3))
 })

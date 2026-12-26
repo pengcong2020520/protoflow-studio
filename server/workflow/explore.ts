@@ -1,5 +1,5 @@
 import type { Browser } from 'playwright'
-import { chromePath, launchRenderer } from '../harness/renderer'
+import { chromePath, launchRenderer, missingRenderer } from '../harness/renderer'
 import { destinations, isReturn } from '../../shared/destinations'
 import { directionCollision, labelKey, repeatedLayout } from './directions'
 import { reviewScreens } from './review'
@@ -8,7 +8,14 @@ import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { type Project, type Round, type VisualReview, findCard, branch } from '../../shared/project'
+import {
+  acceptedRound,
+  type Project,
+  type Round,
+  type VisualReview,
+  findCard,
+  branch,
+} from '../../shared/project'
 import type { Direction, Variant, Visual } from '../../shared/contracts'
 import { dir, persist } from '../graph/store'
 import { check, validate } from '../config/loader'
@@ -22,7 +29,7 @@ import {
   describeVisual,
   redesignTask,
 } from './visual'
-import { clearBackgroundReview, context, job, registerBackgroundReview, runner } from './engine'
+import { context, job } from './engine'
 
 export type ReferenceImage = { ext: 'png' | 'jpg' | 'webp'; data: Buffer }
 
@@ -58,44 +65,6 @@ function createBrowserPool() {
       await b?.close().catch(() => {})
     },
   }
-}
-
-function scheduleAsyncReview(
-  p: Project,
-  round: Round,
-  earlier: Variant[],
-  opts?: { previous?: VisualReview['checks']; changed?: Set<Variant['variantKey']> },
-) {
-  const controller = registerBackgroundReview(p.id, round.id)
-  const snapshot = structuredClone(round.cards)
-  const signatures = new Map(snapshot.map((c) => [c.variantKey, c.htmlFragment]))
-  setImmediate(async () => {
-    const pool = createBrowserPool()
-    try {
-      const browser = await pool.get()
-      if (controller.signal.aborted) return
-      const call = runner(p, () => {}, controller.signal)
-      const review = await reviewScreens(snapshot, earlier, call, {
-        previous: opts?.previous,
-        changed: opts?.changed,
-        browser,
-      })
-      if (controller.signal.aborted) return
-      const stale = round.cards.some((c) => signatures.get(c.variantKey) !== c.htmlFragment)
-      if (stale) return
-      round.reviews = [review]
-      round.reviewState = 'done'
-      persist(p)
-    } catch {
-      if (!controller.signal.aborted) {
-        round.reviewState = 'failed'
-        persist(p)
-      }
-    } finally {
-      clearBackgroundReview(p.id, round.id, controller)
-      await pool.close()
-    }
-  })
 }
 
 // Inspect raw actions before destinations() collapses equal titles. A list
@@ -149,11 +118,10 @@ export function explore(
     requiredPages?: string[]
     visualFrom?: string
     fresh?: boolean
-    asyncReview?: boolean
     prefetch?: boolean
   } = {},
 ) {
-  const { parent = p.selected, prompt = '', visualFrom, fresh, asyncReview = false, prefetch = false } = opts
+  const { parent = p.selected, prompt = '', visualFrom, fresh, prefetch = false } = opts
   const userRequest = (opts.userRequest || '').trim()
   const referenceImages = opts.referenceImages ?? []
   check(!prefetch || (!userRequest && !referenceImages.length), '后台预备不接受对话和附图')
@@ -165,7 +133,8 @@ export function explore(
     '目标页面列表无效',
   )
   check(
-    !parent || (findCard(p, parent) && p.rounds.some((r) => r.complete && parent.startsWith(r.id + ':'))),
+    !parent ||
+      (findCard(p, parent) && p.rounds.some((r) => acceptedRound(r) && parent.startsWith(r.id + ':'))),
     '上级方案不存在或未完成',
   )
   check(!fresh || (!parent && !visualFrom), '仅首屏可以重新探索视觉')
@@ -173,7 +142,9 @@ export function explore(
     check(
       typeof visualFrom === 'string' &&
         !parent &&
-        p.rounds.some((r) => r.complete && !r.nodeId && !r.parent && visualFrom.startsWith(r.id + ':')) &&
+        p.rounds.some(
+          (r) => acceptedRound(r) && !r.nodeId && !r.parent && visualFrom.startsWith(r.id + ':'),
+        ) &&
         findCard(p, visualFrom) &&
         visualOf(p, visualFrom),
       '无效的视觉来源',
@@ -187,6 +158,7 @@ export function explore(
         : activeVisual(p)
   const compare = !!fresh || (!parent && !inherited && !p.brand)
   const agent = 'architect-diverger'
+  check(chromePath, missingRenderer)
   const kind = prefetch ? '预备下一轮' : compare ? '视觉探索' : '布局探索'
   const path = branch(p, parent)
   const roundId = randomUUID()
@@ -209,10 +181,10 @@ export function explore(
       try {
         // Only accepted batches enter the exclusion history.
         const excludedRecipes = p.rounds
-          .filter((r) => r.complete)
+          .filter((r) => acceptedRound(r))
           .flatMap((r) => r.cards.map((c) => c.recipe))
         const excluded = excludedRecipes.map(signature)
-        const history = p.rounds.filter((r) => r.visualMode === 'compare' && r.complete)
+        const history = p.rounds.filter((r) => r.visualMode === 'compare' && acceptedRound(r))
         const previous = history.flatMap((r) => Object.values(r.visuals ?? {}))
         const data = {
           ...context(p),
@@ -456,19 +428,8 @@ export function explore(
         signal.throwIfAborted()
         if (compare) {
           const earlier = history.flatMap((r) => r.cards)
-          if (asyncReview) {
-            validate('three-variants', {
-              stepId: round.id,
-              excludedRecipesApplied: excluded,
-              variants: round.cards,
-            })
-            round.reviewState = 'pending'
-            round.complete = true
-            persist(p)
-            step('三版已就绪，后台看图复核中')
-            scheduleAsyncReview(p, round, earlier)
-            return 'waiting'
-          }
+          round.reviewState = 'pending'
+          round.comparedScreens = earlier.length
           round.reviews = []
           let prevChecks: VisualReview['checks'] | undefined
           let changedKeys: Set<Variant['variantKey']> | undefined
@@ -522,8 +483,17 @@ export function explore(
           excludedRecipesApplied: excluded,
           variants: round.cards,
         })
+        signal.throwIfAborted()
         round.complete = true
+        check(acceptedRound(round), '看图复核未通过，请重试')
         return 'waiting'
+      } catch (error) {
+        const attempted = p.rounds.find((r) => r.id === roundId)
+        if (attempted?.visualMode === 'compare') {
+          attempted.complete = false
+          attempted.reviewState = 'failed'
+        }
+        throw error
       } finally {
         refFiles.cleanup()
         await pool.close()
@@ -557,12 +527,15 @@ export function redrawCard(
       required.every((n) => typeof n === 'string' && n.trim() && n.length <= 100),
     '目标页面列表无效',
   )
-  const round = p.rounds.find((r) => r.id === roundId && r.complete)
+  const round = p.rounds.find((r) => r.id === roundId && acceptedRound(r))
   check(round, '目标轮次不存在或未完成')
+  check(chromePath, missingRenderer)
   const oldCard = round.cards.find((c) => c.variantKey === key)
   check(oldCard, '目标方案不存在')
   const others = round.cards.filter((c) => c.variantKey !== key)
-  const compareMode = round.visualMode === 'compare' && !visualFrom
+  check(!detached || round.visualMode === 'sample', '仅内置示例允许独立派生')
+  check(!visualFrom || visualOf(p, visualFrom), '视觉来源未通过复核')
+  const compareMode = round.visualMode === 'compare' && !detached
   const lockedVisual = !compareMode
     ? (visualFrom ? visualOf(p, visualFrom) : round.visuals?.[key]) || activeVisual(p)
     : undefined
@@ -581,10 +554,12 @@ export function redrawCard(
         : ''
       try {
         const excludedRecipes = p.rounds
-          .filter((r) => r.complete)
+          .filter((r) => acceptedRound(r))
           .flatMap((r) => r.cards.map((c) => c.recipe))
         const excluded = excludedRecipes.map(signature)
-        const history = p.rounds.filter((r) => r.visualMode === 'compare' && r.complete && r.id !== round.id)
+        const history = p.rounds.filter(
+          (r) => r.visualMode === 'compare' && acceptedRound(r) && r.id !== round.id,
+        )
         const siblings = others.map((c) => c.recipe)
         const data = {
           ...context(p),
@@ -778,35 +753,50 @@ export function redrawCard(
             step('方案 ' + key + ' 已重画')
             return 'waiting'
           }
-          const prevChecks = round.reviews?.at(-1)?.checks
+          // Keep the accepted card intact until the new three-card set passes.
+          // A history label can refer to a different page after another round
+          // is edited, so a manual replacement starts a new full comparison.
+          let verified: VisualReview | undefined
+          const earlier = history.flatMap((r) => r.cards)
+          if (compareMode) {
+            step('正在复核重画后的方案 ' + key)
+            verified = await reviewScreens(
+              round.cards.map((c) => (c.variantKey === key ? card : c)),
+              earlier,
+              call,
+              { browser },
+            )
+            signal.throwIfAborted()
+            const hits = verified.checks.filter((c) => c.similarLayout || c.similarStyle)
+            if (hits.length) {
+              issue = '实图仍有相似，请重新构思布局和视觉。' + hits.map((c) => c.evidence).join('。')
+              check(
+                !attempt && hits.every((c) => c.pair.split('/').includes(key)),
+                '重画未通过相似性复核，已保留原方案，请重试',
+              )
+              discarded.push({
+                title: card.title,
+                recipe: card.recipe,
+                visual: nextVisual,
+                direction: nextDirection,
+              })
+              step('看图发现相似，重新设计 ' + key)
+              continue
+            }
+          }
+          signal.throwIfAborted()
           const idx = round.cards.findIndex((c) => c.variantKey === key)
           round.cards[idx] = card
           round.visuals = { ...round.visuals, [key]: nextVisual }
           if (dirInfo) round.directions = { ...round.directions, [key]: dirInfo }
           if (geometry && compareMode) round.geometry = { ...round.geometry, [key]: geometry }
-          if (round.reviews?.length) {
-            const last = round.reviews.at(-1)!
-            last.redraw = last.redraw.filter((k) => k !== key)
-            last.checks = last.checks.map((c) =>
-              c.pair.split('/').includes(key)
-                ? { ...c, similarLayout: false, similarStyle: false, evidence: '已重画待复核' }
-                : c,
-            )
+          if (verified) {
+            round.reviews = [verified]
+            round.comparedScreens = earlier.length
+            round.reviewState = 'done'
           }
-          if (compareMode) {
-            round.reviewState = 'pending'
-            persist(p)
-            step('方案 ' + key + ' 已重画，后台增量复核中')
-            scheduleAsyncReview(
-              p,
-              round,
-              history.flatMap((r) => r.cards),
-              prevChecks ? { previous: prevChecks, changed: new Set([key]) } : undefined,
-            )
-          } else {
-            persist(p)
-            step('方案 ' + key + ' 已重画')
-          }
+          persist(p)
+          step('方案 ' + key + (verified ? ' 已重画并通过复核' : ' 已重画'))
           return 'waiting'
         }
         throw Error('单卡重画未完成')

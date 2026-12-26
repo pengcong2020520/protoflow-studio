@@ -10,31 +10,6 @@ const activeJobs = new Map<
   string,
   { jobId: string; priority: 'foreground' | 'prefetch'; controller: AbortController }
 >()
-const bgReviews = new Map<string, AbortController>()
-
-export function registerBackgroundReview(projectId: string, roundId: string) {
-  const key = projectId + ':' + roundId
-  bgReviews.get(key)?.abort()
-  const controller = new AbortController()
-  const owner = sessionSignal()
-  owner?.throwIfAborted()
-  const abort = () => controller.abort()
-  owner?.addEventListener('abort', abort, { once: true })
-  controller.signal.addEventListener('abort', () => owner?.removeEventListener('abort', abort), {
-    once: true,
-  })
-  bgReviews.set(key, controller)
-  return controller
-}
-
-export function clearBackgroundReview(projectId: string, roundId: string, controller?: AbortController) {
-  const key = projectId + ':' + roundId
-  const cur = bgReviews.get(key)
-  if (!cur) return
-  if (controller && cur !== controller) return
-  cur.abort()
-  bgReviews.delete(key)
-}
 
 export function cancelJob(p: Project, jobId?: string) {
   const active = activeJobs.get(p.id)

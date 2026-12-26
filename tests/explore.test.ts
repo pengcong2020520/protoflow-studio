@@ -287,8 +287,14 @@ test('非阻塞小尺寸建议经 DOM 自愈后不触发整页模型重画', asy
     return {
       ...original,
       htmlFragment: original.htmlFragment
-        .replace('<button data-action="go"', '<button data-action="go" style="height:16px;padding:0;border:0"')
-        .replace('今日习惯', '<span style="font-size:10px">标签一</span><span style="font-size:10px">标签二</span><span style="font-size:10px">标签三</span>'),
+        .replace(
+          '<button data-action="go"',
+          '<button data-action="go" style="height:16px;padding:0;border:0"',
+        )
+        .replace(
+          '今日习惯',
+          '<span style="font-size:10px">标签一</span><span style="font-size:10px">标签二</span><span style="font-size:10px">标签三</span>',
+        ),
     }
   })
   explore(project)
@@ -297,23 +303,21 @@ test('非阻塞小尺寸建议经 DOM 自愈后不触发整页模型重画', asy
   assert.deepEqual(counts, { A: 1, B: 1, C: 1 })
 })
 
-test('异步看图审查先放行三版卡片，随后在后台补全 reviews', async () => {
+test('实时显示三版预览，只有看图审查完成后才能选择', async () => {
   configure({ ...settings, defaultAdapter: 'mock', agentOverrides: {}, fallback: '' })
   const p = create('异步审查', '习惯打卡')
-  explore(p, { asyncReview: true })
+  explore(p)
   while (busy(p)) await wait(5)
   assert.equal(p.job?.status, 'waiting', p.job?.steps.at(-1))
   const r = p.rounds[0]
   assert.equal(r.complete, true)
   assert.equal(r.cards.length, 3)
-  assert.ok(r.reviewState === 'pending' || r.reviewState === 'done')
-  for (let i = 0; i < 60 && r.reviewState === 'pending'; i++) await wait(50)
   assert.equal(r.reviewState, 'done')
   assert.equal(r.reviews?.length, 1)
   assert.equal(r.reviews![0].checks.length, 3)
 })
 
-test('单卡重画在风格对比和共享视觉两类轮次均只调用一次模型并保留其余两版', async (t) => {
+test('单卡重画只重新绘制目标版，风格对比完整复核，保留其余两版', async (t) => {
   const { redrawCard } = await import('../server/workflow/explore')
   const { mock } = await import('../server/harness/mock.adapter')
   const base = mock.run.bind(mock)
@@ -361,7 +365,9 @@ test('单卡重画在风格对比和共享视觉两类轮次均只调用一次�
         infoDimension: 'redrawn-info-b',
         interactionModel: 'redrawn-action-b',
       },
-      actions: [{ actionId: 'go', label: '继续', kind: 'inline-state', stateDesc: '更新', suggestedTargetTitle: '' }],
+      actions: [
+        { actionId: 'go', label: '继续', kind: 'inline-state', stateDesc: '更新', suggestedTargetTitle: '' },
+      ],
       htmlFragment:
         '<div style="width:375px;height:706px;background:' +
         data.visual.canvas +

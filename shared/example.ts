@@ -319,7 +319,7 @@ export const demo: Project = {
       parent: '',
       depth: 1,
       kind: '视觉探索',
-      visualMode: 'compare',
+      visualMode: 'sample',
       visuals: { A: sampleLooks[0], B: sampleLooks[1], C: sampleLooks[2] },
       nodeId: '',
       version: 0,

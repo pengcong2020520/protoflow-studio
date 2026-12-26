@@ -1,4 +1,4 @@
-import type { Project } from './project'
+import { acceptedRound, type Project } from './project'
 import type { Variant, Visual } from './contracts'
 
 export const displayNames = { serif: '衬线标题', sans: '黑体标题', mono: '等宽数字', rounded: '圆体标题' }
@@ -12,7 +12,7 @@ export const faces = {
 export const radii = { square: 0, small: 6, large: 22, pill: 100 }
 export function visualOf(p: Project, id: string) {
   const [round, key] = id.split(':')
-  return p.rounds.find((r) => r.id === round)?.visuals?.[key as Variant['variantKey']]
+  return p.rounds.find((r) => r.id === round && acceptedRound(r))?.visuals?.[key as Variant['variantKey']]
 }
 export function activeVisual(p: Project) {
   const selected = p.selected || p.visualSource

@@ -11,8 +11,9 @@ import { bindPage, session, slots } from './behavior'
 import { alignPage, fitShortLabels, visualGuide, withReturn } from './theme'
 import { assemble, reviewCopy, withChanges } from './panorama'
 import { layout } from '../shared/layout'
+import { inspectTheme, measureTheme, themeIssues } from './acceptance'
 import { lint } from '../shared/lint'
-import { initialRules } from '../shared/project'
+import { initialRules, acceptedRound, passedReview } from '../shared/project'
 import { pages, nearest, initialSteps, stories, liveBranches, setBranches, matchStyle } from './flow'
 const { collection, fragments, mode: runtime } = JSON.parse($('#data').textContent)
 let board,
@@ -108,10 +109,7 @@ function series(node = stepNow()) {
   const guide = visualGuide(base.v, fragments[origin.id])
   const variants = raw.variants.map((d) => {
     const id = origin.id + '-' + node.id + '-' + d.id
-    const html =
-      node.id === 'first' && JSON.stringify(d.v) === JSON.stringify(base.v)
-        ? fragments[d.id]
-        : alignPage(fragments[d.id], d.v, guide)
+    const html = alignPage(fragments[d.id], d.v, guide)
     const aligned =
       node.id === 'first'
         ? { html: fitShortLabels(html), actions: d.actions }
@@ -203,7 +201,6 @@ function workFor(project = current) {
   return projectJobs.get(project)
 }
 let idleTimer = null,
-  reviewTimer = null,
   pendingAfterConnect = null
 const lastStepError = {}
 function isStreamingHere(t = stepNow()) {
@@ -219,8 +216,18 @@ function isRedrawingCard(c, t = stepNow()) {
   const { redraw } = workFor()
   return redraw?.stepId === t.id && redraw.index === c.index
 }
-function roundReviewState(t = stepNow(), r = t.round) {
-  return originals(t).reviewStates?.[r]
+function eligibleStyle(project, source, round) {
+  if (!source.variants[round * 3]) return false
+  if (!project.live && round === 0) return true // Bundled, non-generated example.
+  if (project.brand && !source.reviewStates?.[round]) return true
+  return (
+    source.reviewStates?.[round] === 'done' &&
+    passedReview(source.reviews[round], source.comparedScreens?.[round])
+  )
+}
+function canSelect(step, index) {
+  if (step.id !== 'style') return true
+  return eligibleStyle(current, originals(step), Math.floor(index / 3))
 }
 function stopIdleTimer() {
   clearTimeout(idleTimer)
@@ -236,7 +243,6 @@ function finishRequest(owner, currentJob) {
 function retireConnection() {
   task++
   stopIdleTimer()
-  stopReviewTimer()
   for (const project of projects) {
     const work = projectJobs.get(project)
     if (!work) continue
@@ -309,10 +315,6 @@ function friendlyStatus(text, fallback) {
   )
     return fallback
   return text
-}
-function stopReviewTimer() {
-  clearTimeout(reviewTimer)
-  reviewTimer = null
 }
 const states = {}
 for (const p of projects) states[p.id] = freshState()
@@ -673,14 +675,12 @@ function studyCard(c) {
   <div class="v-actions"><span class="skel-btn">重新绘制中…</span></div>
  </article>`
   }
-  const latestReview = bundle().reviews[Math.floor(c.index / 3)]?.at(-1)
-  const similarHit = network && latestReview?.redraw?.includes(c.key)
+  const eligible = canSelect(t, c.index)
   return `<article class="variant ${(t.mobileChoice || 0) === j ? 'phone-visible ' : ''}${on ? 'picked' : ''}">
-  <div class="v-name"><span class="varnum">${letters[j]}</span><h3 title="${esc(c.title)}">${esc(t.id === 'style' ? caption(c) : c.title)}</h3><span class="grow"></span>${network ? tool('redraw:' + c.index, 'RefreshCw', '只换 ' + letters[j] + ' 版', 'redraw-btn', 15, workFor().redraw || isStreamingHere(t) ? 'disabled' : '') : ''}${tool('enlarge:' + c.index, 'Maximize2', '放大' + letters[j] + '版', '', 16)}</div>
-  ${similarHit ? btn('redraw:' + c.index, i('ScanEye', 13) + '<span>与历史相似 · 只换这版</span>', 'similar-tip', workFor().redraw || isStreamingHere(t) ? 'disabled' : '') : ''}
+  <div class="v-name"><span class="varnum">${letters[j]}</span><h3 title="${esc(c.title)}">${esc(t.id === 'style' ? caption(c) : c.title)}</h3><span class="grow"></span>${network && eligible ? tool('redraw:' + c.index, 'RefreshCw', '只换 ' + letters[j] + ' 版', 'redraw-btn', 15, workFor().redraw || isStreamingHere(t) ? 'disabled' : '') : ''}${tool('enlarge:' + c.index, 'Maximize2', '放大' + letters[j] + '版', '', 16)}</div>
   ${btn('palette:' + c.index, dots(v) + '<span>' + (t.id === 'first' ? esc(caption(c)) : { serif: '衬线标题', sans: '无衬线', mono: '等宽数字', rounded: '圆体标题' }[v.display] + ' · ' + { square: '直角', small: '小圆角', large: '大圆角', pill: '胶囊' }[v.corners]) + '</span>' + i('ChevronRight', 12), 'colors', 'aria-label="查看' + letters[j] + '版视觉规范"')}
   ${btn('enlarge:' + c.index, picture(c.id, c.title), 'mini-phone', 'aria-label="查看' + letters[j] + '版 ' + esc(c.title) + '"')}
-  <div class="v-actions">${btn('pick:' + c.index, (on ? i('Check', 16) + '已选用，继续' : actionLabel(t)) + i('ArrowRight', 15), on ? 'primary choose' : 'outline choose')}</div>
+  <div class="v-actions">${btn('pick:' + c.index, (on ? i('Check', 16) + '已选用，继续' : actionLabel(t)) + i('ArrowRight', 15), on ? 'primary choose' : 'outline choose', eligible && !workFor().redraw ? '' : 'disabled')}</div>
  </article>`
 }
 function streamSlot(key, j, t) {
@@ -782,7 +782,7 @@ function study() {
     r = t.round,
     b = bundle(),
     reviews = b.reviews[r],
-    reviewState = roundReviewState(t, r),
+    blocked = t.id === 'style' && b.variants.length > 0 && !canSelect(t, r * 3),
     total = b.variants.length,
     streaming = isStreamingHere(t)
   const parent = s.steps[t.parent]
@@ -791,7 +791,8 @@ function study() {
   const cardsHtml = streaming
     ? letters.map((k, j) => streamSlot(k, j, t)).join('')
     : roundItems().map(studyCard).join('')
-  const stepErr = lastStepError[pid() + ':' + t.id] || ''
+  const stepErr =
+    lastStepError[pid() + ':' + t.id] || (blocked ? '这轮未通过看图复核，保留预览。请重新生成后再选用。' : '')
   const emptyStageHtml =
     !streaming && !roundItems().length
       ? `<div class="empty-stage">
@@ -813,7 +814,7 @@ function study() {
     topbar() +
     `<section class="workspace">${discussion()}<div class="side-mask" data-act="collapse"></div><div class="stage">
  <div class="study-heading unified"><div class="titles">${tool('collapse', 'PanelLeftOpen', '展开设计对话', 'reveal-side')}${stageNav()}
- ${reviews?.length ? btn('review', i('ScanEye', 15) + '已比对 ' + reviews.at(-1).checks.length + ' 对' + (reviews.at(-1).redraw.length ? ' · 有相似' : ''), 'review-link') : reviewState === 'pending' ? '<span class="review-pending">' + i('ScanEye', 14) + '后台比对中…</span>' : ''}</div>
+ ${reviews?.length ? btn('review', i('ScanEye', 15) + '已比对 ' + reviews.at(-1).checks.length + ' 对' + (reviews.at(-1).redraw.length ? ' · 有相似' : ''), 'review-link') : ''}</div>
  <div class="actions">${btn('gallery', i('GalleryHorizontalEnd', 16) + '全部 ' + total + ' 版', 'soft all')}<span class="sep"></span>${nextBtnHtml(t)}${delegateBtn}</div></div>
  ${streamBarHtml(t)}
  ${stepErr && !streaming && roundItems().length ? `<div class="stream-bar problem" role="alert">${esc(stepErr)}<span class="grow"></span>${btn('more', '重新生成', 'soft')}</div>` : ''}
@@ -822,7 +823,6 @@ function study() {
  </div></section>`
   showAttachment()
   if (notesForStep(s, t).length) $('.dialog-feed').scrollTop = $('.dialog-feed').scrollHeight
-  pollAsyncReview(t)
   schedulePrefetch()
 }
 
@@ -850,7 +850,6 @@ function showAttachment() {
 
 function locate() {
   cancelPrefetch()
-  stopReviewTimer()
   scheduleSave()
   if (page !== 'home') remember()
   clearTimeout(tipTimer)
@@ -1052,6 +1051,8 @@ async function compose() {
       htmlFragment: s.edits[id] || old?.htmlFragment || fragments[c.id],
     }
   })
+  if (!selectedAt(s.steps.style) || !canSelect(s.steps.style, s.steps.style.selected))
+    throw Error('请先选择已通过复核的基础风格')
   const visual = selectedAt(s.steps.style).v
   const inspect = network && $('#inspect-copy')?.checked
   const graph = assemble(
@@ -1118,6 +1119,15 @@ async function finishBoard(draft, changes = []) {
   const s = state()
   if (!draft || s !== draft.state || s.locked.length) return
   const graph = withChanges(draft.graph, changes)
+  const acceptance = ++task
+  progress('正在检查全景样式', '逐页检查字体、语义色、主按钮和分组层次。')
+  try {
+    await inspectTheme(graph, draft.visual)
+  } catch (error) {
+    if (acceptance === task && state() === s) reviewChoices('已保留旧画板。' + error.message)
+    return
+  }
+  if (acceptance !== task || state() !== s || s.locked.length) return
   let interaction
   if (draft.interactive) {
     const token = ++task
@@ -1346,28 +1356,17 @@ function checkGraph() {
       if (!record.stale) for (const test of verified) visualChecks.push([true, test])
     }
     const base = record.visual
-    const probe = document.createElement('span')
-    probe.style.color = base.canvas
-    const matches = docs.filter((doc) => {
-      const root = doc?.body?.firstElementChild
-      return root && doc.defaultView.getComputedStyle(root).backgroundColor === probe.style.color
-    })
-    visualChecks.push([
-      matches.length === graph.nodes.length,
-      '沿用「' + base.name + '」底色 · ' + matches.length + '/' + graph.nodes.length + ' 页',
-    ])
-    const home = docs[0]?.body?.firstElementChild
-    if (home) {
-      const font = docs[0].defaultView.getComputedStyle(home).fontFamily
-      visualChecks.push([
-        docs.every(
-          (doc) =>
-            doc?.body?.firstElementChild &&
-            doc.defaultView.getComputedStyle(doc.body.firstElementChild).fontFamily === font,
-        ),
-        '页面基础字体一致',
-      ])
-    }
+    if (docs.length === graph.nodes.length && docs.every((doc) => doc?.body?.firstElementChild)) {
+      const issuesByPage = themeIssues(docs.map((doc) => measureTheme(doc, base)))
+      for (const [idx, issues] of issuesByPage.entries()) {
+        visualChecks.push([
+          !issues.length,
+          graph.nodes[idx].title +
+            ' · ' +
+            (issues.length ? issues.join('、') + '需调整' : '字体、用色、主按钮与分组检查通过'),
+        ])
+      }
+    } else visualChecks.push([false, '页面仍在载入，请稍后重试'])
   }
   const result = [
     [
@@ -2118,6 +2117,10 @@ function browse(t = stepNow()) {
 async function visit(id) {
   const t = state().steps[id]
   if (!t) return
+  if (id !== 'style' && !selectedAt(state().steps.style)) {
+    setActive('style')
+    throw Error('请先选择已通过复核的基础风格')
+  }
   if (id !== state().at) cancelPrefetch()
   if (!series(t).variants.length) {
     if (!network) {
@@ -2135,6 +2138,7 @@ async function pick(n, confirmed = false) {
     t = stepNow(),
     v = series().variants[n]
   if (!v) return
+  if (workFor().redraw || !canSelect(t, n)) throw Error('复核通过后才能选用，请等待或重新生成。')
   const changed = t.selected !== n
   if (changed && !confirmed && t.selected !== null && t.id === 'style' && s.steps.first.selected !== null) {
     show(
@@ -2257,6 +2261,7 @@ async function autoSelect(online) {
   const s = state(),
     v = selectedAt(s.steps.style),
     manual = pages(s).filter((t) => selectedAt(t) && !t.auto)
+  if (!v || !canSelect(s.steps.style, s.steps.style.selected)) throw Error('请先选择已通过复核的基础风格')
   const preference = [v, ...manual.map(selectedAt)]
   const previous = structuredClone(s.steps)
   const token = ++task
@@ -2457,6 +2462,7 @@ function applyRoundProgress(streamObj, r) {
     }
   }
   const cards = r.cards || []
+  streamObj.cards = {}
   streamObj.doneCount = cards.length
   for (const c of cards) {
     streamObj.cards[c.variantKey] = {
@@ -2600,7 +2606,6 @@ async function generate(t, token = ++task, opts = {}) {
       requiredPages: style ? undefined : requiredPages,
       fresh: style && !plan.brand,
       visualFrom,
-      asyncReview: !blocking,
       prefetch,
       prompt,
       userRequest,
@@ -2659,7 +2664,7 @@ async function generate(t, token = ++task, opts = {}) {
       throw Error(p.job.steps.at(-1))
     }
     const r = p.rounds.find((x) => x.id === p.job?.roundId) || p.rounds.at(-1)
-    if (!r?.complete) {
+    if (!r || !acceptedRound(r)) {
       throw Error('未生成完整的三版，请重试')
     }
     if (!validTarget() || owner.source !== remoteId) return
@@ -2727,7 +2732,7 @@ async function startRedraw(index) {
     first = t.id === 'first'
   const rawList = originals(t)
   const origCard = rawList.variants[index]
-  if (!origCard || work.redraw || isStreamingHere(t)) return
+  if (!origCard || !canSelect(t, index) || work.redraw || isStreamingHere(t)) return
   await cancelPrefetch()
   if (connectionId !== sessionId || owner !== current || s.steps[t.id] !== t || work.redraw || work.stream)
     return
@@ -2785,7 +2790,7 @@ async function startRedraw(index) {
       return
     }
     if (p.job?.status === 'error') throw Error(p.job.steps.at(-1))
-    let updatedCard, updatedVisual, updatedDir, reviewState
+    let updatedCard, updatedVisual, updatedDir, checkedRound
     if (detached && p.job?.redrawnCard) {
       updatedCard = p.job.redrawnCard.card
       updatedVisual = p.job.redrawnCard.visual
@@ -2795,7 +2800,8 @@ async function startRedraw(index) {
       updatedCard = round?.cards.find((c) => c.variantKey === variantKey)
       updatedVisual = round?.visuals?.[variantKey]
       updatedDir = round?.directions?.[variantKey]
-      reviewState = round?.reviewState
+      if (!round || !acceptedRound(round)) throw Error('重画未通过看图复核，已保留原方案')
+      checkedRound = round
     }
     if (!updatedCard) throw Error('未收到重画结果')
     const uid = roundId + '-' + variantKey + '-' + Date.now()
@@ -2814,13 +2820,13 @@ async function startRedraw(index) {
       actions: updatedCard.actions,
       why: updatedCard.designRationale,
     }
-    if (bucket.reviews?.[Math.floor(index / 3)]?.length) {
-      const last = bucket.reviews[Math.floor(index / 3)].at(-1)
-      last.redraw = last.redraw.filter((k) => k !== variantKey)
-    }
-    if (reviewState) {
+    if (checkedRound?.reviewState) {
+      const number = Math.floor(index / 3)
       bucket.reviewStates ??= []
-      bucket.reviewStates[Math.floor(index / 3)] = reviewState
+      bucket.comparedScreens ??= []
+      bucket.reviewStates[number] = checkedRound.reviewState
+      bucket.comparedScreens[number] = checkedRound.comparedScreens
+      bucket.reviews[number] = checkedRound.reviews || []
     }
     s.themed?.clear()
     scheduleSave(projId)
@@ -2829,44 +2835,6 @@ async function startRedraw(index) {
     if (work.redraw === jobState) work.redraw = null
     if (page === 'study' && pid() === projId && stepNow().id === t.id) study()
   }
-}
-function pollAsyncReview(t = stepNow()) {
-  stopReviewTimer()
-  if (!network || !activeEngine || !current.source || page !== 'study') return
-  const rIdx = t.round
-  if (roundReviewState(t, rIdx) !== 'pending') return
-  const owner = current,
-    original = originals(t),
-    projId = owner.id,
-    remoteId = owner.source,
-    sampleRef = originals(t).variants[rIdx * 3]?.ref || '',
-    roundId = sampleRef.split(':')[0]
-  if (!roundId) return
-  reviewTimer = setTimeout(async () => {
-    try {
-      const p = await api('projects/' + remoteId)
-      const round = p.rounds.find((x) => x.id === roundId)
-      if (!round) return
-      if (round.reviewState === 'pending') {
-        if (page === 'study' && pid() === projId && stepNow().id === t.id) pollAsyncReview(t)
-        return
-      }
-      const bucket = originals(t, owner)
-      if (states[projId].steps[t.id] !== t || bucket !== original) return
-      bucket.reviewStates ??= []
-      bucket.reviewStates[rIdx] = round.reviewState || 'done'
-      if (round.reviews?.length) bucket.reviews[rIdx] = round.reviews
-      scheduleSave(projId)
-      if (
-        page === 'study' &&
-        pid() === projId &&
-        stepNow().id === t.id &&
-        !workFor().stream &&
-        !workFor().redraw
-      )
-        study()
-    } catch {}
-  }, 2000)
 }
 function schedulePrefetch() {
   stopIdleTimer()
@@ -2929,6 +2897,7 @@ function appendRound(target, r) {
   return {
     variants,
     reviews: [...target.reviews, r.reviews || []],
+    comparedScreens: [...(target.comparedScreens || target.reviews.map(() => null)), r.comparedScreens],
     ...(reviewStates.length ? { reviewStates } : {}),
   }
 }
@@ -3005,7 +2974,7 @@ function detail(n, kind = 'screen') {
     modalTitle(caption(d), '第 ' + (1 + Math.floor(n / 3)) + ' 轮　·　方案 ' + d.key) +
       `<div class="inspect"><div class="phone-full">${picture(d.id, caption(d) + ' 首屏')}</div>
  <div class="inspect-side"><div class="detailtabs">${btn('enlarge:' + n, '设计思路', kind === 'screen' ? 'on' : '')}${btn('palette:' + n, '视觉规范', kind !== 'screen' ? 'on' : '')}</div><div class="why">${kind === 'screen' ? notes : palette}</div>
- <div class="choosebar">${btn('pick:' + n, actionLabel(stepNow()), 'primary')}</div>
+ <div class="choosebar">${btn('pick:' + n, actionLabel(stepNow()), 'primary', canSelect(stepNow(), n) && !workFor().redraw ? '' : 'disabled')}</div>
  <div class="pager">${tool('prev', 'ChevronLeft', '上一版', '', 18, n > 0 ? '' : 'disabled')}<span>${n + 1} / ${vs.length}</span>${tool('advance', 'ChevronRight', '下一版', '', 18, n < vs.length - 1 ? '' : 'disabled')}</div></div></div>`,
     'large-modal detail',
   )
@@ -3747,7 +3716,7 @@ function restoreDesktop() {
       if (s.pending) {
         const step = s.steps[s.pending.step]
         const done = unfinished.find((r) => r.key === p.source)
-        if (done && step) {
+        if (done && step && acceptedRound(done.round)) {
           const bucket = step.id === 'style' ? collection : s.series
           const key = step.id === 'style' ? p.id : step.id
           const target = bucket[key] || { variants: [], reviews: [] }
@@ -3758,9 +3727,17 @@ function restoreDesktop() {
         }
         delete s.pending
         setTimeout(() => scheduleSave(p.id), 0)
-        if (!done) setTimeout(() => flash('上次生成中断，已恢复已完成的设计。连接引擎后可以重试。'), 350)
+        if (!done || !acceptedRound(done.round))
+          setTimeout(() => flash('上次生成中断，已恢复已完成的设计。连接引擎后可以重试。'), 350)
       }
       for (const [id, html] of Object.entries(markup)) fragments[id] = html
+      first.reviewStates = first.reviewStates?.map((status) => (status === 'pending' ? 'failed' : status))
+      const style = s.steps.style
+      if (style.selected !== null && !eligibleStyle(p, first, Math.floor(style.selected / 3))) {
+        style.selected = null
+        s.at = 'style'
+        setTimeout(() => scheduleSave(p.id), 0)
+      }
     } catch {
       warnings.push('项目')
     }
@@ -3828,7 +3805,6 @@ function restoreDesktop() {
   document.addEventListener('input', () => scheduleSave())
   window.addEventListener('beforeunload', (event) => {
     cancelPrefetch()
-    stopReviewTimer()
     scheduleSave()
     if (!recorder.flush()) {
       event.preventDefault()
@@ -3863,7 +3839,6 @@ if (runtime === 'desktop') {
 } else resume()
 window.addEventListener('pagehide', () => {
   cancelPrefetch()
-  stopReviewTimer()
   remember()
 })
 for (const ev of ['pointerdown', 'keydown', 'input'])
