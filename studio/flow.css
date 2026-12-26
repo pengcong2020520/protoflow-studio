@@ -1316,13 +1316,15 @@ dialog.prototype-player::backdrop {
   gap:14px;
 }
 .save-state {
+  gap: 6px;
   color:var(--second);
   font-size:12px;
   white-space:nowrap;
 }
 .save-state.failed {color:#b02a20}
 @media (max-width: 1170px) {
-  .save-state:not(.failed){display:none}
+  .save-state:not(.failed) span { display: none; }
+  .save-state:not(.failed) { width: 32px; height: 32px; }
 }
 
 .stream-bar {

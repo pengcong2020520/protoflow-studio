@@ -76,6 +76,8 @@ async function desktop(name, scenario) {
   })
   try {
     const page = await app.firstWindow({ timeout: 20000 })
+    if (name === 'switch')
+      await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1024, 720))
     page.setDefaultTimeout(30000)
     const errors = []
     page.on('pageerror', (error) => errors.push(error.message))

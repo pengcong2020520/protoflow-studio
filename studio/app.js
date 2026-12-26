@@ -29,7 +29,9 @@ let recorder, captureEditor
 const scheduleSave = (id = current?.id) => recorder?.change(id)
 const saveBadge = () =>
   desktop
-    ? '<button type="button" class="save-state" data-act="save-now" title="立即保存到本机">已保存到本机</button>'
+    ? '<button type="button" class="save-state" data-act="save-now" title="已保存到本机，点击立即保存" aria-label="立即保存到本机">' +
+      i('Save', 16) +
+      '<span>已保存到本机</span></button>'
     : ''
 async function api(path, body) {
   if (!network) throw Error('离线文件无法连接引擎。请打开本机预览。')
@@ -3816,7 +3818,8 @@ function restoreDesktop() {
     },
     (message, error = false) => {
       for (const el of $$('.save-state')) {
-        el.textContent = message
+        $('span', el).textContent = message
+        el.title = error ? message : message + '，点击立即保存'
         el.classList.toggle('failed', error)
       }
       if (error) flash('本机保存失败，请检查可用空间后重试')
