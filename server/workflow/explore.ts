@@ -1,3 +1,4 @@
+import { PublicFailure } from '../errors'
 import { bindingIssue } from '../../shared/bindings'
 import type { Browser } from 'playwright'
 import { chromePath, launchRenderer, missingRenderer } from '../harness/renderer'
@@ -18,7 +19,7 @@ import {
   branch,
 } from '../../shared/project'
 import type { Direction, Variant, Visual } from '../../shared/contracts'
-import { dir, persist } from '../graph/store'
+import { persist } from '../graph/store'
 import { check, validate } from '../config/loader'
 import { activeVisual, visualOf } from '../../shared/visual'
 import {
@@ -37,20 +38,20 @@ export type ReferenceImage = { ext: 'png' | 'jpg' | 'webp'; data: Buffer }
 function materializeRefs(refs?: ReferenceImage[]) {
   if (!refs?.length) return { files: [] as string[], cleanup: () => {} }
   const folder = mkdtempSync(join(tmpdir(), 'protoflow-chatref-'))
-  const files = refs.map((item, idx) => {
-    const dest = join(folder, 'chat-' + idx + '.' + item.ext)
-    writeFileSync(dest, item.data)
-    return dest
-  })
-  return {
-    files,
-    cleanup: () => rmSync(folder, { recursive: true, force: true }),
+  try {
+    const files = refs.map((item, idx) => {
+      const dest = join(folder, 'chat-' + idx + '.' + item.ext)
+      writeFileSync(dest, item.data)
+      return dest
+    })
+    return {
+      files,
+      cleanup: () => rmSync(folder, { recursive: true, force: true }),
+    }
+  } catch (err) {
+    rmSync(folder, { recursive: true, force: true })
+    throw err
   }
-}
-
-function mergedImages(p: Project, extraFiles: string[]) {
-  if (!extraFiles.length) return undefined
-  return [...p.refs.map((r) => dir(p.id) + '/references/' + r.file), ...extraFiles].slice(-3)
 }
 
 function createBrowserPool() {
@@ -163,7 +164,7 @@ export function explore(
     async (call, step, signal) => {
       const pool = createBrowserPool()
       const refFiles = materializeRefs(referenceImages)
-      const chatImages = prefetch ? [] : mergedImages(p, refFiles.files)
+      const chatImages = prefetch ? [] : refFiles.files
       const refTask = refFiles.files.length ? '请参考附带的参考图片理解用户期望的构图与视觉元素。' : ''
       const planReqTask = userRequest
         ? '用户对本页提出了明确要求（最高优先级），三套方案都必须严格落实要求中的核心视觉元素、交互状态与控件，不得忽略或替换为无关结构；同时三套方案需在辅助信息排布、操作细节和视觉重心上各具差异，保持三个不同的 layoutSkeleton、infoDimension 和 interactionModel。用户要求：' +
@@ -183,7 +184,7 @@ export function explore(
         const previous = history.flatMap((r) => Object.values(r.visuals ?? {}))
         const data = {
           ...context(p),
-          ...(prefetch && { references: [], updates: [] }),
+          ...(prefetch && { updates: [] }),
           path,
           prompt,
           userRequest: userRequest || undefined,
@@ -273,8 +274,7 @@ export function explore(
               'recipes',
               task + '三套均沿用 visual，交互与布局各自独立。',
               planning,
-              '',
-              chatImages ?? false,
+              chatImages,
             )
             plans = result.recipes.map((r) => ({ ...r, visual: inherited }))
           } else {
@@ -283,8 +283,7 @@ export function explore(
               'visual-recipes',
               task + directionTask(compare) + describeVisual,
               planning,
-              '',
-              chatImages ?? true,
+              chatImages,
             )
             const brand = result.recipes.find((r) => r.variantKey === 'A')?.visual ?? result.recipes[0].visual
             plans = result.recipes.map((r) => ({ ...r, visual: compare ? r.visual : brand }))
@@ -292,7 +291,7 @@ export function explore(
           const reason = conflict(plans)
           if (reason) {
             if (!feedback) return plan(reason)
-            throw Error(reason + '，请换一换')
+            throw new PublicFailure('CHECK', reason + '，请换一换')
           }
           return plans
         }
@@ -320,8 +319,7 @@ export function explore(
                 'visual-replacement',
                 redesignTask(key, issue) + drawReqTask + refTask,
                 { ...planning, current: plans, discarded, feedback, key },
-                '',
-                chatImages ?? true,
+                chatImages,
               )
               const { htmlFragment, actions, ...updated } = result.variant
               proposal = { ...updated, direction: result.direction, visual: result.visual }
@@ -346,8 +344,7 @@ export function explore(
                   plan,
                   direction: compare ? direction : undefined,
                 },
-                '',
-                chatImages ?? true,
+                chatImages,
               )
               variant = { ...v, ...plan }
             }
@@ -541,7 +538,7 @@ export function redrawCard(
     async (call, step, signal) => {
       const pool = createBrowserPool()
       const refFiles = materializeRefs(referenceImages)
-      const chatImages = mergedImages(p, refFiles.files)
+      const chatImages = refFiles.files
       const refTask = refFiles.files.length ? '请参考附带的参考图片理解用户期望的构图与视觉元素。' : ''
       const drawReqTask = userRequest
         ? '。必须严格落实用户最新明确要求：' + userRequest + '，不可遗漏其中的核心组件、状态文案或交互操作。'
@@ -631,8 +628,7 @@ export function redrawCard(
                     ],
                 key,
               },
-              '',
-              chatImages ?? true,
+              chatImages,
             )
             nextVisual = result.visual
             nextDirection = result.direction
@@ -656,8 +652,7 @@ export function redrawCard(
                 current: others.map(({ htmlFragment, ...summary }) => summary),
                 key,
               },
-              '',
-              chatImages ?? true,
+              chatImages,
             )
             nextVisual = lockedVisual!
             card = { ...v, variantKey: key }
@@ -792,7 +787,7 @@ export function redrawCard(
           step('方案 ' + key + (verified ? ' 已重画并通过复核' : ' 已重画'))
           return 'waiting'
         }
-        throw Error('单卡重画未完成')
+        throw new PublicFailure('CHECK', '单卡重画未完成')
       } finally {
         refFiles.cleanup()
         await pool.close()

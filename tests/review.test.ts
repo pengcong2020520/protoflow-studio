@@ -26,8 +26,8 @@ const mark = (pair: string, similarLayout = true, similarStyle = false) => ({
   similarStyle,
   evidence: '上方大卡，下面三行待办',
 })
-async function generate(p: Project) {
-  explore(p)
+async function generate(p: Project, opts?: Parameters<typeof explore>[1]) {
+  explore(p, opts)
   while (busy(p)) await wait(5)
   return p.job?.status
 }
@@ -60,6 +60,10 @@ test('排版或风格相似均触发重画，优先保留历史及尽量多的�
 test('审查只收到实图，命中历史后替换两张、复审全部组合，保留其余页面及旧轮次', async (t) => {
   const p = create('review', '场景需求不应传给审查器')
   p.refs.push({ id: 'ignored', file: 'reference.png', target: '', summary: '不会出现在盲审中' })
+  const authorized = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAEUlEQVR4nGP4z8Dwn+tE038AEX8EUhdUoKAAAAAASUVORK5CYII=',
+    'base64',
+  )
   const shots: string[] = []
   const redraws: string[] = []
   let saved: Variant | undefined
@@ -92,14 +96,20 @@ test('审查只收到实图，命中历史后替换两张、复审全部组合�
       assert.equal(data.feedback[0].pair.split('/')[0], data.key)
       assert.equal(data.discarded.length, 2)
       assert.equal(req.images.length, 1)
-      assert.ok(req.images[0].endsWith('/reference.png'))
+      assert.ok(req.images[0].endsWith('chat-0.png'))
+      assert.deepEqual(readFileSync(req.images[0]), authorized)
+      assert.ok(!req.prompt.includes(p.refs[0].summary))
       redraws.push(data.key)
     }
     return response
   })
   assert.equal(await generate(p), 'waiting', p.job?.steps.at(-1))
   const old = structuredClone(p.rounds[0])
-  assert.equal(await generate(p), 'waiting', p.job?.steps.at(-1))
+  assert.equal(
+    await generate(p, { referenceImages: [{ ext: 'png', data: authorized }] }),
+    'waiting',
+    p.job?.steps.at(-1),
+  )
   const r = p.rounds[1]
   assert.deepEqual(p.rounds[0], old)
   assert.deepEqual(redraws.sort(), ['A', 'B'])
@@ -147,7 +157,7 @@ test('第四轮分图覆盖完整历史，不重复对照本轮方案', async ()
   const review = await reviewScreens(
     examples,
     [...examples, ...examples, ...examples],
-    (id, key, task, data, target, images) => {
+    (id, key, task, data, images) => {
       assert.ok(Array.isArray(images))
       return run(id, key, task, data, images)
     },
@@ -198,7 +208,7 @@ test('复查反复发现同一位置相似时停止，不用失败轮次污染�
 
 test('增量看图审查仅发送涉及变更卡片的组合，跳过无关历史分片并合并结果', async () => {
   const history = [...examples, ...examples, ...examples] // 9 history cards => 2 sheets (H1-H6, H7-H9)
-  const initial = await reviewScreens(examples, history, (id, key, task, data, target, images) => {
+  const initial = await reviewScreens(examples, history, (id, key, task, data, images) => {
     assert.ok(Array.isArray(images))
     return run(id, key, task, data, images)
   })
@@ -207,7 +217,7 @@ test('增量看图审查仅发送涉及变更卡片的组合，跳过无关历�
   const incremental = await reviewScreens(
     examples,
     history,
-    async (_id, _key, _task, data, _target, images) => {
+    async (_id, _key, _task, data, images) => {
       const pairs = (data as { pairs: string[] }).pairs
       asked.push(pairs)
       const [file] = images as string[]

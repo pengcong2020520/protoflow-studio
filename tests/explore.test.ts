@@ -3,7 +3,9 @@ import assert from 'node:assert/strict'
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { crc32 } from 'node:zlib'
 import { setTimeout as wait } from 'node:timers/promises'
+import { requestBytes, inputLimits } from '../shared/inputs'
 import { branch, busy } from '../shared/project'
 import { clean } from '../server/graph/sanitize'
 const root = mkdtempSync(join(tmpdir(), 'protoflow-test-'))
@@ -477,7 +479,7 @@ test('explore 与 redrawCard 将 userRequest 与参考图传入模型并在结�
     return base(req)
   })
   const pngBytes = Buffer.from(
-    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+    'iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAEUlEQVR4nGP4z8Dwn+tE038AEX8EUhdUoKAAAAAASUVORK5CYII=',
     'base64',
   )
   const p = create('专注计时', '设计番茄钟专注页面')
@@ -528,7 +530,7 @@ test('探索接口校验参考图格式与数量并接受合法 base64 图片', 
   const app = express()
   app.use(
     ['/api/projects/:id/explore/generate', '/api/projects/:id/explore/redraw'],
-    express.json({ limit: '16mb' }),
+    express.json({ limit: requestBytes }),
   )
   app.use(express.json({ limit: '256kb' }))
   app.use('/api/projects', projects)
@@ -542,7 +544,7 @@ test('探索接口校验参考图格式与数量并接受合法 base64 图片', 
   const baseUrl = `http://127.0.0.1:${port}/api/projects`
   const p = create('接口参考图测试', '验证上传限制')
   const validPng =
-    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
+    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAEUlEQVR4nGP4z8Dwn+tE038AEX8EUhdUoKAAAAAASUVORK5CYII='
 
   const post = async (body: unknown) =>
     fetch(`${baseUrl}/${p.id}/explore/generate`, {
@@ -553,12 +555,37 @@ test('探索接口校验参考图格式与数量并接受合法 base64 图片', 
 
   const badMime = await post({ referenceImages: ['data:text/plain;base64,SGVsbG8='] })
   assert.equal(badMime.status, 400)
+  for (const value of [
+    'data:image/jpeg;base64,SGVsbG8=',
+    validPng.replace('png', 'webp'),
+    validPng + 'AA==',
+    'data:image/jpeg;base64,/9j/2Q==',
+  ]) {
+    const response = await post({ referenceImages: [value] })
+    assert.equal(response.status, 400)
+  }
+  assert.equal((await post({ userRequest: '文'.repeat(inputLimits.request + 1) })).status, 400)
   const tooMany = await post({ referenceImages: [validPng, validPng, validPng] })
   assert.equal(tooMany.status, 400)
 
+  // Pad a real PNG with a standards-compliant ancillary chunk. The sum of
+  // the encoded bodies exceeds the old route's 16 MiB limit.
+  function picture(size: number) {
+    const png = Buffer.from(validPng.split(',')[1], 'base64')
+    const chunk = Buffer.alloc(size - png.length, 65)
+    chunk.writeUInt32BE(chunk.length - 12, 0)
+    chunk.write('tEXtDescription\0', 4, 'ascii')
+    chunk.writeUInt32BE(crc32(chunk.subarray(4, -4)), chunk.length - 4)
+    return (
+      'data:image/png;base64,' +
+      Buffer.concat([png.subarray(0, -12), chunk, png.subarray(-12)]).toString('base64')
+    )
+  }
+  assert.equal((await post({ referenceImages: [picture(inputLimits.imageBytes + 1)] })).status, 400)
+  const large = picture(7 * 1024 * 1024)
   const ok = await post({
     userRequest: '大圆圈倒计时',
-    referenceImages: [validPng],
+    referenceImages: [large, large],
   })
   assert.equal(ok.status, 200)
   while (busy(p)) await wait(5)

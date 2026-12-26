@@ -1,3 +1,4 @@
+import { publicFailure, PublicFailure } from '../errors'
 import { popsHistory } from '../../shared/destinations'
 import { bindingIssue } from '../../shared/bindings'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
@@ -242,7 +243,7 @@ async function exercise(page: Page, graph: Graph, plan: Behavior, inspect: boole
         .nth(at)
         .click()
         .catch(() => {
-          throw Error('无法点击 ' + key + ' ' + a.label)
+          throw new PublicFailure('CHECK', '无法点击 ' + key)
         })
       const edit = panel.locator('textarea')
       if (await edit.count()) {
@@ -312,7 +313,8 @@ async function reviewOutcomes(rows: Observation[], pages: Screen[]) {
       check(result.imageCode === code, '联动看图未能核实截图')
       for (const problem of result.problems) check(batch[problem.row - 1], '联动审查行号无效')
       if (result.problems.length)
-        throw Error(
+        throw new PublicFailure(
+          'CHECK',
           result.problems
             .map(
               (p) =>
@@ -404,7 +406,7 @@ export async function interactions(
         if (i === 2) throw err
         repair = {
           plan,
-          issue: String(err).slice(0, 480),
+          issue: publicFailure(err).message.slice(0, 480),
           instruction: incremental
             ? '请针对实测失败的位置返回增量修复，保留已有效的联动和测试。'
             : '结构校验失败，请返回与当前页面一致的完整方案。',

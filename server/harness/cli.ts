@@ -1,3 +1,4 @@
+import { providerFailure } from '../errors'
 import { childEnv } from './environment'
 import { launchTool } from './discovery'
 import { cliFailure } from './local-cli'
@@ -149,10 +150,12 @@ export class Cli implements HarnessAdapter {
       if (req.signal?.aborted) throw abortError()
       if (code !== 0 || !output) {
         if (code === null || /deadline exceeded|timed? ?out|timeout/i.test(err))
-          throw Error(this.bin + (req.schema === 'probe' ? ' 连接验证超时，请检查网络后重试' : ' 生成超时'))
+          throw providerFailure(
+            this.bin + (req.schema === 'probe' ? ' 连接验证超时，请检查网络后重试' : ' 生成超时'),
+          )
         if (agy && /unknown flag|flag provided but not defined|unrecognized option/i.test(err))
-          throw Error('agy CLI 不支持当前参数，请在终端运行 agy update 后重新连接')
-        throw Error(cliFailure(this.bin, err))
+          throw providerFailure('agy CLI 不支持当前参数，请在终端运行 agy update 后重新连接')
+        throw providerFailure(cliFailure(this.bin, err))
       }
       return output
     } finally {

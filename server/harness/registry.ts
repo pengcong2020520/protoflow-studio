@@ -1,3 +1,4 @@
+import { PublicFailure, adapterFailure } from '../errors'
 import { connectionId, replaceSession, sessionSignal } from './session'
 import { localTools, tools } from './discovery'
 import { chromePath } from './renderer'
@@ -17,7 +18,7 @@ const emptyAPI: HarnessAdapter = {
     return { available: false, authenticated: false, detail: '请配置 API Key 和 Base URL' }
   },
   async run() {
-    throw Error('本次服务尚未连接 API')
+    throw new PublicFailure('PROVIDER', '本次服务尚未连接 API')
   },
 }
 const engines: Record<Adapter, HarnessAdapter> = {
@@ -163,8 +164,12 @@ export function parseJsonResponse(raw: unknown) {
     }
     const start = text.indexOf('{')
     const end = text.lastIndexOf('}')
-    if (start >= 0 && end > start) return JSON.parse(text.slice(start, end + 1))
-    throw Error('模型未返回有效 JSON')
+    if (start >= 0 && end > start) {
+      try {
+        return JSON.parse(text.slice(start, end + 1))
+      } catch {}
+    }
+    throw new PublicFailure('MODEL_JSON', '模型未返回有效 JSON，请重试')
   }
 }
 export async function run<K extends Schema>(
@@ -197,22 +202,35 @@ export async function run<K extends Schema>(
     if (schema !== 'probe') step(stageLabel(schema))
     for (let n = 0; ; n++) {
       if (signal?.aborted) throw Object.assign(Error('已取消生成'), { name: 'AbortError' })
-      const raw = await adapter.run({
-        agentId,
-        schema,
-        prompt,
-        instructions,
-        images,
-        settings: s,
-        step,
-        signal,
-      })
+      let raw: unknown
+      try {
+        raw = await adapter.run({
+          agentId,
+          schema,
+          prompt,
+          instructions,
+          images,
+          settings: s,
+          step: () => step(stageLabel(schema)),
+          signal,
+        })
+      } catch (error) {
+        throw adapterFailure(error)
+      }
       if (signal?.aborted) throw Object.assign(Error('已取消生成'), { name: 'AbortError' })
       try {
         return validate(schema, parseJsonResponse(raw))
       } catch (error) {
-        if (n || which === 'mock') throw error
-        prompt += '\n上次输出不合规，请修正 ' + String(error).slice(0, 200)
+        const issue =
+          error instanceof PublicFailure
+            ? error
+            : new PublicFailure('MODEL_SCHEMA', '模型输出结构不符，请重试')
+        if (n || which === 'mock') throw issue
+        prompt +=
+          '\n上次输出不合规，请修正 ' +
+          (issue.code === 'MODEL_JSON'
+            ? 'JSON 语法错误，只输出一个有效 JSON 对象。'
+            : '字段或类型错误，重新核对规定结构。')
       }
     }
   }
@@ -224,7 +242,7 @@ export async function run<K extends Schema>(
       (e instanceof Error && e.name === 'AbortError') ||
       !s.fallback ||
       id === s.fallback ||
-      !String(e).includes('429') ||
+      !(e instanceof PublicFailure && e.code === 'RATE_LIMIT') ||
       !(await engines[s.fallback].doctor(s)).authenticated
     )
       throw e

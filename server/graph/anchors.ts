@@ -1,3 +1,4 @@
+import { PublicFailure } from '../errors'
 import { readability } from './readability'
 import { grouping } from '../../shared/grouping'
 import { refineContrast } from '../../shared/contrast'
@@ -259,11 +260,11 @@ export async function anchors(
 ) {
   const measured: FrameLayout[] = []
   if (!nodes.length) return measured
-  if (!chromePath && onIssues) throw Error(missingRenderer)
+  if (!chromePath && onIssues) throw new PublicFailure('CHECK', missingRenderer)
   if (!chromePath) return measured
   const ownBrowser = !opts?.browser
   const browser = opts?.browser ?? (await launchRenderer().catch(() => undefined))
-  if (!browser && onIssues) throw Error(missingRenderer)
+  if (!browser && onIssues) throw new PublicFailure('CHECK', missingRenderer)
   if (!browser) return measured
   let page: Awaited<ReturnType<Browser['newPage']>> | undefined
   try {
@@ -307,7 +308,7 @@ export async function anchors(
       }
     }
   } catch {
-    if (onIssues) throw Error('页面排版实测未完成，请重新生成')
+    if (onIssues) throw new PublicFailure('CHECK', '页面排版实测未完成，请重新生成')
     // Retain the supplied anchor ratios if local rendering is unavailable.
   } finally {
     await page?.close().catch(() => {})

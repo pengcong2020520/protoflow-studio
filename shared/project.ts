@@ -65,6 +65,7 @@ export type Job = {
     visual?: Visual
     direction?: Direction & { key: string; display: string }
   }
+  errorCode?: string
   steps: string[]
 }
 export type Project = {

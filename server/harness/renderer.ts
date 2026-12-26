@@ -1,3 +1,4 @@
+import { PublicFailure } from '../errors'
 import { accessSync, constants, statSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { basename, join } from 'node:path'
@@ -30,7 +31,7 @@ export const chromePath = resolveShell(
 export const missingRenderer = '专用截图组件不可用。请重新安装客户端，源码启动请运行 npm run setup:renderer。'
 
 export async function launchRenderer() {
-  if (!chromePath) throw Error(missingRenderer)
+  if (!chromePath) throw new PublicFailure('CHECK', missingRenderer)
   try {
     // Playwright creates and removes its own temporary profile on each launch.
     return await chromium.launch({
@@ -39,6 +40,6 @@ export async function launchRenderer() {
       args: ['--force-device-scale-factor=2', '--use-mock-keychain', '--password-store=basic'],
     })
   } catch {
-    throw Error(missingRenderer)
+    throw new PublicFailure('CHECK', missingRenderer)
   }
 }

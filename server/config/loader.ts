@@ -1,3 +1,4 @@
+import { PublicFailure } from '../errors'
 import { readFileSync, readdirSync, writeFileSync, mkdirSync, renameSync, existsSync } from 'node:fs'
 import { resolve, dirname } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
@@ -15,7 +16,7 @@ export function save(path: string, value: unknown) {
 export const read = <T>(path: string, initial: T): T =>
   existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : initial
 export function check(value: unknown, msg: string): asserts value {
-  if (!value) throw Error(msg)
+  if (!value) throw new PublicFailure('CHECK', msg)
 }
 const hash = (v: string) => createHash('sha256').update(v).digest('hex')
 const ajv = new Ajv()
@@ -30,7 +31,7 @@ const validators = new Map(
 )
 export function validate<K extends Schema>(key: K, value: unknown): Output<K> {
   const fn = validators.get(key)!
-  check(fn(value), key + ' 结构不符 ' + ajv.errorsText(fn.errors))
+  if (!fn(value)) throw new PublicFailure('MODEL_SCHEMA', key + ' 结构不符，请按给定格式重新生成')
   return value as Output<K>
 }
 const safe = (id: string) => {

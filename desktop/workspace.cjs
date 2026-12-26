@@ -115,7 +115,7 @@ function workspace(root, unavailable = new Set()) {
             const p = JSON.parse(fs.readFileSync(source, 'utf8'))
             if (p.id !== key || !Array.isArray(p.rounds)) continue
             if (pending) {
-              const last = p.rounds.at(-1)
+              const last = p.job?.roundId ? p.rounds.find((r) => r.id === p.job.roundId) : p.rounds.at(-1)
               if (p.job?.id === pending.job && p.job.status === 'waiting' && last?.complete)
                 unfinished.push({ key, round: last })
             } else if (!fs.existsSync(file)) {
