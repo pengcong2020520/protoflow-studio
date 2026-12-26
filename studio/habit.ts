@@ -91,7 +91,13 @@ function page(key: Sample, index: number, visual: Visual, buttons: Variant['acti
     return `<button data-action="${action.actionId}" style="flex:1;border:0;min-height:48px;font-weight:600;font-size:15px;border-radius:${radii[corners]}px;color:${filled ? onPrimary : ink};background:${filled ? primary : surface}">${action.label}</button>`
   }
   const home = key === 'habit-locked'
-  const header = `<header style="display:flex;align-items:center;justify-content:space-between;font-size:13px"><span>${caption}</span>${home ? '<b>日常</b>' : '<div style="display:flex;width:58px">' + render(0) + '</div>'}</header>`
+  const lead = home
+    ? '<span>' + caption + '</span><b>日常</b>'
+    : '<div style="display:flex;width:44px">' + render(0) + '</div><span>' + caption + '</span>'
+  const header =
+    '<header style="display:flex;min-height:44px;align-items:center;justify-content:space-between;font-size:13px">' +
+    lead +
+    '</header>'
   const summary = `<strong style="display:block;font-size:54px;line-height:1.2;color:${primary}">${value}</strong><span style="font-size:14px">${detail}</span>`
   const list = rows
     .map(

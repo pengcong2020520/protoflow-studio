@@ -878,6 +878,11 @@ async function checkSample() {
       await press('record')
       await press('timer')
       await player.getByText('25:00').waitFor()
+      const back = await player.locator('[data-action="back"]').evaluate((button) => {
+        const rect = button.getBoundingClientRect()
+        return { left: rect.left, width: rect.width, height: rect.height }
+      })
+      assert.ok(back.left < 50 && back.width >= 44 && back.height >= 44)
       await press('back')
       await player.locator('[data-action="timer"]').waitFor()
       await press('back')
