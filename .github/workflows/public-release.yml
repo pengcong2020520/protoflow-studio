@@ -1,0 +1,121 @@
+name: Publish desktop downloads
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 已发布的正式版本号，例如 v0.2.0
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: desktop-release-${{ github.event.release.tag_name || inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  signal:
+    if: >-
+      github.repository == 'pengcong2020520/protoflow-studio' &&
+      ((github.event_name == 'release' && !github.event.release.prerelease && !github.event.release.draft) ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      DOWNLOADS: pengcong2020520/protoflow-studio-releases
+    steps:
+      - name: Check the official release and its three expected files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$TAG" =~ ^v(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)$ ]]; then
+            echo "::error::仅支持 vX.Y.Z 正式版"
+            exit 1
+          fi
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json tagName,isDraft,isPrerelease,assets |
+            jq -e --arg tag "$TAG" '
+              select(.tagName == $tag and .isDraft == false and .isPrerelease == false)
+              | [.assets[] | select(.name == "ProtoFlow-Studio.dmg" or .name == "ProtoFlow-Studio-Setup.exe" or .name == "SHA256SUMS.txt")
+                 | select(.state == "uploaded" and (.digest | startswith("sha256:"))) | {name,size,digest}]
+              | sort_by(.name) | select(length == 3)
+            ' > "$RUNNER_TEMP/expected.json"
+      - name: Tag only the download repository's own main commit
+        if: github.event.repository.private == false
+        env:
+          TAG_KEY: ${{ secrets.DESKTOP_DOWNLOAD_TAG_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          key="$RUNNER_TEMP/download_key"
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "${TAG_KEY:?Missing DESKTOP_DOWNLOAD_TAG_KEY}" > "$key"
+          unset TAG_KEY
+          echo 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > "$RUNNER_TEMP/github_hosts"
+          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$RUNNER_TEMP/github_hosts"
+          # No checkout of the application. The deployment key belongs only to the downloads repo.
+          git init -q downloads
+          cd downloads
+          git remote add origin "git@github.com:$DOWNLOADS.git"
+          existing=$(git ls-remote origin "refs/tags/$TAG")
+          if [[ -z "$existing" ]]; then
+            git fetch --no-tags --depth=1 origin refs/heads/main
+            git push origin "FETCH_HEAD:refs/tags/$TAG"
+          else
+            echo "下载库已有 ${TAG}，核对已有附件。如需补传，请在下载库重跑 publish.yml。"
+          fi
+      # A private source must send verified files out, never grant the public repository access.
+      - name: Get the reviewed release utility at a fixed revision
+        if: github.event.repository.private
+        uses: actions/checkout@v4
+        with:
+          repository: pengcong2020520/protoflow-studio-releases
+          ref: b46c7bdacdf0948b91088e7dc59309ca9f16434b
+          persist-credentials: false
+          sparse-checkout: .github/scripts/sync-release.ts
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@v4
+        if: github.event.repository.private
+        with:
+          node-version: 24
+      - name: Read and verify only the approved private assets
+        if: github.event.repository.private
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/installers"
+          node .github/scripts/sync-release.ts download "$TAG" "$RUNNER_TEMP/installers"
+          latest=$(gh release view -R "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+          is_latest=false
+          if [[ "$latest" == "$TAG" ]]; then is_latest=true; fi
+          echo "IS_LATEST=$is_latest" >> "$GITHUB_ENV"
+      - name: Upload private release assets using a downloads-only token
+        if: github.event.repository.private
+        env:
+          GH_TOKEN: ${{ secrets.PUBLIC_RELEASE_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$GH_TOKEN" ]]; then
+            echo "::error::请配置仅限下载库 Contents 读写的 PUBLIC_RELEASE_TOKEN"
+            exit 1
+          fi
+          node .github/scripts/sync-release.ts publish "$TAG" "$RUNNER_TEMP/installers" "$IS_LATEST"
+      - name: Confirm all public assets match the source release
+        run: |
+          set -euo pipefail
+          for attempt in {1..40}; do
+            if curl --fail --silent --max-time 15 "https://api.github.com/repos/$DOWNLOADS/releases/tags/$TAG" |
+              jq -e --slurpfile expected "$RUNNER_TEMP/expected.json" '
+                .draft == false and .prerelease == false and
+                ([.assets[] | {name,size,digest}] | sort_by(.name)) == $expected[0]
+              ' > /dev/null; then
+              echo "https://github.com/$DOWNLOADS/releases/tag/$TAG" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep 15
+          done
+          echo "::error::未查到三个一致的公开附件，请检查下载仓库的 publish.yml 运行结果"
+          exit 1
