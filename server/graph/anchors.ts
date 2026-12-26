@@ -1,9 +1,9 @@
 import { readability } from './readability'
-import { grouping } from './grouping'
+import { grouping } from '../../shared/grouping'
 import { refineContrast } from '../../shared/contrast'
 import type { FrameLayout } from '../../shared/project'
 import type { Browser } from 'playwright'
-import { chromePath, launchRenderer } from '../harness/renderer'
+import { chromePath, launchRenderer, missingRenderer } from '../harness/renderer'
 import type { PageNode, Variant } from '../../shared/contracts'
 import { H, W } from '../../shared/layout'
 import { frameDoc } from '../../shared/render'
@@ -258,9 +258,12 @@ export async function anchors(
   opts?: { browser?: Browser; autoPolish?: boolean },
 ) {
   const measured: FrameLayout[] = []
-  if (!chromePath || !nodes.length) return measured
+  if (!nodes.length) return measured
+  if (!chromePath && onIssues) throw Error(missingRenderer)
+  if (!chromePath) return measured
   const ownBrowser = !opts?.browser
   const browser = opts?.browser ?? (await launchRenderer().catch(() => undefined))
+  if (!browser && onIssues) throw Error(missingRenderer)
   if (!browser) return measured
   let page: Awaited<ReturnType<Browser['newPage']>> | undefined
   try {
@@ -291,6 +294,7 @@ export async function anchors(
         }
         const groups = await page.evaluate(grouping, false)
         if (groups.nested || groups.crowded) {
+          issues.blocking = true
           issues.problems.unshift('内容区存在嵌套面板或过多带框分组，请使用留白、对齐和单侧分隔线')
         }
         onIssues(issues)
@@ -302,8 +306,8 @@ export async function anchors(
         if ('anchorYRatio' in a && y && y <= H && y >= 0) a.anchorYRatio = y / H
       }
     }
-  } catch (e) {
-    console.warn(String(e))
+  } catch {
+    if (onIssues) throw Error('页面排版实测未完成，请重新生成')
     // Retain the supplied anchor ratios if local rendering is unavailable.
   } finally {
     await page?.close().catch(() => {})

@@ -60,7 +60,6 @@ projects.post('/:id/explore/generate', (req, res) => {
       fresh: req.body.fresh === true,
       requireBranches: req.body.requireBranches === true,
       requiredPages: req.body.requiredPages,
-      asyncReview: req.body.asyncReview === true,
       prefetch: req.body.prefetch === true,
     }),
   )

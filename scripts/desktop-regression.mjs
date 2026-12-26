@@ -1,9 +1,9 @@
 // Run with node --import tsx after building. New desktop profile, loopback AI
 // fixture and real Electron IPC. Never require a personal CLI or API account.
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
 import { createServer } from 'node:http'
-import { join, dirname, resolve } from 'node:path'
+import { join, dirname, resolve, basename } from 'node:path'
 import { tmpdir } from 'node:os'
 import { _electron } from 'playwright'
 import { schemas } from '../shared/contracts.ts'
@@ -72,7 +72,7 @@ async function desktop(name, scenario) {
       '--password-store=basic',
       '--user-data-dir=' + profile,
     ],
-    env: { ...process.env, PATH: dirname(process.execPath) },
+    env: { ...process.env, PATH: dirname(process.execPath), TMPDIR: root, TMP: root, TEMP: root },
   })
   try {
     const page = await app.firstWindow({ timeout: 20000 })
@@ -99,10 +99,12 @@ async function desktop(name, scenario) {
       await page.click('#provider button[type=submit]')
       await page.waitForSelector('dialog[open]', { state: 'hidden' })
     }
-    async function create(title) {
+    async function create(title, brand = true) {
       await page.fill('#idea', '设计「' + title + '」')
-      await click('style')
-      await click('stylemode:1')
+      if (brand) {
+        await click('style')
+        await click('stylemode:1')
+      }
       await click('start')
       await click('live')
       await page.locator('#note').waitFor()
@@ -353,7 +355,126 @@ async function checkPrefetch() {
   }
 }
 
+async function checkReviewGate() {
+  const hold = Promise.withResolvers()
+  const restart = Promise.withResolvers()
+  const paused = Promise.withResolvers()
+  let mode = 'collision',
+    count = 0
+  const api = await endpoint(async ({ schema, data, images }) => {
+    if (schema !== 'visual-review') return
+    count++
+    // Only inspect this test's synthetic screenshot, under its private temp
+    // directory. The stub verifies the bytes and uses the filename as oracle.
+    const files = readdirSync(root)
+      .filter((name) => name.startsWith('protoflow-review-'))
+      .flatMap((name) =>
+        readdirSync(join(root, name))
+          .filter((file) => /^\d{6}\.png$/.test(file))
+          .map((file) => join(root, name, file)),
+      )
+    assert.equal(images.length, 1)
+    const dataUrl = images[0].image_url.url
+    const sheet = files.find((path) => dataUrl.endsWith(readFileSync(path, 'base64')))
+    assert.ok(sheet, '未收到本轮实图')
+    if (mode === 'error') return { httpError: 429 }
+    if (count === 1) await hold.promise
+    if (mode === 'pause') {
+      paused.resolve()
+      await restart.promise
+    }
+    return {
+      imageCode: mode === 'invalid' ? '000000' : basename(sheet, '.png'),
+      checks: data.pairs.map((pair) => ({
+        pair,
+        similarStyle: count === 1 && pair === 'A/B',
+        similarLayout: false,
+        evidence: '隔离环境的判重回归对照',
+      })),
+    }
+  })
+  try {
+    await desktop('review', async ({ create, connect, page, click, act, entries }) => {
+      await connect(api)
+      await create('看图验收', false)
+      await act('enlarge-stream:A').waitFor()
+      await page.locator('.stream-count').filter({ hasText: '3/3' }).waitFor()
+      assert.equal(await act('pick:0').count(), 0)
+      hold.resolve()
+      await act('pick:0').waitFor()
+      assert.equal(count, 2)
+      assert.deepEqual(
+        api.requests.filter((r) => r.schema === 'visual-replacement').map((r) => r.data.key),
+        ['B'],
+      )
+      await click('save-now')
+      const accepted = (await entries())[0].first
+      assert.equal(accepted.variants.length, 3)
+      assert.equal(accepted.reviews[0].at(-1).checks.length, 3)
+      assert.deepEqual(accepted.reviews[0].at(-1).redraw, [])
+      // A fresh project keeps the synthetic replacement independent of the
+      // fixed fixture sequence used to verify three successive complete rounds.
+      await click('home')
+      mode = 'success'
+      await create('三轮对照', false)
+      await act('pick:0').waitFor()
+      await click('save-now')
+      const baseline = (await entries()).find((e) => e.project.desc.includes('三轮对照')).first
+      mode = 'error'
+      await click('next')
+      await page.locator('.stream-bar[role=alert]').filter({ hasText: '429' }).waitFor()
+      assert.equal(await act('pick:3').count(), 0)
+      mode = 'invalid'
+      await click('more')
+      await page.locator('.stream-bar[role=alert]').filter({ hasText: '图编号' }).waitFor()
+      await click('save-now')
+      assert.deepEqual((await entries()).find((e) => e.project.desc.includes('三轮对照')).first, baseline)
+      mode = 'success'
+      await click('more')
+      await act('pick:3').waitFor()
+      await click('next')
+      await act('pick:6').waitFor()
+      await click('save-now')
+      const first = (await entries()).find((e) => e.project.desc.includes('三轮对照')).first
+      assert.deepEqual(
+        first.reviews.map((r) => r.at(-1).checks.length),
+        [3, 12, 21],
+      )
+      assert.equal(first.variants.length, 9)
+      await click('home')
+      mode = 'pause'
+      await create('复核中断', false)
+      await Promise.race([paused.promise, page.waitForTimeout(30000).then(() => assert.fail('未进入复核'))])
+      await page.locator('.stream-count').filter({ hasText: '3/3' }).waitFor()
+      await click('save-now')
+    })
+    restart.resolve()
+    const calls = api.requests.length
+    await desktop('review', async ({ page, act, entries, profile }) => {
+      await act('more').waitFor()
+      assert.equal(await act('stop-stream').count(), 0)
+      assert.equal(await act('pick:0').count(), 0)
+      const old = (await entries()).find((e) => e.project.desc.includes('复核中断'))
+      const source = join(profile, 'workspace', 'projects', old.key, 'project.json')
+      const stored = JSON.parse(readFileSync(source, 'utf8'))
+      assert.equal(stored.rounds.at(-1).reviewState, 'failed')
+      assert.equal(stored.rounds.at(-1).complete, false)
+      assert.equal(stored.job.status, 'error')
+      assert.equal(api.requests.length, calls)
+      assert.equal(await page.locator('.connect:visible').first().innerText(), '连接')
+    })
+    console.log(
+      'Desktop: preview gate, automatic redraw, 429, wrong image code, 3/12/21 pairs and review interruption passed',
+    )
+  } finally {
+    hold.resolve()
+    restart.resolve()
+    api.close()
+  }
+}
+
 try {
+  await checkReviewGate()
   await checkOwnership()
   await checkProviderSwitch()
   await checkPrefetch()

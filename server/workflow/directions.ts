@@ -57,7 +57,7 @@ export function repeatedLayout(rounds: Round[], html: string, layout?: FrameLayo
   const skeleton = structure(html)
   return rounds.some(
     (round) =>
-      round.visualMode === 'compare' &&
+      (round.visualMode === 'compare' || round.visualMode === 'sample') &&
       round.cards.some((card) => {
         const previous = round.geometry?.[card.variantKey]
         if (layout?.length && previous?.length)

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
 import { existsSync, mkdirSync, readdirSync } from 'node:fs'
 import { check, dataRoot, read, save } from '../config/loader'
-import { initialRules, type Project } from '../../shared/project'
+import { acceptedRound, initialRules, type Project } from '../../shared/project'
 const root = resolve(dataRoot, 'projects')
 const projects = new Map<string, Project>()
 export const unavailableProjects = new Set<string>()
@@ -47,12 +47,21 @@ export function loadProjects() {
     try {
       const p = readProject(id)
       unavailableProjects.delete(id)
+      let changed = false
+      for (const r of p.rounds) {
+        if (r.visualMode !== 'compare' || acceptedRound(r) || (!r.complete && r.reviewState !== 'pending'))
+          continue
+        r.complete = false
+        r.reviewState = 'failed'
+        changed = true
+      }
       if (p.job && ['queued', 'running'].includes(p.job.status)) {
         p.queued = 0
         p.job.status = 'error'
         p.job.steps.push('服务已重启，请重新发起任务')
-        persist(p)
+        changed = true
       }
+      if (changed) persist(p)
       projects.set(id, p)
     } catch {
       projects.delete(id)

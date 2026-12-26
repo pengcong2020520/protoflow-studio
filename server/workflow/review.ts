@@ -88,9 +88,13 @@ export async function capture(
       if (painted) return
     }
     throw Error('审查图中有空白首屏，请检查页面内容后重试')
+  } catch (error) {
+    // Browser errors can include the launch environment and local paths.
+    if (error instanceof Error && error.message.startsWith('审查图中有')) throw error
+    throw Error('审查截图未完成，请重试')
   } finally {
     await page?.close().catch(() => {})
-    if (ownBrowser) await browser.close()
+    if (ownBrowser) await browser.close().catch(() => {})
   }
 }
 
