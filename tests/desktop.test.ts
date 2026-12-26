@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { createRequire } from 'node:module'
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
@@ -111,4 +111,38 @@ test('flush before debounce includes all dirty drafts and retries a failed save'
     ['a', 'b'],
     ['a', 'b'],
   ])
+})
+
+test('拒绝项目改绑、批量串写和不同目录中同 ID 的旧存档，冲突不影响健康项目', (t) => {
+  const { root, store, key } = fixture(t)
+  const second = randomUUID(),
+    third = randomUUID()
+  const first = entry(key),
+    other = entry(second, '乙', 'live2')
+  const file = (id: string) => join(root, 'projects', id, 'studio.json')
+  store.save({ entries: [first, other], view: '{}' })
+  assert.throws(() =>
+    store.save({ entries: [entry(key, '改动'), entry(second, '串写', 'live1')], view: '{}' }),
+  )
+  assert.throws(() => store.save({ entries: [entry(key, '改动', 'live3')], view: '{}' }))
+  assert.throws(() => store.save({ entries: [entry(third, '改动', 'live2')], view: '{}' }))
+  assert.equal(JSON.parse(readFileSync(file(key), 'utf8')).data, first)
+  assert.equal(JSON.parse(readFileSync(file(second), 'utf8')).data, other)
+  assert.throws(() => workspace(root).save({ entries: [entry(third, '冲突', 'live2')], view: '{}' }))
+  // Recreate an old, internally consistent envelope with a duplicated identity.
+  const data = entry(third, '冲突', 'live2')
+  mkdirSync(join(root, 'projects', third))
+  writeFileSync(
+    file(third),
+    JSON.stringify({ version: 1, checksum: createHash('sha256').update(data).digest('hex'), data }),
+  )
+  const restored = workspace(root)
+  const found = restored.load()
+  assert.deepEqual(found.entries, [first])
+  assert.deepEqual(found.isolated.sort(), [second, third].sort())
+  for (const id of found.isolated)
+    assert.deepEqual(readFileSync(file(id) + '.conflict'), readFileSync(file(id)))
+  assert.throws(() => restored.save({ entries: [other], view: '{}' }))
+  restored.save({ entries: [entry(key, '正常修改')], view: '{}' })
+  assert.deepEqual(workspace(root).load().entries, [entry(key, '正常修改')])
 })

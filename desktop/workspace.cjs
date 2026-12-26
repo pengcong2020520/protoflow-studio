@@ -17,10 +17,19 @@ function atomic(file, data) {
   }
 }
 
-function workspace(root) {
+function workspace(root, unavailable = new Set()) {
   const base = join(root, 'projects')
   const index = join(root, '.local', 'desktop-index.json')
   const known = new Map()
+  const owners = new Map()
+  const keys = new Map()
+  const protectedKeys = new Set(unavailable)
+  let loaded = false
+  function validOwner(key, project) {
+    return key === 'habit'
+      ? project?.id === key && !project.live
+      : project?.live === true && /^live[0-9]+$/.test(project.id) && project.source === key
+  }
   function projectFile(id) {
     if (typeof id !== 'string' || (!uuid.test(id) && id !== 'habit')) throw Error('项目编号无效')
     return join(base, id, 'studio.json')
@@ -33,12 +42,28 @@ function workspace(root) {
         const { version, checksum, data } = JSON.parse(raw)
         if (version !== 1 || typeof data !== 'string' || hash(data) !== checksum) continue
         const value = JSON.parse(data)
-        if (key && (value.key !== key || !value.project?.id || !value.state?.steps?.style)) continue
+        if (key && (value.key !== key || !validOwner(key, value.project) || !value.state?.steps?.style))
+          continue
         known.set(file, { checksum, backup: !!suffix })
-        return { data, backup: !!suffix }
+        return { data, value, backup: !!suffix }
       } catch {}
     }
     return null
+  }
+  function protect(key) {
+    if (protectedKeys.has(key)) return
+    protectedKeys.add(key)
+    // Keep the original and previous generation untouched. Never guess the owner.
+    const file = projectFile(key)
+    for (const suffix of ['', '.previous']) {
+      const source = file + suffix
+      try {
+        if (fs.existsSync(source) && !fs.existsSync(source + '.conflict'))
+          atomic(source + '.conflict', fs.readFileSync(source))
+      } catch {
+        // A full or read-only disk must not make other projects inaccessible.
+      }
+    }
   }
   function write(file, data) {
     const checksum = hash(data)
@@ -67,12 +92,23 @@ function workspace(root) {
           if (!entry.isDirectory() || (!uuid.test(key) && key !== 'habit')) continue
           const file = projectFile(key)
           const item = read(file, key)
-          if (item) entries.push(item.data)
+          if (item) {
+            const id = item.value.project.id
+            const other = keys.get(id)
+            if (other && other !== key) {
+              protect(other)
+              protect(key)
+            } else {
+              keys.set(id, key)
+              owners.set(key, id)
+            }
+            entries.push(item)
+          } else if (fs.existsSync(file) || fs.existsSync(file + '.previous')) protect(key)
           if (item?.backup || (!item && fs.existsSync(file))) warnings.push(key)
           // A workflow can finish between two renderer polls, or belong to an
           // older build which only persisted the model's rounds. Never infer
           // which design a user selected from an unlabelled candidate list.
-          const pending = item && JSON.parse(item.data).state.pending
+          const pending = item?.value.state.pending
           const source = join(base, key, 'project.json')
           if ((item && !pending) || !fs.existsSync(source)) continue
           try {
@@ -99,16 +135,44 @@ function workspace(root) {
             warnings.push(key)
           }
         }
-      return { entries, view: view?.data, warnings, legacy, unfinished }
+      loaded = true
+      return {
+        entries: entries.filter(({ value }) => !protectedKeys.has(value.key)).map(({ data }) => data),
+        view: view?.data,
+        warnings,
+        legacy: legacy.filter(({ key }) => !protectedKeys.has(key)),
+        unfinished: unfinished.filter(({ key }) => !protectedKeys.has(key)),
+        isolated: [...protectedKeys],
+      }
     },
     save({ entries, view }) {
-      for (const data of entries) {
-        const { key, project, state } = JSON.parse(data)
-        if (!state?.steps?.style || (key === 'habit' ? project.id !== key : project.source !== key))
-          throw Error('未保存无效项目')
-        write(projectFile(key), data)
-      }
+      if (!loaded) this.load()
       JSON.parse(view)
+      // Validate the complete batch before rotating even one checkpoint.
+      const ids = new Set()
+      const folders = new Set()
+      const writes = entries.map((data) => {
+        const { key, project, state } = JSON.parse(data)
+        const file = projectFile(key)
+        if (!state?.steps?.style || !validOwner(key, project) || protectedKeys.has(key))
+          throw Error('未保存无效项目')
+        if (
+          ids.has(project.id) ||
+          folders.has(key) ||
+          (owners.has(key) && owners.get(key) !== project.id) ||
+          (keys.has(project.id) && keys.get(project.id) !== key) ||
+          (!known.has(file) && (fs.existsSync(file) || fs.existsSync(file + '.previous')))
+        )
+          throw Error('存档与项目不匹配，请先恢复备份')
+        ids.add(project.id)
+        folders.add(key)
+        return { key, id: project.id, file, data }
+      })
+      for (const { key, id, file, data } of writes) {
+        write(file, data)
+        owners.set(key, id)
+        keys.set(id, key)
+      }
       write(index, view)
     },
   }

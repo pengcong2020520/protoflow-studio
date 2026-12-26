@@ -28,9 +28,9 @@ async function start() {
       .filter(Boolean)
       .join(delimiter)
   }
-  const { listening, desktopToken } = await import('../.local/desktop/backend.mjs')
+  const { listening, desktopToken, unavailableProjects } = await import('../.local/desktop/backend.mjs')
   const origin = await listening
-  const store = workspace(process.env.PROTOFLOW_DATA)
+  const store = workspace(process.env.PROTOFLOW_DATA, unavailableProjects)
   // The session outlives the BrowserWindow. A request can still be dispatched
   // after closing the last window, when reading win.webContents would throw.
   let ownerId = null
@@ -109,7 +109,21 @@ async function start() {
       { role: 'windowMenu' },
     ]),
   )
-  await win.loadURL(origin)
+  // Quitting during the initial navigation rejects loadURL. Do not open
+  // a blocking error dialog for a window the user has already closed.
+  let shuttingDown = false
+  const closing = () => {
+    shuttingDown = true
+  }
+  app.once('before-quit', closing)
+  try {
+    await win.loadURL(origin)
+  } catch (error) {
+    if (!shuttingDown && win && !win.isDestroyed()) throw error
+    return
+  } finally {
+    app.off('before-quit', closing)
+  }
   activate()
 }
 
