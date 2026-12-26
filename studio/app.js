@@ -61,14 +61,14 @@ const freshState = () => ({
   series: {},
 })
 const stepNow = () => state().steps[state().at]
-function originals(node) {
-  const s = state()
-  if (node.id === 'style') return collection[pid()]
+function originals(node, project = current) {
+  const s = states[project.id]
+  if (node.id === 'style') return collection[project.id]
   if (s.series[node.id]) return s.series[node.id]
-  if (node.id === 'first' && !current.live) {
-    const source = collection[pid()],
+  if (node.id === 'first' && !project.live) {
+    const source = collection[project.id],
       base = source.variants[s.steps.style.selected || 0]
-    const first = collection[pid() + '-locked']?.variants
+    const first = collection[project.id + '-locked']?.variants
     const list = first ?? [base, ...source.variants.filter((v) => v !== base)]
     return (s.series.first = {
       reviews: [],
@@ -82,7 +82,7 @@ function originals(node) {
       }),
     })
   }
-  return collection[node.entry] || { variants: [], reviews: [] }
+  return collection[node.entry] || (s.series[node.id] = { variants: [], reviews: [] })
 }
 function series(node = stepNow()) {
   const raw = originals(node)
@@ -186,25 +186,30 @@ const prefs = {
   engine: network ? '连接' : '离线预览',
   prefetch: true,
 }
-let liveStream = null,
-  redrawing = null,
-  idleTimer = null,
+// In-flight jobs belong to the project that launched them, even when the
+// user is viewing another project's candidates. Never serialize request handles.
+const projectJobs = new WeakMap()
+function workFor(project = current) {
+  if (!projectJobs.has(project)) projectJobs.set(project, { stream: null, redraw: null })
+  return projectJobs.get(project)
+}
+let idleTimer = null,
   reviewTimer = null,
   pendingAfterConnect = null
 const lastStepError = {}
-const isStreamingHere = (t = stepNow()) =>
-  liveStream &&
-  liveStream.mode === 'generate' &&
-  liveStream.projectId === pid() &&
-  liveStream.stepId === t.id
+function isStreamingHere(t = stepNow()) {
+  const { stream } = workFor()
+  return stream?.mode === 'generate' && stream.stepId === t.id
+}
 const hasNextRound = (t = stepNow()) => (t.round + 1) * 3 < series(t).variants.length
-const isPrefetchingHere = (t = stepNow()) =>
-  liveStream &&
-  liveStream.mode === 'prefetch' &&
-  liveStream.projectId === pid() &&
-  liveStream.stepId === t.id
-const isRedrawingCard = (c, t = stepNow()) =>
-  redrawing && redrawing.projectId === pid() && redrawing.stepId === t.id && redrawing.index === c.index
+function isPrefetchingHere(t = stepNow()) {
+  const { stream } = workFor()
+  return stream?.mode === 'prefetch' && stream.stepId === t.id
+}
+function isRedrawingCard(c, t = stepNow()) {
+  const { redraw } = workFor()
+  return redraw?.stepId === t.id && redraw.index === c.index
+}
 function roundReviewState(t = stepNow(), r = t.round) {
   return originals(t).reviewStates?.[r]
 }
@@ -219,27 +224,28 @@ function cancelActiveRequest(stateObj) {
 }
 function cancelPrefetch() {
   stopIdleTimer()
-  if (liveStream?.mode !== 'prefetch') return Promise.resolve()
-  const old = liveStream
-  liveStream = null
+  if (workFor().stream?.mode !== 'prefetch') return Promise.resolve()
+  const old = workFor().stream
+  workFor().stream = null
   const pending = cancelActiveRequest(old)
   if (page === 'study') refreshPrefetchControls()
   return pending
 }
-async function stopRunningJob(projectOnly = true) {
+async function stopRunningJob() {
+  const work = workFor()
   const projId = pid()
-  if (liveStream && (!projectOnly || liveStream.projectId === projId)) {
-    const cur = liveStream
-    liveStream = null
+  if (work.stream) {
+    const cur = work.stream
+    work.stream = null
     if (cur.noteId) {
-      const note = state().notes.find((m) => m.id === cur.noteId)
+      const note = states[projId].notes.find((m) => m.id === cur.noteId)
       if (note && note.status === 'generating') note.status = 'cancelled'
     }
     await cancelActiveRequest(cur)
   }
-  if (redrawing && (!projectOnly || redrawing.projectId === projId)) {
-    const cur = redrawing
-    redrawing = null
+  if (work.redraw) {
+    const cur = work.redraw
+    work.redraw = null
     await cancelActiveRequest(cur)
   }
 }
@@ -439,19 +445,19 @@ function stageNav() {
   const hasVariants = (node) =>
     Boolean(
       node &&
-        (node.id === 'first'
-          ? s.series.first?.variants?.length || s.steps.first.selected !== null
-          : originals(node).variants?.length),
+      (node.id === 'first'
+        ? s.series.first?.variants?.length || s.steps.first.selected !== null
+        : originals(node).variants?.length),
     )
   const hasProgress = (node) => {
     if (!node || seen.has(node.id)) return false
     seen.add(node.id)
     const hit = Boolean(
       selectedAt(node) ||
-        hasVariants(node) ||
-        s.at === node.id ||
-        isStreamingHere(node) ||
-        (node.children || []).some((id) => hasProgress(s.steps[id])),
+      hasVariants(node) ||
+      s.at === node.id ||
+      isStreamingHere(node) ||
+      (node.children || []).some((id) => hasProgress(s.steps[id])),
     )
     seen.delete(node.id)
     return hit
@@ -464,13 +470,7 @@ function stageNav() {
     const enabled =
       depth === 0 ? true : depth === 1 ? Boolean(selectedAt(s.steps.style) || hasProgress(node)) : true
     const label = depth === 0 ? '选择风格' : depth === 1 ? '首屏设计' : node.name
-    const statusText = streaming
-      ? '生成中'
-      : done
-        ? '已选定'
-        : ready
-          ? '已生成，待选用'
-          : '未生成，点击生成'
+    const statusText = streaming ? '生成中' : done ? '已选定' : ready ? '已生成，待选用' : '未生成，点击生成'
     const badge = streaming
       ? '<span class="step-badge pulse" aria-hidden="true"></span>'
       : done && (!on || depth >= 2)
@@ -625,7 +625,7 @@ function studyCard(c) {
   if (isRedrawingCard(c, t)) {
     return `<article class="variant skeleton redrawing-slot ${(t.mobileChoice || 0) === j ? 'phone-visible ' : ''}">
   <div class="v-name"><span class="varnum">${letters[j]}</span><h3 title="正在重画 ${letters[j]} 版">正在重画 ${letters[j]} 版…</h3><span class="grow"></span>${btn('stop-stream', '停止', 'soft stop-inline')}</div>
-  <div class="colors"><span class="skel-dot"></span><span>${esc(redrawing.statusText || '单独重新构思这一版')}</span></div>
+  <div class="colors"><span class="skel-dot"></span><span>${esc(workFor().redraw.statusText || '单独重新构思这一版')}</span></div>
   <div class="mini-phone skel-phone"><div class="skel-shimmer"></div></div>
   <div class="v-actions"><span class="skel-btn">重新绘制中…</span></div>
  </article>`
@@ -633,15 +633,15 @@ function studyCard(c) {
   const latestReview = bundle().reviews[Math.floor(c.index / 3)]?.at(-1)
   const similarHit = network && latestReview?.redraw?.includes(c.key)
   return `<article class="variant ${(t.mobileChoice || 0) === j ? 'phone-visible ' : ''}${on ? 'picked' : ''}">
-  <div class="v-name"><span class="varnum">${letters[j]}</span><h3 title="${esc(c.title)}">${esc(t.id === 'style' ? caption(c) : c.title)}</h3><span class="grow"></span>${network ? tool('redraw:' + c.index, 'RefreshCw', '只换 ' + letters[j] + ' 版', 'redraw-btn', 15, redrawing || isStreamingHere(t) ? 'disabled' : '') : ''}${tool('enlarge:' + c.index, 'Maximize2', '放大' + letters[j] + '版', '', 16)}</div>
-  ${similarHit ? btn('redraw:' + c.index, i('ScanEye', 13) + '<span>与历史相似 · 只换这版</span>', 'similar-tip', redrawing || isStreamingHere(t) ? 'disabled' : '') : ''}
+  <div class="v-name"><span class="varnum">${letters[j]}</span><h3 title="${esc(c.title)}">${esc(t.id === 'style' ? caption(c) : c.title)}</h3><span class="grow"></span>${network ? tool('redraw:' + c.index, 'RefreshCw', '只换 ' + letters[j] + ' 版', 'redraw-btn', 15, workFor().redraw || isStreamingHere(t) ? 'disabled' : '') : ''}${tool('enlarge:' + c.index, 'Maximize2', '放大' + letters[j] + '版', '', 16)}</div>
+  ${similarHit ? btn('redraw:' + c.index, i('ScanEye', 13) + '<span>与历史相似 · 只换这版</span>', 'similar-tip', workFor().redraw || isStreamingHere(t) ? 'disabled' : '') : ''}
   ${btn('palette:' + c.index, dots(v) + '<span>' + (t.id === 'first' ? esc(caption(c)) : { serif: '衬线标题', sans: '无衬线', mono: '等宽数字', rounded: '圆体标题' }[v.display] + ' · ' + { square: '直角', small: '小圆角', large: '大圆角', pill: '胶囊' }[v.corners]) + '</span>' + i('ChevronRight', 12), 'colors', 'aria-label="查看' + letters[j] + '版视觉规范"')}
   ${btn('enlarge:' + c.index, picture(c.id, c.title), 'mini-phone', 'aria-label="查看' + letters[j] + '版 ' + esc(c.title) + '"')}
   <div class="v-actions">${btn('pick:' + c.index, (on ? i('Check', 16) + '已选用，继续' : actionLabel(t)) + i('ArrowRight', 15), on ? 'primary choose' : 'outline choose')}</div>
  </article>`
 }
 function streamSlot(key, j, t) {
-  const ready = liveStream?.cards?.[key]
+  const ready = workFor().stream?.cards?.[key]
   if (ready) {
     const v = ready.visual
     const sig = 'ready:' + ready.card.htmlFragment.length + ':' + ready.card.title
@@ -653,7 +653,7 @@ function streamSlot(key, j, t) {
   <div class="v-actions"><span class="skel-btn done">等待其余方案就绪…</span></div>
  </article>`
   }
-  const preview = liveStream?.previews?.[key]
+  const preview = workFor().stream?.previews?.[key]
   const sig = preview ? 'plan:' + preview.title + ':' + preview.label : 'wait'
   return `<article class="variant skeleton ${(t.mobileChoice || 0) === j ? 'phone-visible ' : ''}" data-slot="${key}" data-sig="${esc(sig)}">
   <div class="v-name"><span class="varnum">${letters[j]}</span><h3 title="${esc(preview?.title || '构思中…')}">${esc(preview?.title || '正在构思方案 ' + key + '…')}</h3><span class="grow"></span><span class="skel-badge">绘制中</span></div>
@@ -664,7 +664,7 @@ function streamSlot(key, j, t) {
 }
 function streamBarHtml(t = stepNow()) {
   if (!isStreamingHere(t)) return ''
-  return `<div class="stream-bar" role="status" aria-live="polite"><span class="pulse-dot"></span><b>${esc(liveStream.taskName || '正在生成三版')}</b><span class="stream-text">${esc(liveStream.statusText || '准备中…')}</span><span class="grow"></span><span class="stream-count">${liveStream.doneCount || 0}/3</span>${btn('stop-stream', '停止', 'soft stop-inline')}</div>`
+  return `<div class="stream-bar" role="status" aria-live="polite"><span class="pulse-dot"></span><b>${esc(workFor().stream.taskName || '正在生成三版')}</b><span class="stream-text">${esc(workFor().stream.statusText || '准备中…')}</span><span class="grow"></span><span class="stream-count">${workFor().stream.doneCount || 0}/3</span>${btn('stop-stream', '停止', 'soft stop-inline')}</div>`
 }
 function nextBtnHtml(t = stepNow()) {
   return btn('next', i('Shuffle', 16) + '换一换', 'outline next', isStreamingHere(t) ? 'disabled' : '')
@@ -682,9 +682,9 @@ function refreshStreamDom() {
     const textEl = $('.stream-text', bar)
     const countEl = $('.stream-count', bar)
     const titleEl = $('b', bar)
-    if (titleEl) titleEl.textContent = liveStream.taskName || '正在生成三版'
-    if (textEl) textEl.textContent = liveStream.statusText || '准备中…'
-    if (countEl) countEl.textContent = (liveStream.doneCount || 0) + '/3'
+    if (titleEl) titleEl.textContent = workFor().stream.taskName || '正在生成三版'
+    if (textEl) textEl.textContent = workFor().stream.statusText || '准备中…'
+    if (countEl) countEl.textContent = (workFor().stream.doneCount || 0) + '/3'
   } else if (!bar && isStreamingHere(t)) {
     $('.study-heading')?.insertAdjacentHTML('afterend', streamBarHtml(t))
   }
@@ -693,8 +693,8 @@ function refreshStreamDom() {
     const existing = letters.map((k) => $(`[data-slot="${k}"]`, grid))
     if (existing.every(Boolean)) {
       letters.forEach((k, j) => {
-        const ready = liveStream?.cards?.[k]
-        const preview = liveStream?.previews?.[k]
+        const ready = workFor().stream?.cards?.[k]
+        const preview = workFor().stream?.previews?.[k]
         const nextSig = ready
           ? 'ready:' + ready.card.htmlFragment.length + ':' + ready.card.title
           : preview
@@ -705,7 +705,12 @@ function refreshStreamDom() {
     } else {
       grid.innerHTML = letters.map((k, j) => streamSlot(k, j, t)).join('')
     }
-  } else if (grid && redrawing && redrawing.projectId === pid() && redrawing.stepId === t.id) {
+  } else if (
+    grid &&
+    workFor().redraw &&
+    workFor().redraw.projectId === pid() &&
+    workFor().redraw.stepId === t.id
+  ) {
     grid.innerHTML = roundItems().map(studyCard).join('')
   }
   refreshPrefetchControls()
@@ -741,8 +746,7 @@ function study() {
     s.steps.style.selected !== null
       ? btn(
           'delegate',
-          i(missing.length ? 'Sparkles' : 'ListTree', 15) +
-            (missing.length ? '剩下交给 AI' : '查看全部选择'),
+          i(missing.length ? 'Sparkles' : 'ListTree', 15) + (missing.length ? '剩下交给 AI' : '查看全部选择'),
           'outline delegate',
         )
       : ''
@@ -1836,7 +1840,15 @@ function designStatus(design) {
 }
 function requireEngineFor(label, runFn) {
   if (!network || activeEngine) return true
-  pendingAfterConnect = { label, run: runFn }
+  const owner = current,
+    location = page,
+    step = stepNow()
+  pendingAfterConnect = {
+    label,
+    run: async () => {
+      if (owner === current && page === location && stepNow() === step) await runFn()
+    },
+  }
   if (modal.open && !modal.classList.contains('engine-pane')) hide()
   scan(true)
   return false
@@ -2191,7 +2203,7 @@ async function autoSelect(online) {
       if (!online && missing.length) throw Error('缺少候选页面，需连接本机服务生成。')
       for (const t of missing) {
         await generate(t, token, { blocking: true })
-        if (token !== task) return
+        if (token !== task || state() !== s) return
       }
       const options = pending.map((t) => ({
         page: t.id,
@@ -2221,7 +2233,7 @@ async function autoSelect(online) {
               reason: '与已选风格接近',
             })),
           }
-      if (token !== task) return
+      if (token !== task || state() !== s) return
       for (const c of result.choices) {
         const t = s.steps[c.page]
         if (t.selected !== null || !pending.includes(t) || !series(t).variants[c.index])
@@ -2246,7 +2258,7 @@ async function autoSelect(online) {
     study()
     reviewChoices()
   } catch (err) {
-    if (token !== task) return
+    if (token !== task || state() !== s) return
     s.steps = previous
     reviewChoices(err.message)
   }
@@ -2312,13 +2324,9 @@ function buildExplorePayload(t) {
   const parentRef = !style && !first && current.live ? prev?.ref : ''
   const requiredPages = current.live || style ? [] : t.children.map((id) => s.steps[id].name)
   const prompt =
-    (userRequest
-      ? '【用户对「' + t.name + '」的最新明确要求（最高优先级）】\n' + userRequest + '\n\n'
-      : '') +
+    (userRequest ? '【用户对「' + t.name + '」的最新明确要求（最高优先级）】\n' + userRequest + '\n\n' : '') +
     instructions +
-    (style
-      ? ''
-      : '\n每个目标页只能有一个跳转按钮，列表行用 inline-state 切换选中项，共用唯一的详情入口。') +
+    (style ? '' : '\n每个目标页只能有一个跳转按钮，列表行用 inline-state 切换选中项，共用唯一的详情入口。') +
     (requiredPages.length
       ? '\n每版必须保留已有下级入口，为 requiredPages 每项绘制独立可见的按钮并用 navigate 指向该页，suggestedTargetTitle 逐字使用对应标题。'
       : '') +
@@ -2353,12 +2361,19 @@ function buildExplorePayload(t) {
     referenceImages,
   }
 }
-async function ensureProjectId(plan) {
-  if (current.source) return current.source
-  const id = (await api(!current.live && collection[pid()] ? 'studio/replay' : 'projects', { ...plan, sample: pid() })).id
-  current.source = id
-  scheduleSave()
-  return id
+async function ensureProjectId(project, plan) {
+  if (project.source) return project.source
+  const work = workFor(project)
+  work.creating ??= api(project.live ? 'projects' : 'studio/replay', { ...plan, sample: project.id })
+    .then(({ id }) => {
+      project.source = id
+      scheduleSave(project.id)
+      return id
+    })
+    .finally(() => {
+      delete work.creating
+    })
+  return work.creating
 }
 function applyRoundProgress(streamObj, r) {
   if (!r) return
@@ -2408,6 +2423,7 @@ async function applyChatNote(noteId, stepId) {
     return
   }
   await stopRunningJob()
+  if (state() !== s || s.steps[t.id] !== t) return
   note.status = 'generating'
   delete note.error
   scheduleSave()
@@ -2416,24 +2432,46 @@ async function applyChatNote(noteId, stepId) {
   await generate(t, ++task, { noteId: note.id, freshPrompt: true })
 }
 async function generate(t, token = ++task, opts = {}) {
+  const owner = current,
+    work = workFor(owner)
   const blocking = opts.blocking === true
   const prefetch = opts.prefetch === true
   const freshPrompt = opts.freshPrompt === true
   const noteId = opts.noteId || ''
   if (desktop && !activeEngine) throw Error('已保留进度，请先点击右上角「连接」后继续生成。')
   if (!blocking && !prefetch && !freshPrompt && isPrefetchingHere(t)) {
-    liveStream.mode = 'generate'
-    liveStream.taskName = t.id === 'style' && !current.brand ? '视觉方向' : t.id === 'first' ? '首屏' : t.name
+    work.stream.mode = 'generate'
+    work.stream.taskName =
+      t.id === 'style' && !current.brand ? '视觉方向' : t.id === 'first' ? '首屏' : t.name
     setActive(t.id)
     refreshStreamDom()
     return
   }
-  if (!blocking && !prefetch) await cancelPrefetch()
-  if (blocking) await cancelPrefetch()
-  const { s, style, target, brandStyle, taskName, plan, parentRef, requiredPages, prompt, userRequest, referenceImages } =
-    buildExplorePayload(t)
+  if (!prefetch) await cancelPrefetch()
+  if (current !== owner || state().steps[t.id] !== t) return
+  if (work.stream || work.redraw) {
+    if (prefetch) return
+    if (!blocking && isStreamingHere(t)) return setActive(t.id)
+    throw Error('请先等待当前项目的任务完成或点击停止')
+  }
+  const {
+    s,
+    style,
+    target,
+    brandStyle,
+    taskName,
+    plan,
+    parentRef,
+    requiredPages,
+    prompt,
+    userRequest,
+    referenceImages,
+  } = buildExplorePayload(t)
   const linkedNote = noteId ? ensureNoteIds(s).find((m) => m.id === noteId) : null
-  const projId = pid()
+  const projId = owner.id
+  const visualFrom = !style && !parentRef ? selectedAt(s.steps.style)?.ref : undefined
+  const validTarget = () =>
+    s.steps[t.id] === t && states[projId] === s && originals(t, owner).variants === target.variants
   if (!prefetch) delete lastStepError[projId + ':' + t.id]
   if (blocking) {
     progress(
@@ -2445,9 +2483,10 @@ async function generate(t, token = ++task, opts = {}) {
           : '会检查页面结构、入口连线和可用性。',
     )
   }
-  const remoteId = await ensureProjectId(plan)
+  const remoteId = await ensureProjectId(owner, plan)
+  if (work.stream || work.redraw || !validTarget() || (prefetch && current !== owner)) return
   t.remote = remoteId
-  if (blocking && token !== task) throw Error('已退出')
+  if (blocking && (token !== task || current !== owner)) throw Error('已退出')
   const streamObj = !blocking
     ? {
         projectId: projId,
@@ -2469,11 +2508,11 @@ async function generate(t, token = ++task, opts = {}) {
       }
     : null
   if (streamObj) {
-    liveStream = streamObj
-    if (!prefetch) {
+    work.stream = streamObj
+    if (!prefetch && current === owner) {
       setActive(t.id)
       refreshStreamDom()
-    } else refreshPrefetchControls()
+    } else if (current === owner) refreshPrefetchControls()
   }
   try {
     const start = await api('projects/' + remoteId + '/explore/generate', {
@@ -2481,7 +2520,7 @@ async function generate(t, token = ++task, opts = {}) {
       requireBranches: t.id === 'first',
       requiredPages: style ? undefined : requiredPages,
       fresh: style && !plan.brand,
-      visualFrom: !style && !parentRef ? selectedAt(s.steps.style)?.ref : undefined,
+      visualFrom,
       asyncReview: !blocking,
       prefetch,
       prompt,
@@ -2489,7 +2528,7 @@ async function generate(t, token = ++task, opts = {}) {
       referenceImages,
     })
     if (streamObj) {
-      if (liveStream !== streamObj) {
+      if (work.stream !== streamObj) {
         cancelActiveRequest({ remoteId, jobId: start.id })
         return
       }
@@ -2497,13 +2536,13 @@ async function generate(t, token = ++task, opts = {}) {
     }
     if (desktop && !prefetch) {
       s.pending = { job: start.id, step: t.id }
-      scheduleSave()
+      scheduleSave(projId)
     }
     let p
     do {
       await new Promise((resolve) => setTimeout(resolve, blocking ? 1200 : 800))
-      if (blocking && token !== task) throw Error('已退出')
-      if (streamObj && liveStream !== streamObj) return
+      if (blocking && (token !== task || current !== owner)) throw Error('已退出')
+      if (streamObj && work.stream !== streamObj) return
       p = await api('projects/' + remoteId)
       if (p.job?.id !== start.id) {
         if (prefetch) return
@@ -2522,7 +2561,7 @@ async function generate(t, token = ++task, opts = {}) {
         else if (streamObj.mode === 'prefetch') refreshPrefetchControls()
       }
     } while (['queued', 'running'].includes(p.job?.status))
-    if (streamObj && liveStream !== streamObj) return
+    if (streamObj && work.stream !== streamObj) return
     if (p.job?.status === 'cancelled') {
       if (linkedNote) {
         linkedNote.status = 'cancelled'
@@ -2541,14 +2580,13 @@ async function generate(t, token = ++task, opts = {}) {
       if (prefetch) return
       throw Error('未生成完整的三版，请重试')
     }
-    if (style) current.source = remoteId
+    if (!validTarget() || owner.source !== remoteId) return
     if (!prefetch) delete s.pending
-    const latestTarget = originals(t)
-    const next = appendRound(latestTarget, r)
+    const next = appendRound(target, r)
     if (style) collection[projId] = next
     else s.series[t.id] = next
     const wasPrefetch = streamObj?.mode === 'prefetch'
-    if (streamObj) liveStream = null
+    if (streamObj) work.stream = null
     if (!wasPrefetch) {
       t.round = next.variants.length / 3 - 1
       t.mobileChoice = 0
@@ -2572,25 +2610,33 @@ async function generate(t, token = ++task, opts = {}) {
       scheduleSave(projId)
     }
     if (!prefetch) lastStepError[projId + ':' + t.id] = err.message || '生成失败，请重试'
-    if (streamObj && liveStream === streamObj) {
-      liveStream = null
+    if (streamObj && work.stream === streamObj) {
+      work.stream = null
       if (page === 'study' && pid() === projId && stepNow().id === t.id) study()
     } else if (!blocking && !prefetch && page === 'study' && pid() === projId && stepNow().id === t.id) {
       study()
     }
-    if (!prefetch) throw err
+    if (!prefetch && (blocking || current === owner)) throw err
+  } finally {
+    if (streamObj && work.stream === streamObj) {
+      work.stream = null
+      if (page === 'study' && current === owner && stepNow() === t) study()
+    }
   }
 }
 async function startRedraw(index) {
   if (network && !activeEngine) return scan(false)
+  const owner = current,
+    work = workFor(owner)
   const s = state(),
     t = stepNow(),
     style = t.id === 'style',
     first = t.id === 'first'
   const rawList = originals(t)
   const origCard = rawList.variants[index]
-  if (!origCard || redrawing || isStreamingHere(t)) return
-  cancelPrefetch()
+  if (!origCard || work.redraw || isStreamingHere(t)) return
+  await cancelPrefetch()
+  if (owner !== current || s.steps[t.id] !== t || work.redraw || work.stream) return
   const projId = pid()
   const [roundId, variantKey] = (origCard.ref || '').split(':')
   if (!roundId || !variantKey) {
@@ -2598,8 +2644,10 @@ async function startRedraw(index) {
     return
   }
   const { plan, requiredPages, userRequest, referenceImages } = buildExplorePayload(t)
-  const remoteId = await ensureProjectId(plan)
-  const detached = !current.live && first
+  const visualFrom = !style && owner.live ? selectedAt(s.steps.style)?.ref : undefined
+  const remoteId = await ensureProjectId(owner, plan)
+  if (s.steps[t.id] !== t || work.redraw || work.stream) return
+  const detached = !owner.live && first
   const jobState = {
     projectId: projId,
     stepId: t.id,
@@ -2609,7 +2657,7 @@ async function startRedraw(index) {
     jobId: '',
     statusText: '单独重新构思 ' + variantKey + ' 版…',
   }
-  redrawing = jobState
+  work.redraw = jobState
   refreshStreamDom()
   try {
     const start = await api('projects/' + remoteId + '/explore/redraw', {
@@ -2620,10 +2668,10 @@ async function startRedraw(index) {
       referenceImages,
       requireBranches: first,
       requiredPages: style ? undefined : requiredPages,
-      visualFrom: !style && current.live ? selectedAt(s.steps.style)?.ref : undefined,
+      visualFrom,
       detached,
     })
-    if (redrawing !== jobState) {
+    if (work.redraw !== jobState) {
       cancelActiveRequest({ remoteId, jobId: start.id })
       return
     }
@@ -2631,13 +2679,13 @@ async function startRedraw(index) {
     let p
     do {
       await new Promise((resolve) => setTimeout(resolve, 800))
-      if (redrawing !== jobState) return
+      if (work.redraw !== jobState) return
       p = await api('projects/' + remoteId)
       if (p.job?.id !== start.id) throw Error('任务已变更，请重试')
       jobState.statusText = friendlyStatus(p.job?.steps.at(-1), '正在重新设计该版…')
       if (page === 'study' && pid() === projId && stepNow().id === t.id) refreshStreamDom()
     } while (['queued', 'running'].includes(p.job?.status))
-    if (redrawing !== jobState) return
+    if (work.redraw !== jobState) return
     if (p.job?.status === 'cancelled') {
       flash('已停止单卡重画')
       return
@@ -2658,7 +2706,8 @@ async function startRedraw(index) {
     if (!updatedCard) throw Error('未收到重画结果')
     const uid = roundId + '-' + variantKey + '-' + Date.now()
     fragments[uid] = updatedCard.htmlFragment
-    const bucket = originals(t)
+    const bucket = originals(t, owner)
+    if (s.steps[t.id] !== t || bucket !== rawList || bucket.variants[index] !== origCard) return
     const oldItem = bucket.variants[index]
     bucket.variants[index] = {
       ...oldItem,
@@ -2681,9 +2730,9 @@ async function startRedraw(index) {
     }
     s.themed?.clear()
     scheduleSave(projId)
-    flash('方案 ' + letters[index % 3] + ' 已更新')
+    if (owner === current) flash('方案 ' + letters[index % 3] + ' 已更新')
   } finally {
-    if (redrawing === jobState) redrawing = null
+    if (work.redraw === jobState) work.redraw = null
     if (page === 'study' && pid() === projId && stepNow().id === t.id) study()
   }
 }
@@ -2692,8 +2741,10 @@ function pollAsyncReview(t = stepNow()) {
   if (!network || !current.source || page !== 'study') return
   const rIdx = t.round
   if (roundReviewState(t, rIdx) !== 'pending') return
-  const projId = pid(),
-    remoteId = current.source,
+  const owner = current,
+    original = originals(t),
+    projId = owner.id,
+    remoteId = owner.source,
     sampleRef = originals(t).variants[rIdx * 3]?.ref || '',
     roundId = sampleRef.split(':')[0]
   if (!roundId) return
@@ -2706,12 +2757,19 @@ function pollAsyncReview(t = stepNow()) {
         if (page === 'study' && pid() === projId && stepNow().id === t.id) pollAsyncReview(t)
         return
       }
-      const bucket = originals(t)
+      const bucket = originals(t, owner)
+      if (states[projId].steps[t.id] !== t || bucket !== original) return
       bucket.reviewStates ??= []
       bucket.reviewStates[rIdx] = round.reviewState || 'done'
       if (round.reviews?.length) bucket.reviews[rIdx] = round.reviews
       scheduleSave(projId)
-      if (page === 'study' && pid() === projId && stepNow().id === t.id && !liveStream && !redrawing)
+      if (
+        page === 'study' &&
+        pid() === projId &&
+        stepNow().id === t.id &&
+        !workFor().stream &&
+        !workFor().redraw
+      )
         study()
     } catch {}
   }, 2000)
@@ -2724,8 +2782,8 @@ function schedulePrefetch() {
     !prefs.prefetch ||
     page !== 'study' ||
     modal.open ||
-    liveStream ||
-    redrawing ||
+    workFor().stream ||
+    workFor().redraw ||
     !(current.live || current.source)
   )
     return
@@ -2740,8 +2798,8 @@ function schedulePrefetch() {
       !prefs.prefetch ||
       page !== 'study' ||
       modal.open ||
-      liveStream ||
-      redrawing ||
+      workFor().stream ||
+      workFor().redraw ||
       pid() !== snapProject ||
       stepNow().id !== snapStep ||
       hasNextRound(stepNow())
@@ -2781,7 +2839,9 @@ function appendRound(target, r) {
   }
 }
 function liveStart() {
-  const id = 'live' + Date.now(),
+  let n = Date.now()
+  while (byId('live' + n)) n++
+  const id = 'live' + n,
     desc = prefs.draft.trim()
   const p = {
     id,
@@ -2991,9 +3051,10 @@ async function command(a) {
     case 'open':
     case 'demo':
     case 'resume':
-      if (x === 'open') p.last = Date.now()
       if (!p) return
+      if (x === 'open') p.last = Date.now()
       if (p.live && !collection[t].variants.length) {
+        if (workFor(p).stream) return route(p.id)
         current = p
         await visit('style')
         break
@@ -3222,8 +3283,8 @@ async function command(a) {
       break
     case 'stop-stream': {
       if (isStreamingHere()) {
-        const cur = liveStream
-        liveStream = null
+        const cur = workFor().stream
+        workFor().stream = null
         if (cur.noteId) {
           const note = ensureNoteIds(s).find((m) => m.id === cur.noteId)
           if (note && note.status === 'generating') note.status = 'cancelled'
@@ -3232,9 +3293,9 @@ async function command(a) {
         cancelActiveRequest(cur)
         study()
         flash('已停止生成')
-      } else if (redrawing) {
-        const cur = redrawing
-        redrawing = null
+      } else if (workFor().redraw) {
+        const cur = workFor().redraw
+        workFor().redraw = null
         cancelActiveRequest(cur)
         study()
         flash('已停止单卡重画')
@@ -3287,7 +3348,7 @@ async function command(a) {
       detail(+t, x === 'palette' ? 'palette' : 'screen')
       break
     case 'enlarge-stream': {
-      const ready = liveStream?.cards?.[t]
+      const ready = workFor().stream?.cards?.[t]
       if (!ready) break
       const c = ready.card
       const v = ready.visual
@@ -3300,13 +3361,18 @@ async function command(a) {
             ['按钮文字', 'onPrimary'],
             ['点缀色', 'accent'],
           ]
-            .map(([label, key]) => `<div><span style="background:${v[key]}"></span><div>${label}<small>${v[key]}</small></div></div>`)
+            .map(
+              ([label, key]) =>
+                `<div><span style="background:${v[key]}"></span><div>${label}<small>${v[key]}</small></div></div>`,
+            )
             .join('')
         : ''
       show(
         modalTitle(v?.name ? v.name.replace(/风$/, '') : c.title, '方案 ' + t + '　·　已就绪预览') +
           `<div class="inspect"><div class="phone-full"><span class="screen">${frame(c.htmlFragment, c.title)}</span></div>
- <div class="inspect-side"><div class="why"><h3>${esc(c.title)}</h3><p>${esc(c.designRationale || '').replaceAll('；', '，').replaceAll('：', '，')}</p>${spec ? '<div class="palette">' + spec + '</div>' : ''}</div>
+ <div class="inspect-side"><div class="why"><h3>${esc(c.title)}</h3><p>${esc(c.designRationale || '')
+   .replaceAll('；', '，')
+   .replaceAll('：', '，')}</p>${spec ? '<div class="palette">' + spec + '</div>' : ''}</div>
  <div class="choosebar">${btn('hide', '关闭预览', 'outline')}</div></div></div>`,
         'large-modal detail',
       )
@@ -3422,14 +3488,15 @@ function attach(f) {
     flash('请选择 12 MB 以内的 PNG、JPG 或 WebP 图片')
     return
   }
-  let obj = info()
+  const obj = info(),
+    owner = pid()
   if (desktop || network) {
     const reader = new FileReader()
     reader.onload = () => {
       obj.img = reader.result
       obj.fileName = f.name
       if (obj === info()) showAttachment()
-      scheduleSave()
+      scheduleSave(owner)
     }
     reader.onerror = () => flash('参考图读取失败')
     reader.readAsDataURL(f)
@@ -3574,7 +3641,7 @@ function resume() {
 function restoreDesktop() {
   const result = desktop.load()
   if (!result?.ok) throw Error('无法读取工作区')
-  const { entries, view, warnings, legacy, unfinished } = result.data
+  const { entries, view, warnings, legacy, unfinished, isolated = [] } = result.data
   for (const json of entries) {
     try {
       const { project: p, state: s, first, markup } = decodeProject(json)
@@ -3626,10 +3693,10 @@ function restoreDesktop() {
   const viewData = view && JSON.parse(view)
   if (viewData) {
     const { order, route, home } = viewData
-    projects.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id))
+    if (Array.isArray(order)) projects.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id))
     Object.assign(prefs, home, { engine: '连接', prefetch: home?.prefetch ?? true })
     collapsed = !!viewData.collapsed
-    if (route && byId(route.split('/')[0])) history.replaceState(null, '', '#' + route)
+    if (typeof route === 'string' && byId(route.split('/')[0])) history.replaceState(null, '', '#' + route)
   }
   recorder = autosaver(
     desktop,
@@ -3671,7 +3738,23 @@ function restoreDesktop() {
       event.returnValue = false
     }
   })
-  if (warnings.length) setTimeout(() => flash('已尝试从上一份快照恢复，无法读取的项目已保留在本机'), 250)
+  if (isolated.length)
+    setTimeout(
+      () =>
+        show(
+          modalTitle(
+            '部分存档已隔离',
+            '以下目录的记录损坏、版本不兼容或项目编号冲突。已保留原件，其他项目可以正常使用。',
+          ) +
+            '<p>' +
+            isolated.map(esc).join('<br>') +
+            '</p><p>请先退出并备份整个 workspace，在副本中核对 project.json、studio.json 和 .previous。不要用其他项目覆盖。</p><div class="end">' +
+            btn('hide', '查看其他项目', 'primary') +
+            '</div>',
+        ),
+      0,
+    )
+  else if (warnings.length) setTimeout(() => flash('已尝试从上一份快照恢复，无法读取的项目已保留在本机'), 250)
 }
 if (runtime === 'desktop') {
   try {
@@ -3687,9 +3770,13 @@ window.addEventListener('pagehide', () => {
   remember()
 })
 for (const ev of ['pointerdown', 'keydown', 'input'])
-  document.addEventListener(ev, () => {
-    if (idleTimer) schedulePrefetch()
-  }, { passive: true })
+  document.addEventListener(
+    ev,
+    () => {
+      if (idleTimer) schedulePrefetch()
+    },
+    { passive: true },
+  )
 if (network)
   api('studio/status')
     .then((r) => {

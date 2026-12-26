@@ -5,6 +5,7 @@ import express from 'express'
 import { studio, requireConnection } from './studio'
 import { projects } from './projects'
 import { loadProjects } from './graph/store'
+export { unavailableProjects } from './graph/store'
 
 const desktop = process.argv.includes('--desktop')
 export const desktopToken = desktop ? randomBytes(32).toString('hex') : undefined

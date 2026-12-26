@@ -13,9 +13,10 @@
 
 Electron 主进程使用当前用户数据目录下的 `workspace`。仅工作台主窗口可以通过 preload 读取和写入检查点，窗口销毁后撤销请求权限。每次启动都需要用户主动连接引擎。连接状态与设计存档相互独立。
 
-- `studio/checkpoint.js` 保存候选原稿、选择树、画板、版本和编辑草稿。按项目合并短时间内的连续修改，正常退出前同步提交。
+- `studio/checkpoint.js` 保存候选原稿、选择树、画板、版本和编辑草稿。任务创建时绑定项目、步骤及候选集合。切换视图后仍按原项目合并修改，正常退出前同步提交。
 - `desktop/workspace.cjs` 将项目检查点写入 `projects/<id>/studio.json`，将工作区顺序、视图和首页草稿写入 `.local/desktop-index.json`。文件带版本和校验和，用临时文件原子替换，上一份有效副本保留为 `.previous`。
 - `studio/behavior.ts` 和 `studio/player.js` 按项目恢复演示数据和导航历史。导出的原型仅携带初始联动方案。
+- 原始任务按目录分别校验版本与结构，保存时保留上一份有效的 `project.json.previous`。工作区写入前会核对项目和目录的一一对应关系。重复身份与不可读记录会隔离，恢复方法见[桌面指南](../guides/desktop.md)。
 
 ## 项目与任务
 

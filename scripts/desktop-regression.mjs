@@ -1,0 +1,199 @@
+// Run with node --import tsx after building. New desktop profile, loopback AI
+// fixture and real Electron IPC. Never require a personal CLI or API account.
+import assert from 'node:assert/strict'
+import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
+import { createServer } from 'node:http'
+import { join, dirname } from 'node:path'
+import { tmpdir } from 'node:os'
+import { _electron } from 'playwright'
+import { schemas } from '../shared/contracts.ts'
+import { mock } from '../server/harness/mock.adapter.ts'
+
+const root = mkdtempSync(join(tmpdir(), 'protoflow-check-'))
+async function endpoint(intercept) {
+  const requests = []
+  const server = createServer(async (request, response) => {
+    try {
+      let raw = ''
+      for await (const chunk of request) raw += chunk
+      const { messages } = JSON.parse(raw)
+      const system = messages.find((m) => m.role === 'system').content
+      const user = messages.find((m) => m.role === 'user').content
+      const prompt = typeof user === 'string' ? user : user.find((m) => m.type === 'text').text
+      const schema = Object.keys(schemas).find((key) => system.includes(JSON.stringify(schemas[key])))
+      const images = Array.isArray(user) ? user.filter((m) => m.type === 'image_url') : []
+      const data = JSON.parse(prompt.split('素材 JSON\n')[1].split('\n上次输出不合规')[0])
+      const record = { schema, data, images }
+      requests.push(record)
+      const reply = (await intercept?.(record)) ?? (await mock.run({ schema, prompt, images: [] }))
+      const chunk = (delta, finish_reason = null) =>
+        'data: ' +
+        JSON.stringify({
+          id: 'test',
+          object: 'chat.completion.chunk',
+          model: 'local',
+          created: 1,
+          choices: [{ index: 0, delta, finish_reason }],
+        }) +
+        '\n\n'
+      response.writeHead(200, { 'content-type': 'text/event-stream' })
+      response.end(
+        chunk({ role: 'assistant', content: JSON.stringify(reply) }) + chunk({}, 'stop') + 'data: [DONE]\n\n',
+      )
+    } catch (error) {
+      console.error('Loopback fixture failed', error)
+      response.writeHead(500).end()
+    }
+  })
+  await new Promise((ready) => server.listen(0, '127.0.0.1', ready))
+  return {
+    url: 'http://127.0.0.1:' + server.address().port + '/v1',
+    requests,
+    close() {
+      server.closeAllConnections()
+      server.close()
+    },
+  }
+}
+
+async function desktop(name, scenario) {
+  const profile = join(root, name)
+  const app = await _electron.launch({
+    args: ['.', '--user-data-dir=' + profile],
+    env: { ...process.env, PATH: dirname(process.execPath) },
+  })
+  try {
+    const page = await app.firstWindow({ timeout: 20000 })
+    page.setDefaultTimeout(18000)
+    const errors = []
+    page.on('pageerror', (error) => errors.push(error.message))
+    // firstWindow resolves at construction, before the first navigation.
+    await page.locator('.connect:visible').first().waitFor()
+    await page.waitForLoadState('load')
+    const act = (action) => page.locator('[data-act="' + action + '"]:visible').first()
+    const click = (action) => act(action).click()
+    async function connect(service) {
+      const scanned = page.waitForResponse('**/api/studio/scan')
+      await page.locator('.connect:visible').first().click()
+      await scanned
+      await click('custom')
+      await page.locator('#prefetch-opt').setChecked(false)
+      await page.fill('[name=baseUrl]', service.url)
+      await page.fill('[name=apiKey]', 'test-only')
+      await page.fill('[name=model]', 'test')
+      await page.click('#provider button[type=submit]')
+      await page.waitForSelector('dialog[open]', { state: 'hidden' })
+    }
+    async function create(title) {
+      await page.fill('#idea', '设计「' + title + '」')
+      await click('style')
+      await click('stylemode:1')
+      await click('start')
+      await click('live')
+      await page.locator('#note').waitFor()
+      return new URL(page.url()).hash.slice(1)
+    }
+    const entries = () =>
+      page.evaluate(() =>
+        window.studioWorkspace
+          .load()
+          .data.entries.map((item) => JSON.parse(item))
+          .filter((e) => e.project.live),
+      )
+    try {
+      await scenario({ page, profile, act, click, connect, create, entries })
+      assert.deepEqual(errors, [])
+    } catch (error) {
+      console.error(
+        'Desktop state',
+        await page
+          .locator('body')
+          .innerText()
+          .then((text) => text.slice(-380)),
+        errors,
+      )
+      throw error
+    }
+  } finally {
+    await app.close()
+  }
+}
+
+async function checkOwnership() {
+  const hold = Promise.withResolvers()
+  const started = Promise.withResolvers()
+  const api = await endpoint(async ({ schema, data }) => {
+    if (schema === 'visual-recipes' && data.brief.includes('项目甲')) {
+      started.resolve()
+      await hold.promise
+    }
+  })
+  let first, second
+  try {
+    await desktop('switch', async ({ page, act, click, connect, create, entries }) => {
+      await connect(api)
+      second = await create('项目乙')
+      await act('pick:0').waitFor()
+      await page.fill('#note', '乙的原始草稿')
+      await click('save-now')
+      await click('home')
+      first = await create('项目甲')
+      await Promise.race([started.promise, page.waitForTimeout(15000).then(() => assert.fail('未开始规划'))])
+      await click('projects')
+      await click('open:' + second)
+      await page.waitForFunction((id) => location.hash === '#' + id, second)
+      hold.resolve()
+      await page.waitForFunction(
+        (id) =>
+          window.studioWorkspace
+            .load()
+            .data.entries.map((s) => JSON.parse(s))
+            .find((e) => e.project.id === id)?.first.variants.length > 0,
+        first,
+      )
+      assert.equal(await page.inputValue('#note'), '乙的原始草稿')
+      await page.fill('#note', '乙的更新草稿')
+      await click('save-now')
+      assert.equal((await entries()).length, 2)
+    })
+    let source
+    await desktop('switch', async ({ entries, profile }) => {
+      const all = await entries()
+      assert.equal(all.length, 2)
+      const a = all.find((e) => e.project.id === first)
+      const b = all.find((e) => e.project.id === second)
+      assert.ok(a && b && a.key !== b.key)
+      assert.equal(a.state.draft, '')
+      assert.equal(b.state.draft, '乙的更新草稿')
+      assert.equal(a.first.variants.length, 3)
+      assert.equal(b.first.variants.length, 3)
+      assert.notEqual(a.first.variants[0].ref, b.first.variants[0].ref)
+      source = join(profile, 'workspace', 'projects', a.key, 'project.json')
+    })
+    writeFileSync(source, '{"')
+    await desktop('switch', async ({ page, entries, click }) => {
+      await page.getByText('部分存档已隔离').waitFor()
+      await click('hide')
+      assert.deepEqual(
+        (await entries()).map((e) => e.project.id),
+        [second],
+      )
+      await page.fill('#note', '健康项目仍可保存')
+      await click('save-now')
+      assert.equal((await entries())[0].state.draft, '健康项目仍可保存')
+    })
+    assert.equal(readFileSync(source, 'utf8'), '{"')
+    console.log(
+      'Desktop: delayed project completion, independent drafts, restart and damage isolation passed',
+    )
+  } finally {
+    hold.resolve()
+    api.close()
+  }
+}
+
+try {
+  await checkOwnership()
+} finally {
+  rmSync(root, { recursive: true, force: true, maxRetries: 4 })
+}
