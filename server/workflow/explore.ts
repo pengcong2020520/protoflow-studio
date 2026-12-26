@@ -1,3 +1,4 @@
+import { bindingIssue } from '../../shared/bindings'
 import type { Browser } from 'playwright'
 import { chromePath, launchRenderer, missingRenderer } from '../harness/renderer'
 import { destinations, isReturn } from '../../shared/destinations'
@@ -74,9 +75,8 @@ export function entryIssue(
   required: string[],
   first: boolean,
 ) {
-  const buttons = [...card.htmlFragment.matchAll(/<button\b[^>]*\bdata-action=["']([^"']+)["']/gi)].map(
-    (b) => b[1],
-  )
+  const issue = bindingIssue(card)
+  if (issue) return issue
   const routes = card.actions.filter((a) => a.kind !== 'inline-state' && !isReturn(a))
   const seen = new Set<string>()
   for (const a of routes) {
@@ -86,11 +86,6 @@ export function entryIssue(
         '「' + name + '」只能有一个跳转入口。列表项用 inline-state 切换选中项，另设一个公共按钮进入详情。'
       )
     seen.add(name)
-    if (
-      buttons.filter((id) => id === a.actionId).length !== 1 ||
-      card.actions.filter((b) => b.actionId === a.actionId).length !== 1
-    )
-      return '请为「' + name + '」绑定唯一且可见的 button data-action。'
   }
   const missing = required.filter((name) => !routes.some((a) => a.suggestedTargetTitle.trim() === name))
   if (missing.length)
@@ -380,8 +375,7 @@ export function explore(
                 : !usesPalette(card.htmlFragment, visual)
                   ? '请落实指定的背景 var(--canvas) 与主按钮 var(--primary)。'
                   : ''
-            if (opts.requireBranches || opts.requiredPages !== undefined)
-              issue = entryIssue(card, required, !!opts.requireBranches) || issue
+            issue = entryIssue(card, required, !!opts.requireBranches) || issue
             if (!issue && defects.problems.length) {
               const note = '实测发现' + defects.problems.join('，')
               if (defects.blocking && !attempt)
@@ -731,8 +725,7 @@ export function redrawCard(
                     : !usesPalette(card.htmlFragment, nextVisual)
                       ? '请落实指定的背景 var(--canvas) 与主按钮 var(--primary)。'
                       : ''
-          if (opts.requireBranches || opts.requiredPages !== undefined)
-            issue = entryIssue(card, required, !!opts.requireBranches) || issue
+          issue = entryIssue(card, required, !!opts.requireBranches) || issue
           if (!issue && defects.problems.length) {
             const note = '实测发现' + defects.problems.join('，')
             if (defects.blocking && !attempt)

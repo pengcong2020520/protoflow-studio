@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Graph, Output } from '../../shared/contracts'
 import { initialRules } from '../../shared/project'
+import { bindingIssue } from '../../shared/bindings'
 import { lint } from '../../shared/lint'
 import { check } from '../config/loader'
 import { normalize } from '../graph/graph'
@@ -42,6 +43,19 @@ const instructions =
 export async function reviewPanorama(graph: Graph, texts: unknown, inspect: boolean, enabled?: boolean[]) {
   const edges = graph.edges
   normalize(graph)
+  for (const node of graph.nodes) {
+    const problem = bindingIssue(node)
+    check(!problem, node.title + ' · ' + problem)
+    for (const action of node.actions) {
+      if (action.kind === 'back') check(node.parentNodeId && !action.targetNodeId, '返回动作必须回到上级')
+      if (action.kind === 'navigate' || action.kind === 'drawer')
+        check(
+          graph.edges.filter((e) => e.fromNodeId === node.id && e.fromActionId === action.actionId).length ===
+            1,
+          '页面入口必须指向唯一目标',
+        )
+    }
+  }
   check(
     edges.length === graph.edges.length && edges.length === graph.nodes.length - 1,
     '全景连线与页面动作不一致',

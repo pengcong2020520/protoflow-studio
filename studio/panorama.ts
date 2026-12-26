@@ -1,5 +1,6 @@
 import type { Graph, PageNode, Variant } from '../shared/contracts'
-import { isReturn } from '../shared/destinations'
+import { bindingIssue } from '../shared/bindings'
+import { isReturn, targetName } from '../shared/destinations'
 import { lint } from '../shared/lint'
 import { initialRules } from '../shared/project'
 import type { Step } from './flow'
@@ -24,7 +25,12 @@ function entrance(step: Step, actions: Variant['actions']) {
     if (matches.length === 1) return matches[0]
   }
   return step.actionId
-    ? choose((a) => a.actionId === step.actionId)
+    ? choose(
+        (a) =>
+          a.actionId === step.actionId &&
+          targetName(a) === step.name &&
+          (!step.viaKind || step.viaKind === a.kind),
+      )
     : (choose((a) => a.suggestedTargetTitle.trim() === step.name) ??
         choose((a) => a.label === step.via) ??
         choose((a) => !!step.via && a.label.includes(step.via)))
@@ -56,6 +62,8 @@ export function assemble(
       htmlFragment: d.htmlFragment,
       actions: [],
     }
+    const issue = bindingIssue(d)
+    requireValue(!issue, n.title + ' · ' + issue)
     nodes.push(n)
     const links = new Map<string, Selection>()
     for (const k of d.step.children) {
@@ -89,8 +97,7 @@ export function assemble(
       // Return is a stack operation, not a second incoming edge on the ancestor.
       const back =
         parent &&
-        ((isReturn(a) && (a.kind !== 'inline-state' || /^返回/.test(a.label))) ||
-          (a.kind !== 'inline-state' && a.suggestedTargetTitle.trim() === parent.title))
+        (isReturn(a) || (a.kind !== 'inline-state' && a.suggestedTargetTitle.trim() === parent.title))
       const omitted = a.kind !== 'inline-state' && !back
       requireValue(!omitted || replay, '「' + n.title + '」的「' + a.label + '」缺少下级页面，请核对入口')
       const stateDesc = back
@@ -98,7 +105,7 @@ export function assemble(
         : omitted
           ? '示例未展开「' + (a.suggestedTargetTitle || a.label) + '」'
           : a.stateDesc
-      n.actions.push({ ...common, targetNodeId: '', kind: 'inline-state', stateDesc })
+      n.actions.push({ ...common, targetNodeId: '', kind: back ? 'back' : 'inline-state', stateDesc })
     }
     d.step.children.forEach((id) => visit(id, n, depth + 1))
   }

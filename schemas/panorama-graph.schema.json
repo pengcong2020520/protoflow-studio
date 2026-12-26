@@ -157,7 +157,8 @@
                   "enum": [
                     "navigate",
                     "drawer",
-                    "inline-state"
+                    "inline-state",
+                    "back"
                   ]
                 },
                 "stateDesc": {

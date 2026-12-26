@@ -1,3 +1,4 @@
+import { bindingIssue } from './bindings'
 import type { Graph } from './contracts'
 import type { Rule } from './project'
 export type Issue = { nodeId: string; rule: string; message: string }
@@ -14,13 +15,13 @@ export function lint(g: Graph, rules: Rule[]) {
     const text = [n.title, n.htmlFragment, ...n.actions.flatMap((a) => [a.label, a.stateDesc])].join(' ')
     if (/\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20e3/u.test(text))
       warn('no-emoji', '页面包含 Emoji')
-    const buttons = [...n.htmlFragment.matchAll(/<button\b[^>]*>/gi)].map(
-      (b) => b[0].match(/\bdata-action=["']([^"']+)["']/i)?.[1],
-    )
-    for (const id of buttons)
-      if (!id || !n.actions.some((a) => a.actionId === id)) orphan('存在未绑定动作的按钮')
+    const binding = bindingIssue(n)
+    if (binding) orphan(binding)
     for (const a of n.actions) {
-      if (!buttons.includes(a.actionId)) orphan('找不到按钮「' + a.label + '」')
+      if (a.kind === 'back') {
+        if (!n.parentNodeId || a.targetNodeId) orphan('返回按钮只能回到上一级')
+        continue
+      }
       if (a.kind === 'inline-state') {
         if (!a.stateDesc.trim()) orphan('「' + a.label + '」缺少状态说明')
         continue

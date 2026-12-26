@@ -1,3 +1,4 @@
+import { popsHistory } from '../shared/destinations'
 import { bindPage, session, buttonKey } from './behavior'
 import { fitDetails } from './detail'
 // Trusted parent-side event handling, shared by Studio and its standalone HTML.
@@ -68,7 +69,7 @@ import { fitDetails } from './detail'
       delete panel.dataset.problem
       panel.querySelector('form')?.remove()
       const up = history.at(-1) || byId(n.parentNodeId)
-      back.disabled = !up || n.actions.some((a) => /^返回「/.test(a.stateDesc))
+      back.disabled = !up || n.actions.some((a) => popsHistory(a))
       const goBack = () => {
         if (up) draw(history.pop() || up)
       }
@@ -122,12 +123,12 @@ import { fitDetails } from './detail'
           e.preventDefault()
           const a = n.actions.find((a) => a.actionId === el.dataset.action)
           if (!a) return
-          if (a.kind !== 'inline-state' && byId(a.targetNodeId)) {
+          if ((a.kind === 'navigate' || a.kind === 'drawer') && byId(a.targetNodeId)) {
             history.push(n)
             draw(byId(a.targetNodeId))
             return
           }
-          if (up && /^返回「/.test(a.stateDesc)) return goBack()
+          if (up && popsHistory(a)) return goBack()
           const rule = runtime?.events.get(buttonKey(page, n.actions.indexOf(a)))
           if (rule) {
             const apply = (input) => {

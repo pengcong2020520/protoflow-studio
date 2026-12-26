@@ -3,7 +3,14 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { initialSteps, liveBranches, setBranches } from '../studio/flow'
+import {
+  archiveOrphans,
+  initialSteps,
+  liveBranches,
+  setBranches,
+  visitStep,
+  resetPages,
+} from '../studio/flow'
 import { assemble, type Selection } from '../studio/panorama'
 import { sampleLooks, examples } from '../shared/example'
 import { layout } from '../shared/layout'
@@ -62,6 +69,143 @@ function draft() {
     page(first.children[1], []),
   ]
 }
+test('旧版存档的位置编号已复用时，只有名称一致的要求留在目标页', () => {
+  const steps = initialSteps()
+  const s = {
+    steps,
+    archivedNotes: [] as { text?: string }[],
+    notes: [
+      { stepId: 'first-0', stepName: '路线详情', text: '旧要求' },
+      { stepId: 'first-0', text: '无法确定' },
+      { stepId: 'first-0', stepName: '天气详情', text: '新要求' },
+    ],
+  }
+  steps['first-0'] = { ...steps.first, id: 'first-0', parent: 'first', name: '天气详情' }
+  steps.first.children = ['first-0']
+  archiveOrphans(s)
+  assert.deepEqual(
+    s.notes.map((m) => m.text),
+    ['新要求'],
+  )
+  assert.deepEqual(
+    s.archivedNotes.map((m) => m.text),
+    ['旧要求', '无法确定'],
+  )
+})
+test('换版按动作、页面和类型保留原分支，移除子树后归档要求、附件与草稿', () => {
+  const steps = initialSteps()
+  const archivedNotes: { stepId?: string; text?: string; img?: string }[] = []
+  const s = {
+    steps,
+    at: 'first',
+    series: {} as Record<string, unknown>,
+    draft: '',
+    img: '',
+    notes: [{ stepId: 'style', text: '整体' }],
+    archivedNotes,
+  }
+  const actions = [action('main', '详情', '路线详情'), action('saved', '收藏', '我的收藏')]
+  setBranches(s, steps.first, liveBranches(steps.first, { actions }, []))
+  const [route, fav] = steps.first.children.map((id) => steps[id])
+  const detail = [action('deeper', '继续', '路线地图')]
+  setBranches(s, route, liveBranches(route, { actions: detail }, []))
+  const deep = steps[route.children[0]]
+  for (const t of [route, deep, fav]) {
+    t.selected = 2
+    t.selectedRevision = t.name + '-v1'
+    s.series[t.id] = [1, 2, 3]
+    s.notes.push({ stepId: t.id, text: t.name })
+  }
+  visitStep(s, deep.id)
+  s.draft = '未发送要求'
+  s.img = '图'
+  visitStep(s, 'first')
+  assert.equal(s.img, '')
+  assert.equal(s.draft, '')
+  const reversed = liveBranches(steps.first, { actions: actions.slice().reverse() }, [])
+  const keep = setBranches(s, steps.first, reversed)
+  assert.deepEqual(keep.kept, ['我的收藏', '路线详情'])
+  assert.deepEqual(steps.first.children, [fav.id, route.id])
+  assert.equal(steps[deep.id].selected, 2)
+  assert.equal(s.archivedNotes.length, 0)
+  const swap = [action('main', '详情', '天气详情'), actions[1]]
+  const plan = setBranches(s, steps.first, liveBranches(steps.first, { actions: swap }, []))
+  assert.deepEqual(plan.kept, ['我的收藏'])
+  assert.deepEqual(plan.added, ['天气详情'])
+  assert.notEqual(steps.first.children[0], route.id)
+  assert.equal(steps[route.id], undefined)
+  assert.equal(steps[deep.id], undefined)
+  assert.deepEqual(Object.keys(s.series), [fav.id])
+  assert.deepEqual(
+    s.notes.map((m) => m.text),
+    ['整体', '我的收藏'],
+  )
+  assert.deepEqual(
+    s.archivedNotes.map((m) => m.text),
+    ['路线详情', '路线地图', '未发送要求'],
+  )
+  assert.equal(s.archivedNotes[2].img, '图')
+  assert.equal(steps[fav.id].selectedRevision, '我的收藏-v1')
+  const changes = [action('main', '详情', '天气详情', 'drawer'), action('saved', '其他', '我的收藏')]
+  const changed = setBranches(s, steps.first, liveBranches(steps.first, { actions: changes }, []))
+  assert.deepEqual(changed.kept, [])
+  assert.deepEqual(changed.added, ['天气详情', '我的收藏'])
+  s.notes.push({ stepId: 'first', text: '首屏要求' })
+  resetPages(s)
+  assert.deepEqual(
+    s.notes.map((n) => n.text),
+    ['整体'],
+  )
+  assert.equal(s.archivedNotes.at(-1)?.text, '首屏要求')
+  assert.deepEqual(Object.keys(s.steps), ['style', 'first'])
+})
+test('相同动作编号的旧目标、抽屉类型不能沿用，返回舱与后退训练是正常目的地', () => {
+  for (const patch of [{ suggestedTargetTitle: '另一页' }, { kind: 'drawer' as const }]) {
+    const selected = draft()
+    Object.assign(selected[0].actions[0], patch)
+    assert.throws(() => assemble('测试', selected, 1, false), /唯一入口/)
+  }
+  const selected = draft()
+  const actions = [
+    action('back', '返回舱', '返回舱'),
+    action('b', '后退训练', '后退训练'),
+    { ...action('c', '离开', ''), kind: 'back' as const },
+  ]
+  assert.deepEqual(
+    liveBranches(selected[0].step, { actions }, []).map((l) => l[1]),
+    ['返回舱', '后退训练'],
+  )
+  selected[1].actions[0] = actions[2]
+  selected[1].htmlFragment = selected[1].htmlFragment.replace('action="back"', 'action="c"')
+  const g = assemble('测试', selected, 1, false)
+  assert.equal(g.nodes[1].actions[0].kind, 'back')
+  assert.equal(g.nodes[1].actions[0].targetNodeId, '')
+  assert.equal(g.edges.length, 3)
+})
+test('全景复核、入口检查和 lint 一致拒绝重复、缺失、不可见和未绑定的控件', async () => {
+  for (const html of [
+    '<button data-action="inbox">再打开</button>',
+    '<button data-action="void">多余</button>',
+    '<button>无绑定</button>',
+    '<aside style="display:none"><button data-action="inbox">隐藏</button></aside>',
+    '<button hidden data-action="inbox">隐藏</button>',
+  ]) {
+    const selected = draft()
+    const g = assemble('测试', selected, 1, false)
+    const root = g.nodes[0]
+    if (html.includes('隐藏'))
+      root.htmlFragment = root.htmlFragment.replace(/<button data-action="inbox">.*?<\/button>/, '')
+    root.htmlFragment += html
+    selected[0].htmlFragment = root.htmlFragment
+    assert.ok(entryIssue(selected[0], [], true))
+    assert.ok(lint(g, initialRules).some((issue) => issue.rule === 'zero-orphan-actions'))
+    assert.throws(() => assemble('测试', selected, 1, false, []))
+    await assert.rejects(reviewPanorama(g, [], false, [false, false, false]), /按钮|绑定/)
+  }
+  const clean = draft()
+  clean[0].htmlFragment += '<!--<button data-action="inbox">注释</button>-->'
+  assert.equal(entryIssue(clean[0], [], true), '')
+})
 test('重绘后每个已选下级页必须恰有一个实际入口，重复目标不能被标题去重隐藏', () => {
   const [first, child] = draft()
   assert.equal(entryIssue(first, ['收件箱', '排程'], true), '')
@@ -251,7 +395,16 @@ test('同令牌首屏和子页使用同一实际衬线字体、主按钮和语�
           visual,
           ui.visualGuide(visual, first),
         )
+        const local = {
+          actionId: 'go',
+          label: '提交更改',
+          kind: 'inline-state' as const,
+          anchorYRatio: 0.5,
+          stateDesc: '查看',
+          targetNodeId: '',
+        }
         graph.nodes.forEach((n, i) => {
+          n.actions = [local]
           n.htmlFragment = i ? child : first
         })
         await ui.inspectTheme(graph, visual)
@@ -264,7 +417,7 @@ test('同令牌首屏和子页使用同一实际衬线字体、主按钮和语�
           child.replace('border-radius: 15px', 'border-radius: 3px'),
           child.replace(
             '</main>',
-            '<button style="width:210px;height:44px;background:#fe00fa;color:' +
+            '<button data-action="other" style="width:210px;height:44px;background:#fe00fa;color:' +
               visual.onPrimary +
               '">第二项</button></main>',
           ),
@@ -272,7 +425,11 @@ test('同令牌首屏和子页使用同一实际衬线字体、主按钮和语�
             '</main>',
             '<div style="border:1px solid;width:260px;height:88px"><div style="background:#eee;border-radius:10px;width:200px;height:50px">统计</div></div></main>',
           ),
+          child.replace('width: 210px', 'width: 0px;padding:0;border:none;display:none'),
         ]) {
+          graph.nodes[1].actions = html.includes('data-action="other"')
+            ? [local, { ...local, actionId: 'other' }]
+            : [local]
           graph.nodes[1].htmlFragment = html
           try {
             await ui.inspectTheme(graph, visual)
@@ -290,6 +447,7 @@ test('同令牌首屏和子页使用同一实际衬线字体、主按钮和语�
     assert.match(result.errors[1], /主按钮样式/)
     assert.match(result.errors[2], /主按钮样式/)
     assert.match(result.errors[3], /嵌套面板/)
+    assert.match(result.errors[4], /不可见/)
     assert.equal(result.leaked, 0)
   } finally {
     await browser.close()

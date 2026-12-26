@@ -6,6 +6,8 @@ export interface Step {
   parent: string | null
   via: string
   actionId?: string
+  viaKind?: Variant['actions'][number]['kind']
+  selectedRevision?: string
   entry: string
   round: number
   mobileChoice: number
@@ -13,8 +15,25 @@ export interface Step {
   auto: false | string
   children: string[]
 }
-type Session = { steps: Record<string, Step> }
-type Link = [id: string, title: string, label: string, child?: Link, actionId?: string]
+type Note = { stepId?: string; stepName?: string; text?: string; img?: string; status?: string }
+type Draft = { draft?: string; img?: string; fileName?: string }
+type Session = Draft & {
+  steps: Record<string, Step>
+  at?: string
+  notes?: Note[]
+  archivedNotes?: Note[]
+  drafts?: Record<string, Draft>
+  series?: Record<string, unknown>
+  themed?: Map<string, unknown>
+}
+type Link = [
+  id: string,
+  title: string,
+  label: string,
+  child?: Link,
+  actionId?: string,
+  kind?: Step['viaKind'],
+]
 // Fixture routes are for replay of the example sessions only. Live projects
 // get their destinations from the selected variant's actions.
 export const stories: Record<string, Link[]> = {
@@ -49,19 +68,99 @@ export function pages(s: Session) {
   visit('first')
   return found
 }
-export function setBranches(s: Session, node: Step, links: Link[]) {
-  const descendants = (k: string) => {
-    s.steps[k].children.forEach(descendants)
-    delete s.steps[k]
+// Navigation stashes an unfinished draft on its own page. It must never
+// silently become input for a sibling, a new revision or an automatic task.
+export function visitStep(s: Session, id: string) {
+  if (s.at === id) return
+  s.drafts ??= {}
+  if (s.at && s.steps[s.at]) {
+    const { draft, img, fileName } = s
+    if (draft || img) s.drafts[s.at] = { draft, img, fileName }
+    else delete s.drafts[s.at]
   }
-  node.children.forEach(descendants)
-  function add([id, title, label, child, actionId]: Link, parent: Step): string {
+  Object.assign(s, { draft: '', img: '', fileName: '' }, s.drafts[id])
+  delete s.drafts[id]
+  s.at = id
+}
+
+export function archiveOrphans(s: Session) {
+  const live = (id?: string) => !!id && Object.hasOwn(s.steps, id)
+  // Older versions reused first-0, first-1, ... after replacing a route.
+  // A matching position alone cannot establish ownership on restore.
+  const belongs = (m: Note) =>
+    !!m.stepId &&
+    live(m.stepId) &&
+    (m.stepName ? s.steps[m.stepId].name === m.stepName : !/^first(?:-\d+)+$/.test(m.stepId))
+  const old = s.notes?.filter((m) => !belongs(m)) || []
+  for (const [id, d] of Object.entries(s.drafts || {}))
+    if (!live(id) && s.drafts) {
+      if (d.draft || d.img) old.push({ stepId: id, stepName: '未发送草稿', text: d.draft, img: d.img })
+      delete s.drafts[id]
+    }
+  if (old.length) {
+    s.notes = s.notes?.filter(belongs) || []
+    ;(s.archivedNotes ??= []).push(...old)
+  }
+}
+
+function removeSubtree(s: Session, id: string) {
+  const node = s.steps[id]
+  for (const child of node.children) removeSubtree(s, child)
+  if (s.at === id) visitStep(s, 'style')
+  delete s.steps[id]
+  if (s.series) delete s.series[id]
+}
+export function resetPages(s: Session) {
+  removeSubtree(s, 'first')
+  archiveOrphans(s)
+  s.steps = { ...initialSteps(), style: s.steps.style }
+  s.series = {}
+  s.themed?.clear()
+}
+
+// Positions and action IDs alone cannot identify a destination. Preserve
+// only a one-to-one match including the route, its target and its trigger.
+export function branchPlan(s: Session, node: Step, links: Link[]) {
+  const unused = new Set(node.children.map((id) => s.steps[id]))
+  const items = links.map((link) => {
+    const [, title, label, , actionId, kind] = link
+    const prior =
+      actionId &&
+      [...unused].find(
+        (p) =>
+          p.actionId === actionId &&
+          p.name === title &&
+          p.via.trim() === label.trim() &&
+          (!p.viaKind || p.viaKind === kind),
+      )
+    if (prior) unused.delete(prior)
+    return { link, prior: prior || undefined }
+  })
+  const kept = items.filter((i) => i.prior).map((i) => i.link[1])
+  const added = items.filter((i) => !i.prior).map((i) => i.link[1])
+  const removed = [...unused]
+  const changed = removed.length > 0 || items.some(({ prior }, j) => prior?.id !== node.children[j])
+  return { items, kept, added, removed, changed }
+}
+export function setBranches(s: Session, node: Step, links: Link[]) {
+  const plan = branchPlan(s, node, links)
+  for (const branch of plan.removed) removeSubtree(s, branch.id)
+  archiveOrphans(s)
+  function add([id, title, label, child, actionId, kind]: Link, parent: Step): string {
+    if (Object.hasOwn(s.steps, id)) throw Error('页面编号冲突，请重新选择')
     const b = (s.steps[id] = step(id, title, parent.id, label, id))
     if (actionId) b.actionId = actionId
+    if (kind) b.viaKind = kind
     if (child) b.children = [add(child, b)]
     return id
   }
-  node.children = links.map((link) => add(link, node))
+  node.children = plan.items.map(({ prior, link }) => {
+    if (!prior) return add(link, node)
+    prior.viaKind = link[5]
+    return prior.id
+  })
+  s.themed?.clear()
+  return plan
 }
 export function nearest(s: Session, from: Step) {
   let cur = from
@@ -73,13 +172,14 @@ export function nearest(s: Session, from: Step) {
   }
   return pages(s).find((t) => t.selected === null)
 }
-export function liveBranches(node: Step, card: Pick<Variant, 'actions'>, prior: string[]) {
-  return destinations(card, prior).map(({ title, label, actionId }, index): Link => [
-    node.id + '-' + index,
+export function liveBranches(_node: Step, card: Pick<Variant, 'actions'>, prior: string[]) {
+  return destinations(card, prior).map(({ title, label, actionId, kind }): Link => [
+    'step-' + crypto.randomUUID(),
     title,
     label,
     undefined,
     actionId,
+    kind,
   ])
 }
 // A deterministic, explicitly labelled offline rehearsal. Never used to report a model choice.

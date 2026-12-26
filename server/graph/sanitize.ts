@@ -9,6 +9,7 @@ export function clean(html: string) {
       i: ['data-icon'],
       '*': [
         'style',
+        'hidden',
         'data-action',
         'data-part',
         'class',
@@ -22,6 +23,8 @@ export function clean(html: string) {
     },
     transformTags: {
       '*': (tagName, attribs) => {
+        // Empty HTML boolean values are otherwise dropped by the sanitizer.
+        if (Object.hasOwn(attribs, 'hidden')) attribs.hidden = 'hidden'
         const css = attribs.style
         if (css && /url\s*\(|@import|expression|image-set|\\|\/\*/i.test(css)) delete attribs.style
         return { tagName, attribs }
