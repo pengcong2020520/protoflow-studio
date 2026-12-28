@@ -3,6 +3,10 @@ import type { Direction, Output, Variant, Visual } from './contracts'
 export type FrameLayout = number[][]
 export type VisualReview = {
   checks: Output<'visual-review'>['checks']
+  // Manual redraws compare the new page to its retired version separately.
+  replacement?: Output<'visual-review'>['checks'][number]
+  // Target pair -> matching labels in the original reviewer image.
+  reused?: Record<string, string>
   // Only counts and anonymous conflicts. No other project's content or identity.
   local?: { workspaceScreens: number; hits: Output<'visual-review'>['checks'] }
   redraw: Variant['variantKey'][]
@@ -19,6 +23,8 @@ export type Round = {
   // Absent on legacy projects, present even for a first layout batch.
   layoutGroup?: string
   comparedScreens?: number
+  // Server-side identities of the exact frames in the final accepted review.
+  reviewInputs?: Record<string, string>
   geometry?: Partial<Record<Variant['variantKey'], FrameLayout>>
   directions?: Partial<Record<Variant['variantKey'], Direction & { key: string; display: string }>>
   reviews?: VisualReview[]
@@ -36,6 +42,17 @@ export function passedReview(reviews?: VisualReview[], history?: number) {
   if (last.local !== undefined && (!Array.isArray(last.local?.hits) || last.local.hits.length)) return false
   const count = history ?? (last.checks.length - 3) / 3
   if (count < 0 || count % 3 !== 0 || last.checks.length !== 3 + 3 * count) return false
+  const retired = last.replacement
+  if (
+    retired !== undefined &&
+    (!retired ||
+      !['A', 'B', 'C'].some((k) => retired.pair === k + '/H' + (count + 1)) ||
+      retired.similarLayout !== false ||
+      retired.similarStyle !== false ||
+      typeof retired.evidence !== 'string' ||
+      retired.evidence.trim().length < 4)
+  )
+    return false
   const pairs = new Set(['A/B', 'A/C', 'B/C'])
   for (let i = 1; i <= count; i++) for (const key of ['A', 'B', 'C']) pairs.add(key + '/H' + i)
   return (
@@ -80,6 +97,7 @@ export type Job = {
   priority?: 'foreground' | 'prefetch'
   roundId?: string
   targetKey?: Variant['variantKey']
+  redrawConflict?: { label: string; ref: string }
   redrawnCard?: {
     card: Variant
     visual?: Visual
@@ -87,6 +105,17 @@ export type Job = {
   }
   errorCode?: string
   steps: string[]
+}
+// History numbers are relative to a review image. Look up the actual gallery
+// position, which can differ after revisions, discarded batches or prefetch.
+export function redrawProblem(job: Pick<Job, 'steps' | 'redrawConflict'>, variants: { ref?: string }[]) {
+  const text = job.steps.at(-1) || '重画未完成，已保留原方案。'
+  const source = job.redrawConflict
+  if (!source?.ref) return text
+  const slot = variants.findIndex((v) => v.ref === source.ref)
+  if (slot < 0) return text
+  const name = '第 ' + (Math.floor(slot / 3) + 1) + ' 轮 ' + 'ABC'[slot % 3] + ' 版'
+  return text.replace('历史方案 ' + source.label, name)
 }
 export type Project = {
   id: string

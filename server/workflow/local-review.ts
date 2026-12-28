@@ -67,14 +67,16 @@ export function withLocalReview(
     peers.forEach((s, n) => compare(card, s, 'W' + (n + 1)))
   }
   return {
-    checks: review.checks,
+    ...review,
     local: { workspaceScreens: peers.length, hits },
-    redraw: redrawKeys([...review.checks, ...hits]),
+    redraw: redrawKeys([...review.checks, ...(review.replacement ? [review.replacement] : []), ...hits]),
   }
 }
 
 export function conflicts(review: VisualReview) {
   const model = review.checks.filter((c) => c.similarLayout || c.similarStyle)
+  const old = review.replacement
+  if (old && (old.similarLayout || old.similarStyle)) model.push(old)
   // For cross-project matches send a generic reason only. Suppress even the
   // number, order and identity of other projects' matching screens.
   const unique = new Map<string, VisualReview['checks'][number]>()

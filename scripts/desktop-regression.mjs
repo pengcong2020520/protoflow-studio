@@ -49,7 +49,7 @@ await withAgy('regression', async ({ page, act, click, note, shot, check }) => {
     await click('review')
     const audit = page.locator('dialog[open] .audit-log')
     await audit.waitFor()
-    const comparison = audit.locator('.audit').last()
+    const comparison = audit.locator('.audit').first()
     assert.equal(await comparison.locator('.record').count(), last.checks.length)
     assert.ok((await comparison.locator('.audit-head').innerText()).includes('3 对通过'))
     if (id !== 'style')
@@ -71,6 +71,38 @@ await withAgy('regression', async ({ page, act, click, note, shot, check }) => {
   await click('start')
   await click('live')
   await variants('03-styles', 'style')
+  // A narrow palette once intercepted clicks intended for a single redraw.
+  // Exercise the real controls without replacing the style used by this flow.
+  const viewport = page.viewportSize()
+  assert.ok(viewport)
+  for (const width of [320, 390, 756]) {
+    await page.setViewportSize({ width, height: 844 })
+    await act('switch:1').waitFor()
+    const inView = await page.locator('.steps [aria-current="step"]').evaluate((item) => {
+      const path = item.closest('.steps')?.getBoundingClientRect()
+      const rect = item.getBoundingClientRect()
+      return path && rect.left >= path.left && rect.right <= path.right
+    })
+    assert.ok(inView, '当前设计步骤在小窗口中被截断')
+    for (const id of ['palette:0', 'redraw:0', 'enlarge:0']) {
+      const button = act(id)
+      await button.click({ trial: true, timeout: 10000 })
+      const target = await button.evaluate((el) => {
+        const rect = el.getBoundingClientRect()
+        const center = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)
+        return {
+          name: center?.closest('button')?.getAttribute('data-act'),
+          width: rect.width,
+          height: rect.height,
+        }
+      })
+      assert.equal(target.name, id)
+      assert.ok(target.width >= 44 && target.height >= 44)
+      note('narrow-control', { viewport: width, ...target })
+    }
+    if (width === 390) await shot('03-styles-narrow')
+  }
+  await page.setViewportSize(viewport)
   await click('pick:0')
   const first = await variants('04-first', 'first')
   const index = first.findIndex((v) =>
