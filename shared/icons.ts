@@ -1,4 +1,5 @@
-// Only local path data reaches the SVG renderer. User HTML cannot supply SVG markup.
+// Control icons use only local path data. Static artwork is separately
+// reconstructed from geometry by the server before it can reach the renderer.
 const paths = {
   arrow: 'M4 12h16m-6-6 6 6-6 6',
   upRight: 'M5 19 19 5M6 5h13v13',

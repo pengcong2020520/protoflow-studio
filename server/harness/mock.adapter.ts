@@ -96,6 +96,18 @@ function offlinePage(i: number, v: Visual, count: number) {
 }
 function fixture(req: import('./types').Request) {
   const data = JSON.parse(req.prompt.split('素材 JSON\n')[1])
+  if (req.schema === 'screen-review')
+    return {
+      imageCode: basename(req.images[0], '.png'),
+      screens: data.keys.map((key: string) => ({
+        key,
+        focus: '离线示例内容',
+        action: '示例操作',
+        evidence: '离线测试中的模拟评审',
+        revise: false,
+        fix: '',
+      })),
+    }
   if (req.schema === 'visual-review')
     return {
       imageCode: basename(req.images[0], '.png'),

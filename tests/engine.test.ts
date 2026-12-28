@@ -37,6 +37,7 @@ test('辅助规范可离线加载，限定设计与交互阶段，盲审不接�
     assert.match(prompt('variant'), /touch-spacing/)
     assert.match(prompt('interactions'), /state-preservation/)
     for (const stage of [
+      'screen-review',
       'visual-review',
       'interaction-review',
       'panorama-review',
@@ -73,6 +74,12 @@ test('设计规范按任务装配，校对不收设计任务', async () => {
   const review = definition('quality-linter').prompt('visual-review')
   assert.match(review, /三秒第一眼判断/)
   assert.doesNotMatch(review, /色彩分层|唯一主角/)
+  assert.doesNotMatch(
+    definition('quality-linter').prompt('screen-review'),
+    /色彩分层|唯一主角|data-action|设计系统/,
+  )
+  assert.match(planner.prompt('variant'), /静态 SVG/)
+  assert.doesNotMatch(planner.prompt('variant'), /13–22px/)
   assert.throws(() => compileDesignSkill('# ' + designSkill + '\n## 视觉方向\n说明'), /不完整/)
 })
 test('实际适配器请求包含当前任务的规则，连接探测不带规则', async (t) => {

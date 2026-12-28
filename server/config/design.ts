@@ -13,6 +13,7 @@ const phases = {
   variant: ['视觉方向', '绘制细节', '操作连续'],
   'visual-replacement': ['视觉方向', '绘制细节', '操作连续'],
   'visual-review': ['实图观察'],
+  'screen-review': ['实图观察'],
   'panorama-review': ['跨页事实'],
   'studio-preferences': ['视觉方向'],
 } satisfies Partial<Record<Schema, string[]>>
@@ -42,7 +43,7 @@ function compileSections(text: string, name: string, stages: Partial<Record<Sche
         ? '# ' +
           name +
           '\n以下仅作为当前任务的辅助建议，用户约束、已选风格与主规范优先。只在已有职责与契约内应用，不增加页面或操作。'
-        : schema === 'visual-review' || schema === 'panorama-review'
+        : schema === 'visual-review' || schema === 'screen-review' || schema === 'panorama-review'
           ? '# ' + designSkill
           : common.trim()
     prompts.set(schema, [header, ...keys.map((k) => '## ' + sections.get(k))].join('\n\n'))

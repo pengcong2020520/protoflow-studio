@@ -43,8 +43,46 @@ export function layoutSimilarity(a: FrameLayout, b: FrameLayout) {
   }
   return (2 * matches) / Math.max(1, a.length + b.length)
 }
+
+// The original plan can differ from the rendered result. Give the designer
+// compact, measured positions of earlier screens in this project. No HTML,
+// text, style labels, or geometry from other workspaces enters this hint.
+export function occupiedAreas(rounds: Round[]) {
+  return rounds
+    .flatMap((r) =>
+      r.cards.flatMap((c) => {
+        const boxes = r.geometry?.[c.variantKey]
+        if (!boxes?.length) return []
+        const largest = boxes
+          .filter(([kind, , , w, h]) => kind === 0 && h >= 115 && h <= 575 && w >= 96)
+          .sort((a, b) => b[3] * b[4] - a[3] * a[4])
+        const panels: FrameLayout = []
+        for (const rect of largest) {
+          if (!panels.some((prev) => rect.slice(1).every((v, i) => Math.abs(prev[i + 1] - v) < 24)))
+            panels.push(rect)
+          if (panels.length === 2) break
+        }
+        const area = (rect: number[]) => rect.slice(1, 5).map(Math.round)
+        return [
+          {
+            regions: panels.map(area),
+            controls: boxes
+              .filter(([k]) => k === 2)
+              .slice(0, 10)
+              .map(area),
+          },
+        ]
+      }),
+    )
+    .slice(-9)
+}
+
+export const occupiedGuide =
+  'occupied 是本项目已画出的主区域和各按钮的实测 [左,上,宽,高] 像素，按 375×706 还原成黑白草图避让。重新安排大区域与主要操作的相对关系，避免沿用这些草图。'
+
 function structure(html: string) {
   return html
+    .replace(/<svg\b[^>]*>[\s\S]*?<\/svg>/gi, '<svg>')
     .match(/<\w+\b[^>]*>/g)
     ?.map((tag) => {
       const name = tag.match(/^<\w+/)?.[0]

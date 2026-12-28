@@ -60,7 +60,17 @@ function load() {
         skillHashes[uiGuidance] = hash(extra)
       }
       const prompt = (schema: Schema) =>
-        [role, ...parts.map((part) => part(schema))].filter(Boolean).join('\n')
+        [
+          role,
+          ...parts.map((part, index) =>
+            (schema === 'visual-review' || schema === 'screen-review') &&
+            def.skills[index] === 'mobile-ui-html-spec'
+              ? ''
+              : part(schema),
+          ),
+        ]
+          .filter(Boolean)
+          .join('\n')
       const info: AgentInfo = {
         ...def,
         hash: hash(src + [role, ...texts].join('\n')),

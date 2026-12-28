@@ -16,11 +16,16 @@
 - `color-not-decorative-only` - Functional color (error red, success green) must include icon/text; avoid color-only meaning (HIG, MD)
 - `weight-hierarchy` - Use font-weight to reinforce hierarchy: Bold headings (600–700), Regular body (400), Medium labels (500) (MD)
 - `number-tabular` - Use tabular/monospaced figures for data columns, prices, and timers to prevent layout shift
+- `line-height` - Use 1.5-1.75 for body text
+- `touch-target-size` - Min 44×44pt (Apple) / 48×48dp (Material); extend hit area beyond visual bounds if needed
 - `touch-spacing` - Minimum 8px/8dp gap between touch targets (Apple HIG, MD)
 - `hover-vs-tap` - Use click/tap for primary interactions; don't rely on hover alone
 
 - Section spacing hierarchy — Define clear vertical rhythm tiers (e.g., 16/24/32/48) by hierarchy
+- Vector-Only Assets — Use SVG or platform vector icons that scale cleanly and support theming.
+- Stroke Consistency — Use a consistent stroke width within the same visual layer (e.g., 1.5px or 2px).
 - Icon Alignment — Align icons to text baseline and maintain consistent padding.
+- Icon Contrast — Meaningful icons and control boundaries need at least 3:1 against adjacent colors; decorative icons must not carry information.
 - Scroll and fixed element coexistence — Add bottom/top content insets so lists are not hidden behind fixed bars
 
 ## 状态与导航

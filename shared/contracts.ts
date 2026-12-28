@@ -110,7 +110,23 @@ export const schemas = {
   }),
   'agent-definition': obj({ id: name, title: name, skills: t.Array(name), version: name }),
   recipes: obj({ recipes: triple(obj(plan)) }),
-  'visual-recipes': obj({ recipes: triple(obj({ ...plan, direction, visual })) }),
+  'visual-recipes': obj({
+    recipes: triple(obj({ ...plan, direction, visual })),
+  }),
+  'screen-review': obj({
+    imageCode: t.String({ pattern: '^[0-9]{6}$' }),
+    screens: t.Array(
+      obj({
+        key,
+        focus: t.String({ minLength: 1, maxLength: 60 }),
+        action: t.String({ minLength: 1, maxLength: 60 }),
+        evidence: t.String({ minLength: 6, maxLength: 160 }),
+        revise: bool,
+        fix: t.String({ maxLength: 180 }),
+      }),
+      { minItems: 1, maxItems: 3 },
+    ),
+  }),
   'visual-review': obj({
     imageCode: t.String({ pattern: '^[0-9]{6}$' }),
     checks: t.Array(
@@ -160,5 +176,12 @@ export type Settings = {
   agentOverrides: Record<string, Adapter>
   fallback: Adapter | ''
 }
-export type AgentInfo = Output<'agent-definition'> & { hash: string; skillHashes: Record<string, string> }
-export type Status = { available: boolean; authenticated: boolean; detail: string }
+export type AgentInfo = Output<'agent-definition'> & {
+  hash: string
+  skillHashes: Record<string, string>
+}
+export type Status = {
+  available: boolean
+  authenticated: boolean
+  detail: string
+}

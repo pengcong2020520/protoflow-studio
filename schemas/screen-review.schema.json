@@ -1,0 +1,63 @@
+{
+  "additionalProperties": false,
+  "type": "object",
+  "required": [
+    "imageCode",
+    "screens"
+  ],
+  "properties": {
+    "imageCode": {
+      "pattern": "^[0-9]{6}$",
+      "type": "string"
+    },
+    "screens": {
+      "minItems": 1,
+      "maxItems": 3,
+      "type": "array",
+      "items": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "key",
+          "focus",
+          "action",
+          "evidence",
+          "revise",
+          "fix"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "enum": [
+              "A",
+              "B",
+              "C"
+            ]
+          },
+          "focus": {
+            "minLength": 1,
+            "maxLength": 60,
+            "type": "string"
+          },
+          "action": {
+            "minLength": 1,
+            "maxLength": 60,
+            "type": "string"
+          },
+          "evidence": {
+            "minLength": 6,
+            "maxLength": 160,
+            "type": "string"
+          },
+          "revise": {
+            "type": "boolean"
+          },
+          "fix": {
+            "maxLength": 180,
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

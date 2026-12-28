@@ -14,7 +14,11 @@ import { clean } from './sanitize'
 // Only compact overflowing regions. Keep the 375 x 706 frame and the footer intact.
 function measureFrame() {
   const body = document.body
-  const elements = Array.from(body.querySelectorAll<HTMLElement>('*'))
+  // Measure the entire illustration as one region. Its highlights and
+  // individual paths are not panels, controls or additional layout rows.
+  const elements = Array.from(body.querySelectorAll<HTMLElement>('*')).filter(
+    (el) => !el.parentElement?.closest('svg'),
+  )
   const buttons = Array.from(body.querySelectorAll<HTMLElement>('button[data-action]'))
   const bounds = {
     clipped() {
