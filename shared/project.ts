@@ -19,6 +19,7 @@ export type Round = {
   geometry?: Partial<Record<Variant['variantKey'], FrameLayout>>
   directions?: Partial<Record<Variant['variantKey'], Direction & { key: string; display: string }>>
   reviews?: VisualReview[]
+  screens?: Output<'screen-review'>['screens']
   reviewState?: 'pending' | 'done' | 'failed'
   visuals?: Partial<Record<Variant['variantKey'], Visual>>
   cards: Variant[]
@@ -51,6 +52,18 @@ export function acceptedRound(r: Round) {
   return (
     r.complete &&
     r.cards.length === 3 &&
+    (r.screens === undefined ||
+      (Array.isArray(r.screens) &&
+        r.screens.length > 0 &&
+        r.cards.every((card) => {
+          const last = r.screens!.findLast((s) => s?.key === card.variantKey)
+          return (
+            last?.revise === false &&
+            !last.fix &&
+            typeof last.evidence === 'string' &&
+            last.evidence.trim().length >= 6
+          )
+        }))) &&
     (r.visualMode !== 'compare' || (r.reviewState === 'done' && passedReview(r.reviews, r.comparedScreens)))
   )
 }
@@ -76,7 +89,12 @@ export type Project = {
   name: string
   createdAt: string
   rules: Rule[]
-  messages: { from: 'me' | 'agent'; text: string; target?: string; suggestions?: string[] }[]
+  messages: {
+    from: 'me' | 'agent'
+    text: string
+    target?: string
+    suggestions?: string[]
+  }[]
   refs: { id: string; file: string; target: string; summary: string }[]
   rounds: Round[]
   brand?: boolean

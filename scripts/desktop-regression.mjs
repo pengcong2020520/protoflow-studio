@@ -11,6 +11,23 @@ import { mock } from '../server/harness/mock.adapter.ts'
 
 const executablePath = process.argv[2] && resolve(process.argv[2])
 const root = mkdtempSync(join(tmpdir(), 'protoflow-check-'))
+function fixtureSheet(images, prefix) {
+  // Only inspect this test's synthetic screenshot, under its private temp
+  // directory. The stub verifies the bytes and uses the filename as oracle.
+  const files = readdirSync(root)
+    .filter((name) => name.startsWith(prefix))
+    .flatMap((name) =>
+      readdirSync(join(root, name))
+        .filter((file) => /^\d{6}\.png$/.test(file))
+        .map((file) => join(root, name, file)),
+    )
+  assert.equal(images.length, 1)
+  const dataUrl = images[0].image_url.url
+  const sheet = files.find((path) => dataUrl.endsWith(readFileSync(path, 'base64')))
+  assert.ok(sheet, '未收到本轮实图')
+  return sheet
+}
+
 async function endpoint(intercept) {
   const requests = []
   const failures = []
@@ -27,7 +44,14 @@ async function endpoint(intercept) {
       assert.ok(schema, 'Missing expected schema')
       const images = Array.isArray(user) ? user.filter((m) => m.type === 'image_url') : []
       const data = JSON.parse(prompt.split('素材 JSON\n')[1].split('\n上次输出不合规')[0])
-      const record = { schema, data, images, retry: prompt.split('\n上次输出不合规')[1] }
+      const record = {
+        schema,
+        data,
+        images,
+        retry: prompt.split('\n上次输出不合规')[1],
+      }
+      const inspection = schema === 'screen-review'
+      if (inspection) assert.deepEqual(Object.keys(data), ['keys'])
       requests.push(record)
       const override = await intercept?.(record)
       const reply =
@@ -35,7 +59,7 @@ async function endpoint(intercept) {
         (await mock.run({
           schema,
           prompt,
-          images: [],
+          images: inspection ? [fixtureSheet(images, 'protoflow-craft-')] : [],
           agentId: 'fixture',
           instructions: system,
           step: () => {},
@@ -398,19 +422,7 @@ async function checkReviewGate() {
   const api = await endpoint(async ({ schema, data, images }) => {
     if (schema !== 'visual-review') return
     count++
-    // Only inspect this test's synthetic screenshot, under its private temp
-    // directory. The stub verifies the bytes and uses the filename as oracle.
-    const files = readdirSync(root)
-      .filter((name) => name.startsWith('protoflow-review-'))
-      .flatMap((name) =>
-        readdirSync(join(root, name))
-          .filter((file) => /^\d{6}\.png$/.test(file))
-          .map((file) => join(root, name, file)),
-      )
-    assert.equal(images.length, 1)
-    const dataUrl = images[0].image_url.url
-    const sheet = files.find((path) => dataUrl.endsWith(readFileSync(path, 'base64')))
-    assert.ok(sheet, '未收到本轮实图')
+    const sheet = fixtureSheet(images, 'protoflow-review-')
     if (mode === 'error') return { httpError: 429 }
     if (count === 1) await hold.promise
     if (mode === 'pause') {
@@ -454,6 +466,7 @@ async function checkReviewGate() {
       const focused = () => page.evaluate(() => document.activeElement?.getAttribute('data-act'))
       await act('enlarge:1').focus()
       await page.keyboard.press('Enter')
+      await page.locator('dialog .why').getByText('实图走查').waitFor()
       const spec = page.locator('dialog .detailtabs [data-act="palette:1"]')
       await spec.focus()
       await page.keyboard.press('Enter')
@@ -692,7 +705,13 @@ async function checkReconciliation() {
         '唯一入口',
         '零孤立按钮',
       ])
-      assert.ok(recent.every((r) => !r.images.length && !JSON.stringify(r.data).includes('OLD-ONLY')))
+      assert.ok(
+        recent.every(
+          (r) =>
+            (r.schema === 'screen-review' ? r.images.length === 1 : !r.images.length) &&
+            !JSON.stringify(r.data).includes('OLD-ONLY'),
+        ),
+      )
       await page.uncheck('#inspect-copy')
       assert.ok(await page.isChecked('#link-actions'))
       await click('compose')
@@ -804,7 +823,11 @@ async function checkRequests() {
       const cut = api.requests.length
       id = await create()
       assert.notEqual(id, first)
-      assert.ok(api.requests.slice(cut).every((r) => !r.images.length))
+      assert.ok(
+        api.requests
+          .slice(cut)
+          .every((r) => (r.schema === 'screen-review' ? r.images.length === 1 : !r.images.length)),
+      )
       const saved = async () => {
         await click('save-now')
         const items = await entries()
@@ -835,6 +858,7 @@ async function checkRequests() {
       assert.ok(
         api.requests
           .slice(retry)
+          .filter((r) => r.schema !== 'screen-review')
           .every((r) => r.data.userRequest === 'BROKEN-ONE 蓝色' && r.images.length === 1),
       )
       await note('STOP-ME')
@@ -848,6 +872,7 @@ async function checkRequests() {
       assert.ok(
         api.requests
           .slice(afterStop)
+          .filter((r) => r.schema !== 'screen-review')
           .every((r) => !r.images.length && r.data.userRequest === 'BROKEN-ONE 蓝色'),
       )
       const turns = api.requests.length
@@ -873,12 +898,10 @@ async function checkRequests() {
           .nth(j + 1)
           .waitFor()
       }
-      const lengths = api.requests.slice(turns).map((r) => r.data.userRequest.length)
+      const notes = api.requests.slice(turns).filter((r) => r.schema !== 'screen-review')
+      const lengths = notes.map((r) => r.data.userRequest.length)
       assert.ok(lengths.length >= 16 && Math.max(...lengths) <= 3000)
-      assert.equal(
-        api.requests.at(-1).data.userRequest,
-        '用白色\n补充要求：' + feedback[2] + '；' + feedback[1],
-      )
+      assert.equal(notes.at(-1).data.userRequest, '用白色\n补充要求：' + feedback[2] + '；' + feedback[1])
       assert.equal((await saved()).state.notes.at(-1).trimmed, true)
       await note('PAUSE-ME')
       await received(quitReceived, 'pause request')

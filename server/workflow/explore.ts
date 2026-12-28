@@ -3,8 +3,9 @@ import { bindingIssue } from '../../shared/bindings'
 import type { Browser } from 'playwright'
 import { chromePath, launchRenderer, missingRenderer } from '../harness/renderer'
 import { destinations, isReturn } from '../../shared/destinations'
-import { directionCollision, labelKey, repeatedLayout } from './directions'
+import { directionCollision, labelKey, repeatedLayout, occupiedAreas, occupiedGuide } from './directions'
 import { reviewScreens } from './review'
+import { reviewCraft } from './craft'
 import { conflicts, previousConflicts, withLocalReview } from './local-review'
 import { anchors } from '../graph/anchors'
 import { randomUUID } from 'node:crypto'
@@ -21,6 +22,7 @@ import {
   projectRules,
 } from '../../shared/project'
 import type { Direction, Variant, Visual } from '../../shared/contracts'
+import { clean } from '../graph/sanitize'
 import { persist, visualPeers } from '../graph/store'
 import { check, validate } from '../config/loader'
 import { activeVisual, visualOf } from '../../shared/visual'
@@ -37,6 +39,27 @@ import {
 import { context, job } from './engine'
 
 export type ReferenceImage = { ext: 'png' | 'jpg' | 'webp'; data: Buffer }
+
+function artworkIssue(raw: string, rendered: string) {
+  if ((raw.match(/<svg\b/gi)?.length ?? 0) > (rendered.match(/<svg\b/gi)?.length ?? 0))
+    return '静态图形未能完整保留，请用带 viewBox 的 svg 重绘，使用绝对坐标和十六进制颜色，去掉不支持的标签、滤镜与外部引用。'
+  return ''
+}
+
+function alteredActions(original: Variant, next: Variant) {
+  return (
+    original.actions.length !== next.actions.length ||
+    original.actions.some(
+      (a) =>
+        !next.actions.some(
+          (b) =>
+            b.actionId === a.actionId &&
+            b.kind === a.kind &&
+            b.suggestedTargetTitle === a.suggestedTargetTitle,
+        ),
+    )
+  )
+}
 
 function materializeRefs(refs?: ReferenceImage[]) {
   if (!refs?.length) return { files: [] as string[], cleanup: () => {} }
@@ -204,11 +227,13 @@ export function explore(
               Object.values(r.directions ?? {}).map(({ layout, style, brief }) => ({ layout, style, brief })),
             )
           : []
+        const occupied = compare && history.length ? occupiedAreas(history) : undefined
         const planning = {
           ...data,
           compare,
           excludedVisuals: compare ? previous : undefined,
           excludedDirections: compare ? priorDirections : undefined,
+          occupied,
           path: outline(path),
         }
         const round: Round = {
@@ -266,6 +291,7 @@ export function explore(
         async function plan(feedback = ''): Promise<Proposal[]> {
           const task =
             '只规划三套新方案。' +
+            (occupied?.length ? occupiedGuide : '') +
             (path.length
               ? '按 prompt 指定的上级入口规划下一层，不要改选其他操作。'
               : '按 prompt 指定的页面设计。') +
@@ -312,7 +338,11 @@ export function explore(
         round.visuals = Object.fromEntries(plans.map((r) => [r.variantKey, r.visual]))
         persist(p)
         const discardedScreens: Round[] = []
-        async function draw(initial: Proposal, feedback?: VisualReview['checks']) {
+        async function draw(
+          initial: Proposal,
+          feedback?: VisualReview['checks'],
+          repair?: { original: Variant; fix: string },
+        ) {
           const key = initial.variantKey
           let issue = ''
           for (let attempt = 0; attempt < 2; attempt++) {
@@ -325,10 +355,19 @@ export function explore(
                 agent,
                 'visual-replacement',
                 redesignTask(key, issue) +
+                  occupiedGuide +
                   (avoid ? 'avoid 是该版此前被否决的画面特征。解决当前相似点时也要避开这些特征。' : '') +
                   drawReqTask +
                   refTask,
-                { ...planning, current: plans, discarded, feedback, avoid, key },
+                {
+                  ...planning,
+                  occupied: occupiedAreas([...history, ...discardedScreens]),
+                  current: plans,
+                  discarded,
+                  feedback,
+                  avoid,
+                  key,
+                },
                 chatImages,
               )
               const { htmlFragment, actions, ...updated } = result.variant
@@ -341,20 +380,33 @@ export function explore(
                 'variant',
                 '只渲染指定 plan 的完整页面。HTML 使用内联样式，按钮使用 data-action，禁止遗漏动作。' +
                   paintTask +
+                  (occupied?.length ? occupiedGuide : '') +
                   drawReqTask +
                   refTask +
+                  (repair
+                    ? '这是单页精修。以 repair.original 为底稿，只修复 repair.fix 指出的可见问题。保留原构图思路、视觉系统、数据和全部操作的 actionId、kind、suggestedTargetTitle。'
+                    : '') +
                   (compare
                     ? '按自己提出的 direction 落实版面、视觉和操作细节。otherLayouts 仅供避让，主内容区占比、主操作位置与这些构图拉开差距。忠实表现具体业务对象，不要省略核心操作或额外引入无关功能。所有按钮留出完整的点击区域。'
-                    : '复用指定视觉，避免重复首屏构图。') +
+                    : '严格复用已选设计的字阶、控件形状、间距、材质和图形语言。若有 styleSource，提取其中的可复用图形和控件，保留同一对象的造型、颜色、细节与初始状态。以当前页面职责调整构图，不照抄无关内容。') +
                   issue,
                 {
                   ...data,
                   excludedRecipes: undefined,
                   visual,
                   plan,
+                  occupied,
+                  repair,
+                  styleSource:
+                    !compare && visualFrom && !parent
+                      ? clean(findCard(p, visualFrom)!.htmlFragment)
+                      : undefined,
                   direction: compare ? direction : undefined,
                   otherLayouts: compare
-                    ? plans.filter((p) => p.variantKey !== key).map((p) => p.direction!.layout)
+                    ? [
+                        ...plans.filter((p) => p.variantKey !== key).map((p) => p.direction!.brief),
+                        ...priorDirections.slice(-9).map((d) => d.layout),
+                      ]
                     : undefined,
                 },
                 chatImages,
@@ -385,7 +437,16 @@ export function explore(
                 : !usesPalette(card.htmlFragment, visual)
                   ? '请落实指定的背景 var(--canvas) 与主按钮 var(--primary)。'
                   : ''
-            issue = entryIssue(card, required, !!opts.requireBranches) || issue
+            issue =
+              artworkIssue(variant.htmlFragment, card.htmlFragment) ||
+              (repair && repair.original.htmlFragment === card.htmlFragment
+                ? '画面与改前相同，请实际落实逐页验收指出的修改。'
+                : '') ||
+              (repair && alteredActions(repair.original, card)
+                ? '保留原操作清单和目标，不得增删或改名。'
+                : '') ||
+              entryIssue(card, required, !!opts.requireBranches) ||
+              issue
             if (!issue && defects.problems.length) {
               const note = '实测发现' + defects.problems.join('，')
               if (defects.blocking && !attempt)
@@ -420,6 +481,35 @@ export function explore(
           for (const result of await Promise.allSettled(tasks))
             if (result.status === 'rejected') throw result.reason
         }
+        async function inspect(keys: Variant['variantKey'][]) {
+          for (let pass = 0; ; pass++) {
+            signal.throwIfAborted()
+            const candidates = round.cards.filter((c) => keys.includes(c.variantKey))
+            const screens = await reviewCraft(candidates, call, await pool.get())
+            signal.throwIfAborted()
+            round.screens = [...(round.screens || []), ...screens]
+            const fixes = screens.filter((s) => s.revise)
+            if (!fixes.length) return
+            keys = fixes.map((s) => s.key)
+            check(pass === 0, '逐页验收仍发现问题，方案 ' + keys.join('、') + ' 未通过。' + fixes[0].evidence)
+            round.cards = round.cards.filter((c) => !keys.includes(c.variantKey))
+            for (const key of keys) if (round.geometry) delete round.geometry[key]
+            step('正在按实图检查结果精修 ' + keys.join('、'))
+            persist(p)
+            const repair = (s: (typeof fixes)[number]) =>
+              draw(
+                plans.find((item) => item.variantKey === s.key)!,
+                undefined,
+                {
+                  original: candidates.find((c) => c.variantKey === s.key)!,
+                  fix: s.fix,
+                },
+              )
+            if (prefetch) {
+              for (const s of fixes) await repair(s)
+            } else await finish(fixes.map(repair))
+          }
+        }
         step('绘制三版页面与操作控件')
         if (prefetch) {
           for (const item of plans) {
@@ -430,6 +520,7 @@ export function explore(
           await finish(plans.map((plan) => draw(plan)))
         }
         signal.throwIfAborted()
+        await inspect(plans.map((plan) => plan.variantKey))
         if (compare) {
           const earlier = history.flatMap((r) => r.cards)
           round.reviewState = 'pending'
@@ -488,6 +579,7 @@ export function explore(
                 ),
               ),
             )
+            await inspect(redraw)
             prevChecks = checks
             changedKeys = new Set(redraw)
           }
@@ -683,7 +775,11 @@ export function redrawCard(
             nextVisual = lockedVisual!
             card = { ...v, variantKey: key }
           }
-          card = { ...card, htmlFragment: painted(card.htmlFragment, nextVisual) }
+          const originalHtml = card.htmlFragment
+          card = {
+            ...card,
+            htmlFragment: painted(card.htmlFragment, nextVisual),
+          }
           const defects = { blocking: false, problems: [] as string[] }
           const browser = await pool.get()
           const [geometry] = await anchors([card], (report) => Object.assign(defects, report), {
@@ -723,7 +819,10 @@ export function redrawCard(
                     : !usesPalette(card.htmlFragment, nextVisual)
                       ? '请落实指定的背景 var(--canvas) 与主按钮 var(--primary)。'
                       : ''
-          issue = entryIssue(card, required, !!opts.requireBranches) || issue
+          issue =
+            artworkIssue(originalHtml, card.htmlFragment) ||
+            entryIssue(card, required, !!opts.requireBranches) ||
+            issue
           if (!issue && defects.problems.length) {
             const note = '实测发现' + defects.problems.join('，')
             if (defects.blocking && !attempt)
@@ -734,6 +833,14 @@ export function redrawCard(
           if (issue) {
             check(attempt === 0, '方案 ' + key + ' 重画仍不符合要求。' + issue)
             step('正在进一步优化方案 ' + key + ' 的排版与配色…')
+            continue
+          }
+          const [screen] = await reviewCraft([card], call, browser)
+          signal.throwIfAborted()
+          if (screen.revise) {
+            check(!attempt, '重画未通过逐页验收，已保留原方案。' + screen.evidence)
+            issue = '实图验收发现问题，请修正。' + screen.fix
+            step('正在按实图检查结果精修 ' + key)
             continue
           }
           const dirInfo = nextDirection
@@ -783,6 +890,8 @@ export function redrawCard(
           signal.throwIfAborted()
           const idx = round.cards.findIndex((c) => c.variantKey === key)
           round.cards[idx] = card
+          // A legacy round has no evidence for its unchanged peers.
+          if (round.screens) round.screens = [...round.screens.filter((s) => s.key !== key), screen]
           round.visuals = { ...round.visuals, [key]: nextVisual }
           if (dirInfo) round.directions = { ...round.directions, [key]: dirInfo }
           if (geometry && compareMode) round.geometry = { ...round.geometry, [key]: geometry }

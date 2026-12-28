@@ -1,5 +1,10 @@
 import sanitize from 'sanitize-html'
+import { withArtwork } from './artwork'
 export function clean(html: string) {
+  return withArtwork(html, cleanMarkup)
+}
+
+function cleanMarkup(html: string) {
   return sanitize(html, {
     allowedTags:
       'div section aside header footer main article span nav h1 h2 h3 h4 h5 p b small i strong em ul li ol button br label time hr table thead tr th td tbody progress mark'.split(

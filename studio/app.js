@@ -2041,8 +2041,8 @@ function engineView(tab = 'agents', loading = false, error = '') {
   const body =
     tab === 'agents'
       ? `<div class="scan-info">${i('Monitor', 16)}${hint}<span class="grow"></span>${btn('scan', i('RefreshCw', 15) + (loading ? '扫描中' : '重新扫描'), 'soft', loading ? 'disabled' : '')}</div>
-  <div class="adapters">${items}</div><p class="muted">连接时向选中的服务发送一次简短测试，可能消耗额度。没有可用的 Agent 时，可切换到自定义 API。</p>`
-      : `<form id="provider" autocomplete="off"><p class="muted">连接兼容 OpenAI Chat Completions 的服务。密钥只保留在本地服务内存中，断开或重启后清除。</p>
+  <div class="adapters">${items}</div><p class="muted">连接时发送一次简短测试。设计时会向所选服务发送本项目的需求、页面和渲染截图，需支持读图，可能消耗额度。</p>`
+      : `<form id="provider" autocomplete="off"><p class="muted">请使用可读图的 OpenAI Chat Completions 服务。设计时会发送本项目的需求、页面和渲染截图。密钥仅存本机内存，断开或重启后清除。</p>
   ${engines?.engines.compatible?.authenticated ? '<div class="taste">' + esc(engines.engines.compatible.detail) + '<span class="grow"></span>' + btn('disconnect', '断开', 'soft') + '</div>' : ''}
   <label class="field">Base URL<input name="baseUrl" type="url" required placeholder="https://api.example.com/v1"></label>
   <label class="field">API Key<input name="apiKey" type="password" maxlength="2048" required autocomplete="new-password" placeholder="输入密钥"></label>
@@ -2055,7 +2055,7 @@ function engineView(tab = 'agents', loading = false, error = '') {
     modalTitle('连接引擎') +
       connectNote +
       `<div class="tabs engine-tabs">${btn('engine', i('Monitor', 16) + '本地 Agent', 'tab ' + (tab === 'agents' ? 'active' : ''))}${btn('custom', i('KeyRound', 16) + '自定义 API', 'tab ' + (tab === 'api' ? 'active' : ''))}</div>${body}
- ${rules}${network && current && page === 'study' && !loading ? `<label class="prefetch-opt"><input type="checkbox" id="prefetch-opt" ${workFor().prefetch ? 'checked' : ''}><span>仅本项目本次连接，允许空闲时向${esc(engines.engines[current]?.detail || names[current])} 发送设计内容并预备下一轮。可能额外计费，不附带历史对话或参考图。</span></label>` : ''}<div class="error" role="status">${esc(error || (!network ? '当前为离线文件，请打开本机预览连接。' : engines?.browser === false ? '缺少专用截图组件，请重新安装客户端。源码用户请运行 npm run setup:renderer。' : ''))}</div>`,
+ ${rules}${network && current && page === 'study' && !loading ? `<label class="prefetch-opt"><input type="checkbox" id="prefetch-opt" ${workFor().prefetch ? 'checked' : ''}><span>仅本项目本次连接，允许空闲时向${esc(engines.engines[current]?.detail || names[current])} 发送设计内容和渲染截图，预备下一轮。可能额外计费，不附带历史对话或参考图。</span></label>` : ''}<div class="error" role="status">${esc(error || (!network ? '当前为离线文件，请打开本机预览连接。' : engines?.browser === false ? '缺少专用截图组件，请重新安装客户端。源码用户请运行 npm run setup:renderer。' : ''))}</div>`,
     'engine-pane',
   )
   if ($('#prefetch-opt'))
@@ -2726,10 +2726,10 @@ async function generate(t, token = ++task, opts = {}) {
     progress(
       '正在生成三版' + taskName,
       brandStyle
-        ? '将沿用已有风格生成三套不同布局，并检查页面结构与可用性。'
+        ? '沿用已有风格探索三种布局，逐页看图检查视觉重心和主操作。'
         : style
-          ? '会检查页面结构和可用性，并与已生成的样张看图比对去重。'
-          : '会检查页面结构、入口连线和可用性。',
+          ? '逐页看图检查视觉重心和主操作，再比对本轮与历史方案。'
+          : '逐页看图检查视觉重心和主操作，核对页面入口与可用性。',
     )
   }
   const remoteId = await ensureProjectId(owner, plan)
@@ -3015,6 +3015,7 @@ async function startRedraw(index, confirmed = false) {
       layout: updatedDir?.layout || updatedCard.designRationale.split(/[。；]/)[0],
       title: updatedCard.title,
       actions: updatedCard.actions,
+      screen: checkedRound?.screens?.findLast((s) => s.key === updatedCard.variantKey),
       why: updatedCard.designRationale,
     }
     if (checkedRound?.reviewState) {
@@ -3098,6 +3099,7 @@ function appendRound(target, r) {
       layout: r.directions?.[key]?.layout || d.designRationale.split(/[。；]/)[0],
       title: d.title,
       actions: d.actions,
+      screen: r.screens?.findLast((s) => s.key === key),
       why: d.designRationale,
     })
   }
@@ -3217,7 +3219,9 @@ function detail(n, kind = 'screen') {
     ['点缀色', 'accent'],
   ]
   const desc = esc(d.why).replaceAll('；', '，').replaceAll('：', '，')
-  const notes = `<h3>${esc(d.title)}</h3><p>${desc}</p><h4>排版思路</h4><p>${esc(d.layout)}</p>`
+  const notes =
+    `<h3>${esc(d.title)}</h3><p>${desc}</p><h4>排版思路</h4><p>${esc(d.layout)}</p>` +
+    (d.screen ? '<h4>实图走查</h4><p>' + esc(d.screen.evidence) + '</p>' : '')
   const palette = `<div class="palette">${spec.map(([t, key]) => `<div><span style="background:${d.v[key]}"></span><div>${t}<small>${d.v[key]}</small></div></div>`).join('')}</div>
  <p>${esc(d.v.treatment)}</p>`
 

@@ -197,7 +197,7 @@ export async function run<K extends Schema>(
   const id = schema === 'probe' ? s.defaultAdapter : route(agentId, s)
   if (studioMode && !probeAdapter)
     check(connected && connected === id && !s.fallback, '请先连接本机 Agent 或自定义 API')
-  if (schema === 'visual-review' && id === 'mock')
+  if ((schema === 'visual-review' || schema === 'screen-review') && id === 'mock')
     check(route('architect-diverger', s) === 'mock', '请为规范体检选择可读图的在线引擎')
   if (process.env.PROTOFLOW_OFFLINE_TEST === '1')
     check(id === 'mock' && !s.fallback, '离线回归只允许示例引擎')

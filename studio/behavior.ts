@@ -283,7 +283,11 @@ export function bindPage(
         if (!/^#[a-f\d]{6}$/i.test(c)) throw Error('无效色值 ' + r.target)
         // A text-only status is an ink change. A container or illustration
         // keeps its lettering and changes the underlying surface instead.
-        if (el.textContent?.trim() && !Array.from(el.children).some((e) => e.textContent?.trim())) {
+        if (el.querySelector(':scope > svg[role="img"]')) {
+          // An illustration's currentColor belongs to its painted object,
+          // not to the rectangular background of the component.
+          el.style.color = c
+        } else if (el.textContent?.trim() && !Array.from(el.children).some((e) => e.textContent?.trim())) {
           el.style.color = c
           checkInk = true
         } else if (!el.style.backgroundImage.includes('gradient(')) {

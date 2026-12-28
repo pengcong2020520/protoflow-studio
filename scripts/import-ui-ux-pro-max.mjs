@@ -45,12 +45,21 @@ const output = [
     'color-not-decorative-only',
     'weight-hierarchy',
     'number-tabular',
+    'line-height',
+    'touch-target-size',
     'touch-spacing',
     'hover-vs-tap',
   ]
     .map(rule)
     .join('\n'),
-  ['Section spacing hierarchy', 'Icon Alignment', 'Scroll and fixed element coexistence']
+  [
+    'Section spacing hierarchy',
+    'Vector-Only Assets',
+    'Stroke Consistency',
+    'Icon Alignment',
+    'Icon Contrast',
+    'Scroll and fixed element coexistence',
+  ]
     .map(polish)
     .join('\n'),
   '## 状态与导航',
