@@ -1,7 +1,7 @@
 // The public test entry points must use the same explicit connection as a user.
 // Do not read a real workspace, configure an API, or fall back to the bundled example.
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { resolve, join } from 'node:path'
 import { _electron as electron } from 'playwright'
@@ -20,7 +20,8 @@ export async function withAgy(name, scenario) {
     run.events.push(line)
   }
   console.log('本机 agy 实测材料', output)
-  let app
+  let app, video
+  let completed = false
   try {
     app = await electron.launch({
       executablePath,
@@ -32,11 +33,12 @@ export async function withAgy(name, scenario) {
         '--user-data-dir=' + profile,
       ],
       timeout: 60000,
-      // Most frames wait for the CLI. Keep the viewport at native resolution
-      // for screenshots without queueing 25 identical video frames per second.
-      ...(recording ? { recordVideo: { dir: output, fps: 5, size: { width: 1280, height: 854 } } } : {}),
+      // Long CLI waits can leave a large video encoding backlog on busy
+      // machines. Capture the full timeline at low FPS and keep native stills.
+      ...(recording ? { recordVideo: { dir: output, fps: 2, size: { width: 1152, height: 768 } } } : {}),
     })
     const page = await app.firstWindow({ timeout: 40000 })
+    video = page.video()
     page.setDefaultTimeout(30000)
     const errors = []
     page.on('pageerror', (e) => errors.push(e.name))
@@ -48,7 +50,7 @@ export async function withAgy(name, scenario) {
         false,
       )
     const shot = async (label) => {
-      await page.waitForTimeout(450)
+      await page.waitForTimeout(recording ? 800 : 450)
       await page.screenshot({ path: join(output, label + '.png'), animations: 'disabled', scale: 'css' })
       note(label)
     }
@@ -103,11 +105,21 @@ export async function withAgy(name, scenario) {
     }
     await check()
     assert.deepEqual(errors, [])
-    run.passed = true
-    note('passed')
+    completed = true
+    note('assertions-passed')
   } finally {
     try {
       await app?.close()
+      if (completed) {
+        if (recording) {
+          assert.ok(video, '未启动窗口录制')
+          const bytes = statSync(await video.path()).size
+          assert.ok(bytes > 0, '录屏文件为空')
+          note('recorded', { bytes })
+        }
+        run.passed = true
+        note('passed')
+      }
     } finally {
       writeFileSync(join(output, 'run.json'), JSON.stringify(run, null, 2) + '\n', { mode: 0o600 })
       rmSync(profile, { recursive: true, force: true, maxRetries: 4 })

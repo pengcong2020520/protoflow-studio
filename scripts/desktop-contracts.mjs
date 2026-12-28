@@ -14,16 +14,17 @@ const root = mkdtempSync(join(tmpdir(), 'protoflow-check-'))
 function fixtureSheet(images, prefix) {
   // Only inspect this test's synthetic screenshot, under its private temp
   // directory. The stub verifies the bytes and uses the filename as oracle.
+  const namePattern = prefix === 'protoflow-avoid-' ? /^\d+\.png$/ : /^\d{6}\.png$/
   const files = readdirSync(root)
     .filter((name) => name.startsWith(prefix))
     .flatMap((name) =>
       readdirSync(join(root, name))
-        .filter((file) => /^\d{6}\.png$/.test(file))
+        .filter((file) => namePattern.test(file))
         .map((file) => join(root, name, file)),
     )
   assert.equal(images.length, 1)
   const dataUrl = images[0].image_url.url
-  const sheet = files.find((path) => dataUrl.endsWith(readFileSync(path, 'base64')))
+  const sheet = files.find((path) => dataUrl === 'data:image/png;base64,' + readFileSync(path, 'base64'))
   assert.ok(sheet, '未收到本轮实图')
   return sheet
 }
@@ -44,10 +45,19 @@ async function endpoint(intercept) {
       assert.ok(schema, 'Missing expected schema')
       const images = Array.isArray(user) ? user.filter((m) => m.type === 'image_url') : []
       const data = JSON.parse(prompt.split('素材 JSON\n')[1].split('\n上次输出不合规')[0])
+      // Check the bytes before the workflow removes its temporary files.
+      // An avoidance sheet is generated locally. Never count a user upload
+      // as one just because it has the same MIME type or image count.
+      const avoidance = prompt.split('素材 JSON\n')[0].includes('附带 AVOID 图')
+      if (avoidance) {
+        assert.ok(['visual-recipes', 'visual-replacement', 'variant'].includes(schema))
+        fixtureSheet(images, 'protoflow-avoid-')
+      }
       const record = {
         schema,
         data,
         images,
+        avoidance,
         retry: prompt.split('\n上次输出不合规')[1],
       }
       const inspection = schema === 'screen-review' || schema === 'visual-review'
@@ -877,12 +887,17 @@ async function checkRequests() {
       const retry = api.requests.length
       await click('retry-note:' + failed.state.notes[0].id)
       await page.locator('.note-status.applied').first().waitFor()
-      assert.ok(
-        api.requests
-          .slice(retry)
-          .filter((r) => !['screen-review', 'visual-review'].includes(r.schema))
-          .every((r) => r.data.userRequest === 'BROKEN-ONE 蓝色' && r.images.length === 1),
-      )
+      const uploaded = api.requests[bad].images
+      assert.equal(uploaded.length, 1)
+      const retried = api.requests
+        .slice(retry)
+        .filter((r) => !['screen-review', 'visual-review'].includes(r.schema))
+      assert.ok(retried.length >= 4)
+      for (const r of retried) {
+        assert.equal(r.data.userRequest, 'BROKEN-ONE 蓝色')
+        assert.equal(r.avoidance, false)
+        assert.deepEqual(r.images, uploaded)
+      }
       await note('STOP-ME')
       await received(cancelReceived, 'stop request')
       await click('stop-stream')
@@ -891,12 +906,17 @@ async function checkRequests() {
       const afterStop = api.requests.length
       await click('next')
       await act('pick:6').waitFor()
+      const resumed = api.requests.slice(afterStop)
       assert.ok(
-        api.requests
-          .slice(afterStop)
-          .filter((r) => !['screen-review', 'visual-review'].includes(r.schema))
-          .every((r) => !r.images.length && r.data.userRequest === 'BROKEN-ONE 蓝色'),
+        resumed.some((r) => r.avoidance),
+        '重复构图应触发本项目内的实图避让',
       )
+      for (const r of resumed) {
+        assert.ok(!r.images.some((item) => item.image_url.url === uploaded[0].image_url.url))
+        if (['screen-review', 'visual-review'].includes(r.schema)) continue
+        assert.equal(r.data.userRequest, 'BROKEN-ONE 蓝色')
+        assert.equal(r.images.length, r.avoidance ? 1 : 0)
+      }
       const turns = api.requests.length
       // Exercise history trimming through the UI with legible, distinct
       // design notes. Only the disposable loopback service receives these.
