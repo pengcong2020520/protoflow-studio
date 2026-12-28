@@ -141,3 +141,47 @@ export function optionFrame(group: Option[], remember: (el: HTMLElement) => void
     },
   }
 }
+
+// Some mutually exclusive controls contain an empty outlined element that
+// reserves space even when transparent. Only treat it as a selection mark if
+// every option has the same outline and the initial selection explains all
+// of their opacities. Never move or recolor artwork or distinct swatches.
+export function optionOutline(group: Option[], remember: (el: HTMLElement) => void) {
+  const marks: { el: HTMLElement; display: string }[] = []
+  let outline: string | undefined
+  for (const { el, selected } of group) {
+    const candidates = [
+      ...el.querySelectorAll<HTMLElement>(':scope > [data-part]:empty:not([data-icon]):not([hidden])'),
+    ].filter((m) => {
+      const s = m.style
+      return (
+        s.width &&
+        s.height &&
+        s.borderStyle === 'solid' &&
+        parseFloat(s.borderWidth) > 0 &&
+        !s.backgroundImage &&
+        !s.backgroundColor &&
+        s.display !== 'none' &&
+        !s.visibility
+      )
+    })
+    if (candidates.length !== 1) return
+    const mark = candidates[0],
+      s = mark.style
+    const shape = [s.width, s.height, s.border, s.borderRadius].join('|')
+    if (!s.border || (outline && shape !== outline) || Number(s.opacity || 1) !== Number(selected)) return
+    outline = shape
+    marks.push({ el: mark, display: s.display })
+  }
+  for (const { el } of marks) remember(el)
+  return () => {
+    const active = group.map(({ el }) => el.getAttribute('aria-pressed') === 'true')
+    if (active.filter(Boolean).length !== 1) return
+    // Keep the footprint stable even if a visibility rule requested
+    // display:none or left an obsolete marker permanently visible.
+    marks.forEach(({ el, display }, i) => {
+      el.style.display = display
+      el.style.opacity = active[i] ? '1' : '0'
+    })
+  }
+}

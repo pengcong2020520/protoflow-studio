@@ -271,3 +271,86 @@ test('透明与隐藏的独立标记可反复切换，保留半透明绘制及�
     await browser.close()
   }
 })
+
+test('互斥控件中只有一个同形外框可见，保留占位，忽略错误常显和标记次序', async (t) => {
+  if (!chromePath) return t.skip()
+  const { browser, page, show } = await harness()
+  try {
+    const check = async (mode: string) => {
+      const rows = ['草稿', '排版', '提交']
+        .map((name, i) => {
+          const mark =
+            '<span data-part="mark' +
+            i +
+            '" style="display:inline-block;width:16px;height:16px;border:1px solid ' +
+            (mode === 'different' && i === 1 ? 'red' : 'green') +
+            ';border-radius:40%;opacity:' +
+            (i === 0 ? 1 : 0) +
+            (mode === 'art' ? ';background:teal' : '') +
+            '"></span>'
+          const label = '<span>' + name + '</span>'
+          return (
+            '<button data-action="step' +
+            i +
+            '" style="display:flex;gap:8px">' +
+            (i === 1 ? label + mark : mark + label) +
+            '</button>'
+          )
+        })
+        .join('')
+      await show(svg(backing()) + rows)
+      return page.evaluate((mode) => {
+        const { bindPage, session } = (window as any).behavior
+        const body = document.querySelector('iframe')!.contentDocument!.body
+        const plan = {
+          initial: [
+            { key: 'v', value: '0' },
+            { key: 'pinned', value: '1' },
+          ],
+          events: [],
+          bindings: [0, 1, 2].flatMap((i) => [
+            { target: 'p1b' + (i + 1), property: 'active', value: 'v=' + i },
+            {
+              target: 'p1s' + (i + 1),
+              property: 'visible',
+              value: i === 0 && mode !== 'moving' ? 'pinned=1' : 'v=' + i,
+            },
+          ]),
+        }
+        const runtime = session(plan)
+        const draw = bindPage(body, 0, ['step0', 'step1', 'step2'], plan, runtime)
+        return ['0', '2', '1', '0', '2'].map((value) => {
+          runtime.fire({ feedback: '', steps: [{ op: 'set', key: 'v', value }] })
+          draw()
+          const list = [...body.querySelectorAll('[data-part]')]
+          return {
+            shown: list
+              .filter((e) => e.checkVisibility({ opacityProperty: true, visibilityProperty: true }))
+              .map((e) => e.getAttribute('data-part')),
+            width: list.map((e) => e.getBoundingClientRect().width),
+            label: [...body.querySelectorAll('button span:not([data-part])')].map(
+              (e) => e.getBoundingClientRect().left,
+            ),
+          }
+        })
+      }, mode)
+    }
+    for (const mode of ['fixed', 'moving']) {
+      const rows = await check(mode)
+      assert.deepEqual(
+        rows.map((r) => r.shown),
+        [0, 2, 1, 0, 2].map((i) => ['mark' + i]),
+      )
+      for (const row of rows) {
+        assert.deepEqual(row.width, rows[0].width)
+        assert.deepEqual(row.label, rows[0].label)
+      }
+    }
+    for (const other of ['different', 'art']) {
+      const rows = await check(other)
+      assert.deepEqual(rows[1].shown, ['mark0', 'mark2'])
+    }
+  } finally {
+    await browser.close()
+  }
+})

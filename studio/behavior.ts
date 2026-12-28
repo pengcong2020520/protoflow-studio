@@ -1,6 +1,6 @@
 import type { Output } from '../shared/contracts'
 import { fitDetails } from './detail'
-import { optionFrame } from './selection'
+import { optionFrame, optionOutline } from './selection'
 import { tracksFor } from './track'
 import { refineContrast } from '../shared/contrast'
 
@@ -268,12 +268,14 @@ function optionStyles(
         return [{ i, prop, a, b }]
       })
     })
+    const outline = optionOutline(group, remember)
+    if (outline) frames.push(outline)
     const frame = optionFrame(group, remember)
     if (frame) {
       frames.push(frame.render)
       for (const box of frame.boxes) labels.add(box)
     }
-    if (!changes.length && !frame) continue
+    if (!changes.length && !frame && !outline) continue
     for (const { el, nodes, selected } of rows) {
       for (const node of nodes) {
         if (
