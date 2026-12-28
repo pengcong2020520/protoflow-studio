@@ -20,7 +20,7 @@ npm run desktop
 | --- | --- | --- |
 | macOS 通用测试包 | 在 Mac 上运行 `npm run package:desktop -- --mac` | `.local/installers/ProtoFlow-Studio.dmg` |
 | Windows x64 测试包 | 在 Windows 上运行 `npm run package:desktop -- --win` | `.local/installers/ProtoFlow-Studio-Setup.exe` |
-| 测试已安装的应用 | `node scripts/desktop-smoke.mjs "<可执行文件路径>"` | 用独立配置和临时 CLI 检查启动、连接、退出恢复、断开和窗口关闭后的请求隔离 |
+| 测试已安装的应用 | `node scripts/desktop-smoke.mjs "<可执行文件路径>"` | 使用独立配置，从「连接」扫描并验证已登录的本机 agy，验证失败即停止 |
 
 Mac 测试传入应用内的 `Contents/MacOS/ProtoFlow Studio`，Windows 传入安装后的 `ProtoFlow Studio.exe`。每个 PR 和主线提交都会测试从 DMG 复制的应用和由 EXE 安装的应用。主线和手动运行的 Windows 测试包保留 2 天。开发版本带提交号，未提交的改动标为 `dirty`，源码压缩包标为 `source`。正式版另走[签名发布流程](../guides/releases.md)。
 
@@ -36,6 +36,14 @@ Mac 测试传入应用内的 `Contents/MacOS/ProtoFlow Studio`，Windows 传入�
 | `npm run build:desktop` | 打包 `ProtoFlow-Studio.html`、`backend.mjs` 与 `check-player.js` |
 | `npm run setup:renderer` | 下载锁文件对应的 Playwright 无头截图组件。桌面打包时会自动准备本平台需要的版本 |
 | `npm test` | 运行测试。未安装专用组件时部分截图测试会跳过，提交前请检查跳过数为零 |
-| `npm run test:desktop` | 构建后用临时用户目录、桌面窗口和回环测试服务回归离线示例、规则、保存、请求、连接切换、审查及分支跳转 |
-| `node --import tsx scripts/desktop-regression.mjs "<可执行文件路径>"` | 对已安装应用单独执行交互回归。使用与安装包同版本的源码 |
+| `node scripts/desktop-smoke.mjs` | 构建后用独立桌面配置执行一次真实 agy 连接验证 |
+| `npm run test:desktop` | 本机 agy 生成风格、首屏与详情，自动补齐分支并生成全景。在播放器中收藏路线、返回、取消收藏，再次返回核对首页状态 |
+| `node scripts/desktop-regression.mjs "<可执行文件路径>"` | 对已安装的应用执行同样的 agy 实测。使用与安装包同版本的源码 |
+| `npm run test:desktop:contracts` | CI 在临时工作区用固定响应验证接口、故障处理、离线示例、会话隔离和恢复。此项不提供模型生成质量证明 |
 | `npm run schemas` | 修改 `shared/contracts.ts` 后重新生成 `schemas/*.schema.json` |
+
+### 本机 agy 实测
+
+先运行 `npm run build`，确认已安装并登录 agy。启动实测会向该 CLI 提交示例需求、生成的原型和截图，消耗服务额度。没有可用的 CLI、登录失效或看图未通过时命令返回失败，运行期间不会改用其他引擎。源码版使用后台窗口，已安装的客户端仍按正常方式显示窗口。
+
+每次运行将记录与截图写入 `.local/agy-evidence/` 下独立的目录。需要录制窗口时，运行命令前将环境变量 `PROTOFLOW_RECORD` 设为 `1`。证据只保留在本机。GitHub 托管机不使用开发者的登录凭据，线上检查和本机实测独立记录。

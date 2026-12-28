@@ -55,6 +55,8 @@ projects.post('/:id/explore/generate', async (req, res) => {
     explore(get(req.params.id), {
       peerIds: peerIds(req.body.peerIds),
       parent: req.body.parentNodeId,
+      stepId: req.body.stepId,
+      revision: req.body.revision === true,
       prompt: req.body.prompt,
       rules: readRuleFlags(req.body.rules),
       userRequest: optionalText(req.body.userRequest),

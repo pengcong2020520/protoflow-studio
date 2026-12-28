@@ -4,7 +4,13 @@ import { composition, palette, sharedComposition, sharedStyle } from '../server/
 import { layoutSimilarity } from '../server/workflow/directions'
 import { conflicts, withLocalReview } from '../server/workflow/local-review'
 import { demo, examples, sampleLooks } from '../shared/example'
-import { passedReview, type FrameLayout, type Round, type VisualReview } from '../shared/project'
+import {
+  acceptedRound,
+  passedReview,
+  type FrameLayout,
+  type Round,
+  type VisualReview,
+} from '../shared/project'
 
 const list: FrameLayout = [
   [0, 0, 0, 375, 706],
@@ -53,6 +59,35 @@ const base: Round = {
   reviews: [clear],
   comparedScreens: 0,
 }
+
+test('同一品牌三稿只换标题不能放行，保留同色不同构图并隔离其他工作区', () => {
+  const shape: FrameLayout = [
+    [0, 0, 0, 375, 706],
+    [1, 22, 40, 96, 22],
+    [1, 22, 112, 58, 16],
+    [2, 22, 168, 331, 46],
+    [2, 22, 230, 331, 46],
+  ]
+  const same: Round = {
+    ...base,
+    visualMode: 'shared',
+    layoutGroup: 'current',
+    visuals: { A: sampleLooks[0], B: sampleLooks[0], C: sampleLooks[0] },
+    geometry: { A: shape, B: shape, C: shape.map(([kind, x, y, w, h]) => [kind, x, y + 1, w, h]) },
+  }
+  const flagged = withLocalReview(clear, same, [], [base])
+  assert.deepEqual(flagged.redraw, ['B', 'C'])
+  assert.equal(flagged.local?.hits.length, 3)
+  assert.ok(flagged.local?.hits.every((h) => h.similarLayout && !h.similarStyle))
+  assert.equal(flagged.local?.workspaceScreens, 0)
+  assert.ok(!acceptedRound({ ...same, reviews: [flagged] }))
+  assert.ok(!acceptedRound({ ...same, reviews: undefined, reviewState: undefined }))
+  assert.ok(acceptedRound({ ...same, layoutGroup: undefined, reviews: undefined, reviewState: undefined }))
+  const varied = { ...same, geometry: { A: shape, B: left, C: list } }
+  const decision = withLocalReview(clear, varied, [], [same])
+  assert.deepEqual(decision.redraw, [])
+  assert.ok(acceptedRound({ ...varied, reviews: [flagged, decision] }))
+})
 
 test('整行操作改为并排、列表减一行并上移，仍能识别同构，单个相同面板不触发', () => {
   assert.ok(layoutSimilarity(list, split) < 0.75)

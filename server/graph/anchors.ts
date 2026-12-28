@@ -4,7 +4,7 @@ import { grouping } from '../../shared/grouping'
 import { refineContrast } from '../../shared/contrast'
 import type { FrameLayout } from '../../shared/project'
 import type { Browser } from 'playwright'
-import { chromePath, launchRenderer, missingRenderer } from '../harness/renderer'
+import { chromePath, launchRenderer, loadOfflineDocument, missingRenderer } from '../harness/renderer'
 import type { PageNode, Variant } from '../../shared/contracts'
 import { H, W } from '../../shared/layout'
 import { frameDoc } from '../../shared/render'
@@ -280,7 +280,7 @@ export async function anchors(
     })
     await page.route('**/*', (r) => r.abort())
     for (const n of nodes) {
-      await page.setContent(frameDoc(clean(n.htmlFragment)), { timeout: 5000 })
+      await loadOfflineDocument(page, frameDoc(clean(n.htmlFragment)))
       const flattened = onIssues && (await page.evaluate(grouping, true)).changed
       let { html, positions, geometry } = await page.evaluate(measureFrame)
       let rendered = html
@@ -311,12 +311,13 @@ export async function anchors(
         if ('anchorYRatio' in a && y && y <= H && y >= 0) a.anchorYRatio = y / H
       }
     }
-  } catch {
+  } catch (err) {
+    if (onIssues && err instanceof PublicFailure) throw err
     if (onIssues) throw new PublicFailure('CHECK', '页面排版实测未完成，请重新生成')
     // Retain the supplied anchor ratios if local rendering is unavailable.
   } finally {
     await page?.close().catch(() => {})
-    if (ownBrowser) await browser.close()
+    if (ownBrowser) await browser.close().catch(() => {})
   }
   return measured
 }

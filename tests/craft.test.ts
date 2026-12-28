@@ -96,7 +96,14 @@ test('先盲审真实截图，只精修被退回的单页并复验，再执行�
         return revised(reply as Variant)
       }
     }
-    if (req.schema === 'visual-review') assert.deepEqual(batches, [['A', 'B', 'C'], ['B']])
+    if (req.schema === 'visual-review') {
+      const layouts = p.rounds[1]?.visualMode === 'shared'
+      assert.deepEqual(
+        batches,
+        layouts ? [['A', 'B', 'C'], ['B'], ['A', 'B', 'C']] : [['A', 'B', 'C'], ['B']],
+      )
+      assert.equal(req.prompt.includes('只核对同一页面'), layouts)
+    }
     return reply
   })
   assert.equal(await generate(p), 'waiting', p.job?.steps.at(-1))

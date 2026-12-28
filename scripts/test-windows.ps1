@@ -17,9 +17,9 @@ if (Test-Path $destination) { throw 'Expected a clean installation' }
 $result = Start-Process -FilePath $installer -ArgumentList '/S',"/D=$destination" -Wait -PassThru
 if ($result.ExitCode -ne 0) { throw 'Installer failed' }
 Assert-ProtoFlowSignature $installed
-node scripts/desktop-smoke.mjs "$installed"
+node scripts/desktop-isolation.mjs "$installed"
 if ($LASTEXITCODE -ne 0) { throw 'Installed app did not pass' }
-node --import tsx scripts/desktop-regression.mjs "$installed"
-if ($LASTEXITCODE -ne 0) { throw 'Installed app regression failed' }
+node --import tsx scripts/desktop-contracts.mjs "$installed"
+if ($LASTEXITCODE -ne 0) { throw 'Installed app interface checks failed' }
 $digest = (Get-FileHash $installer -Algorithm SHA256).Hash.ToLowerInvariant()
 "digest=$digest" >> $env:GITHUB_OUTPUT

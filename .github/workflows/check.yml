@@ -36,5 +36,5 @@ jobs:
           set -euo pipefail
           node --import tsx --test --test-concurrency=2 --test-reporter=spec tests/*.test.ts | tee "$RUNNER_TEMP/tests.log"
           grep -E 'skipped 0$' "$RUNNER_TEMP/tests.log"
-      - name: Exercise the desktop workflow in a disposable display and profiles
-        run: xvfb-run -a -s "-screen 0 1600x1100x24" npm run test:desktop
+      - name: Check desktop isolation and interface contracts on a disposable display (no live model)
+        run: xvfb-run -a -s "-screen 0 1600x1100x24" npm run test:desktop:contracts

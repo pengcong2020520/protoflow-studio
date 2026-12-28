@@ -1,5 +1,19 @@
 import { destinations } from '../shared/destinations'
 import type { Variant, Visual } from '../shared/contracts'
+
+// Only use a name in the project introduction. A later quoted control,
+// object or destination is not the name of the product.
+export function projectTitle(brief: string, previous?: string) {
+  const desc = brief.trim()
+  const prefix = Array.from(desc).slice(0, 14).join('')
+  if (previous !== undefined && (previous !== prefix || !/「[^」]*$/.test(previous))) return previous
+  const name = desc
+    .match(
+      /(?:^|设计|创建|制作|搭建|开发|做)\s*(?:一[个款套张]\s*)?(?:(?:手机端?|移动端|桌面端|网页端?|Web|App)\s*)?「([^「」\n]{1,28})」/iu,
+    )?.[1]
+    .trim()
+  return name || prefix || '新项目'
+}
 export interface Step {
   id: string
   name: string
@@ -8,6 +22,7 @@ export interface Step {
   actionId?: string
   viaKind?: Variant['actions'][number]['kind']
   selectedRevision?: string
+  retryBatch?: true
   reason?: string
   entry: string
   round: number

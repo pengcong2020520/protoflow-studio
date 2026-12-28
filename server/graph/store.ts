@@ -49,8 +49,7 @@ export function loadProjects() {
       unavailableProjects.delete(id)
       let changed = false
       for (const r of p.rounds) {
-        if (r.visualMode !== 'compare' || acceptedRound(r) || (!r.complete && r.reviewState !== 'pending'))
-          continue
+        if (acceptedRound(r) || (!r.complete && r.reviewState !== 'pending')) continue
         r.complete = false
         r.reviewState = 'failed'
         changed = true

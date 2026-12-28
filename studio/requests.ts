@@ -36,8 +36,20 @@ export function requestFor(notes: Note[], noteId = '') {
   return { userRequest, trimmed: used < prior.length, referenceImages: chosen?.img ? [chosen.img] : [] }
 }
 
-type Session = { notes: Note[]; pending?: { step: string; noteId?: string } }
+type Session = {
+  notes: Note[]
+  pending?: { step: string; noteId?: string }
+  steps?: Record<string, { retryBatch?: true }>
+}
 export function settleNotes(s: Session, round?: number) {
+  // An interrupted ordinary round has no conversation entry to retry. Only
+  // persist the hint, never the request, CLI error, or permission to resend.
+  const pending = s.pending
+  const step = pending && s.steps && Object.hasOwn(s.steps, pending.step) ? s.steps[pending.step] : null
+  if (step && !pending?.noteId) {
+    if (round !== undefined && round >= 0) delete step.retryBatch
+    else step.retryBatch = true
+  }
   const busy = s.notes.filter((m) => ['pending', 'generating', 'waiting-engine'].includes(m.status || ''))
   for (const m of busy) {
     delete m.runId
@@ -50,5 +62,5 @@ export function settleNotes(s: Session, round?: number) {
       delete m.error
     }
   }
-  return busy.length > 0
+  return busy.length > 0 || Boolean(step && !pending?.noteId)
 }

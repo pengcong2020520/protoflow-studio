@@ -4,10 +4,36 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { requestFor, settleNotes } from '../studio/requests'
+import { projectTitle } from '../studio/flow'
 import { imageSize, imageProblem, imageMime, inputLimits } from '../shared/inputs'
 const root = mkdtempSync(join(tmpdir(), 'protoflow-request-'))
 process.env.PROTOFLOW_DATA = root
 after(() => rmSync(root, { force: true, recursive: true }))
+
+test('从需求开头取得产品名，旧项目只补全被截断的默认名，不把控件名当项目名', () => {
+  const brief = '为独自出游者做手机「在远处看风景」，入口是「收藏」。'
+  assert.equal(projectTitle(brief), '在远处看风景')
+  assert.equal(projectTitle(brief, Array.from(brief).slice(0, 14).join('')), '在远处看风景')
+  assert.equal(projectTitle(brief, '已有「画册'), '已有「画册')
+  assert.equal(projectTitle('设计一款移动端「记录」'), '记录')
+  assert.equal(projectTitle('创建「首页」'), '首页')
+  assert.equal(projectTitle('「馆藏」管理页'), '馆藏')
+  assert.equal(projectTitle('按钮「查看」'), '按钮「查看」')
+  assert.equal(projectTitle(''), '新项目')
+})
+
+test('重开后只给中断的普通生成保留重试入口，已完成批次、单条要求与其他页面不受影响', () => {
+  const steps = { first: {}, detail: {} }
+  const state = { steps, notes: [], pending: { step: 'detail' } }
+  assert.equal(settleNotes(state), true)
+  assert.deepEqual(steps, { first: {}, detail: { retryBatch: true } })
+  const saved = JSON.parse(JSON.stringify(state))
+  assert.equal(settleNotes(saved, 0), true)
+  assert.deepEqual(saved.steps, { first: {}, detail: {} })
+  assert.equal(settleNotes({ ...saved, pending: { step: 'first', noteId: 'n1' } }), false)
+  assert.equal(settleNotes({ ...saved, pending: { step: '__proto__' } }), false)
+  assert.deepEqual(saved.steps, { first: {}, detail: {} })
+})
 
 test('按消息编号重试，后来的、失败的、已停止和归档的要求不参与普通生成', () => {
   const notes = [

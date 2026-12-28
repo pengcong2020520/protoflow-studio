@@ -174,8 +174,10 @@ test('已指定统一视觉时不做风格去重，在线方案不能交给离�
   const p = create('brand', '已有品牌', undefined, true)
   const spy = t.mock.method(mock, 'run')
   assert.equal(await generate(p), 'waiting')
-  assert.ok(!spy.mock.calls.some((c) => c.arguments[0].schema === 'visual-review'))
-  assert.equal(p.rounds[0].reviews, undefined)
+  const review = spy.mock.calls.map((c) => c.arguments[0]).find((r) => r.schema === 'visual-review')
+  assert.ok(review?.prompt.includes('只核对同一页面的不同布局'))
+  assert.equal(p.rounds[0].reviews?.at(-1)?.checks.length, 3)
+  assert.deepEqual(p.rounds[0].reviews?.at(-1)?.local, { workspaceScreens: 0, hits: [] })
   await assert.rejects(
     run('quality-linter', 'visual-review', '', {}, [], undefined, {
       ...settings,

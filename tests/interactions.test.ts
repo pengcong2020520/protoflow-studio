@@ -247,6 +247,8 @@ test('新草稿移除重复边框和嵌套面板，保留主按钮、单边线�
 
 test('反馈修复复核跳转前的页面，即使终点正确也会修复局部矛盾并重新走查', async (t) => {
   if (!chromePath) return t.skip()
+  const changing = structuredClone(plan)
+  changing.bindings.push({ target: 'p2t2', property: 'text', value: '已确认', when: 'stage=已借阅' })
   let reviews = 0
   const offline = mock.run.bind(mock)
   const issue = '重复点击确认只扣一次'
@@ -257,23 +259,56 @@ test('反馈修复复核跳转前的页面，即使终点正确也会修复局�
       const prior = rows.find((row: { phase: string }) => row.phase === '离开前')
       assert.equal(prior.page, '图书')
       assert.match(prior.actual, /已借阅/)
-      assert.ok(prior.steps.at(-1).includes('确认'))
-      assert.equal(prior.steps.length, 3)
+      assert.deepEqual(prior.steps, ['首屏 / 借阅', '图书 / 确认', '图书 / 已确认'])
+      assert.deepEqual(rows[0].steps, [...prior.steps, '图书 / 返回'])
       assert.equal(rows[0].actual, '还可借 2 本')
       return { imageCode, problems: reviews++ ? [] : [{ row: prior.row, detail: '剩余数量有误' }] }
     }
     const data = JSON.parse(req.prompt.split('素材 JSON\n').at(-1)!)
     assert.equal(data.revision.issue, issue)
-    if (!reviews) assert.deepEqual(data.revision.plan, plan)
+    if (!reviews) assert.deepEqual(data.revision.plan, changing)
     else {
-      assert.deepEqual(data.repair.plan, plan)
+      assert.deepEqual(data.repair.plan, changing)
       assert.match(data.repair.issue, /图书 离开前 剩余数量有误/)
     }
-    return plan
+    return changing
   })
-  const result = await interactions(library(), '#166554', '图书馆', true, { plan, issue })
+  const result = await interactions(library(), '#166554', '图书馆', true, { plan: changing, issue })
   assert.equal(result?.repairs, 1)
   assert.equal(reviews, 2)
+})
+
+test('首次进入时对比绑定前后的主体，避免仅核对终点而漏掉没有对象的操作', async (t) => {
+  if (!chromePath) return t.skip()
+  const graph = library()
+  graph.nodes[1].htmlFragment += '<div data-part="cover" style="width:320px;height:240px">本次借阅书目</div>'
+  const hidden = structuredClone(plan)
+  hidden.bindings.push({ target: 'p2s1', property: 'visible', value: 'stage=已借阅' })
+  const offline = mock.run.bind(mock)
+  let rejected = false
+  t.mock.method(mock, 'run', async (req: import('../server/harness/types').Request) => {
+    const data = JSON.parse(req.prompt.split('素材 JSON\n').at(-1)!)
+    if (req.schema === 'interactions') {
+      if (!data.repair) return hidden
+      assert.match(data.repair.issue, /图书 首次进入 缺少操作对象/)
+      const fixed = structuredClone(hidden)
+      fixed.bindings.at(-1)!.value = 'stage=待借阅'
+      return fixed
+    }
+    const row = data.find((row: { phase: string }) => row.phase === '首次进入')
+    const { imageCode } = (await offline(req)) as { imageCode: string }
+    if (!row) return { imageCode, problems: [] }
+    assert.equal(rejected, false)
+    assert.equal(row.page, '图书')
+    assert.deepEqual(row.steps, [])
+    assert.doesNotMatch(row.actual, /本次借阅书目/)
+    assert.match(row.actual, /确认/)
+    rejected = true
+    return { imageCode, problems: [{ row: row.row, detail: '缺少操作对象' }] }
+  })
+  const result = await interactions(graph, '#166554', '图书馆', true)
+  assert.ok(rejected)
+  assert.equal(result?.repairs, 1)
 })
 
 test('选中时复用同组单边线，不重画外框，不改变独立主操作', async (t) => {

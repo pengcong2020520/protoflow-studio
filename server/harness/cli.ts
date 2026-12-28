@@ -77,8 +77,9 @@ export class Cli implements HarnessAdapter {
             'stream-json',
             '--disable-slash-commands',
             '--sandbox',
-            '--effort',
-            'low',
+            // Only the connection handshake is trivial. Let the user's CLI
+            // choose its configured effort for design, review and interaction.
+            ...(req.schema === 'probe' ? ['--effort', 'low'] : []),
             '--add-dir',
             cwd,
             '--print-timeout',

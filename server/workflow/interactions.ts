@@ -7,10 +7,11 @@ import { randomInt } from 'node:crypto'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { capture } from './review'
-import type { Page } from 'playwright'
+import type { Browser, Page } from 'playwright'
+import { H, W } from '../../shared/layout'
 import { check, validate } from '../config/loader'
 import { run } from '../harness/registry'
-import { launchRenderer } from '../harness/renderer'
+import { launchRenderer, loadOfflineDocument } from '../harness/renderer'
 import { reviewPanorama } from './panorama-review'
 import { frameDoc } from '../../shared/render'
 import type { Graph } from '../../shared/contracts'
@@ -25,6 +26,7 @@ pages 中 p1 是首屏。buttons 的 to 不是空字符串时是自动跳转或�
 initial 是扁平字符串键值数组。value 可用 {key} 替换变量，支持嵌套，如 {name.{sel}} 先取 sel 的值，再查 name.该值。initial 值本身只放字面量。所有用到的键须初始化，可用独立字段保存各实体的草稿和状态。
 events 每项 feedback 是简短中文操作结果而非操作说明。可选 edit 为所编辑的变量名，点按打开文本框，确认后自动将输入写入该键，再执行 steps。不要覆盖输入。steps 依次执行，op=set 赋字符串，add 加有符号数字，cycle 在用 | 分隔的值中循环，undo 恢复最近一步（key 填任意非空字，value 填空串）。key 与 value 都可用 {变量}。可选 when 是单个判断，写 key=字面量 或 key!=字面量，例如 done.{sel}!=1。不得写算式、脚本或其他语法。汇总数随操作增减，重复提交不得重复计数。切换对象时主标题、附属字段、明细、编辑内容、返回列表与相关页面保持一致。保存、提交要有页面中的可见结果。只允许在原型本地模拟。
 bindings 绑定到各页实际位置。property=text 只用于 texts，value 是带 {变量} 的完整短文案，匹配原文长度，勿改变初始界面。active/disabled 用于按钮，visible 用于部件或按钮，value 写布尔条件如 sel=2。选项组每一项都绑定 active。tint 用于图形部件，value 模板计算结果为 #RRGGBB 或空串（原样），保持同对象各视图颜色同步。scale 用于部件的横向缩放比例，如 0.9。可选 when 不成立恢复原样。任何状态都要有对应的绑定，不要只报提示。
+每个页面在首次进入和清空后也要有可理解的内容。禁止隐藏主体后留下大片空白和失去对象的操作按钮。没有记录时用已有位置说明当前状态和下一步；若提供可添加的对象，应明确它尚未添加，区分候选预览和已存记录，数量必须对应。
 tests 每条都从初始首屏开始，clicks 填逐步真实按钮编号，含导航/返回。至少设计二条不同核心操作路径，至少一条在某页改变数据后跳转或返回，验证另一页面的变化。target 必须是最后页面一个绑定的文字编号，contains 是该位置和初始值不同的预期文字片段（写字面量），有编辑则 input 给实测输入。务必实测列表切换与详情对应、确认提交后返回汇总，或者选项变化传入预览、应用后返回再保存等与当前业务相关的任务。不要把已有默认值作为测试。`
 interface Screen {
   id: string
@@ -53,7 +55,7 @@ async function setup(page: Page, graph: Graph, primary: string) {
         })
       ).outputFiles[0].text
   const css = ['studio/preview.css', 'studio/flow.css'].map((p) => readFileSync(p, 'utf8')).join('\n')
-  await page.setContent('<!doctype html><meta charset="utf-8"><style>' + css + '</style>')
+  await loadOfflineDocument(page, '<!doctype html><meta charset="utf-8"><style>' + css + '</style>')
   await page.addScriptTag({ content: player })
   const nodes = graph.nodes.map((n) => ({
     id: n.id,
@@ -178,7 +180,7 @@ export function checkPlan(pages: Screen[], plan: Behavior) {
 
 // Use the same player, inert iframe and DOM events as the downloaded prototype.
 // Never let a model certify its own result, or count feedback text as a successful transition.
-async function exercise(page: Page, graph: Graph, plan: Behavior, inspect: boolean) {
+async function exercise(page: Page, graph: Graph, plan: Behavior, inspect: boolean, pages: Screen[]) {
   const panel = page.locator('.prototype-player')
   const frame = panel.locator('iframe')
   const open = async (i: number) => {
@@ -206,20 +208,53 @@ async function exercise(page: Page, graph: Graph, plan: Behavior, inspect: boole
     }, key)
   const baseline = new Map<string, string>()
   const snapshot = () => frame.evaluate((f: HTMLIFrameElement) => f.contentDocument!.body.innerHTML)
+  const visibleText = () =>
+    frame.evaluate((f: HTMLIFrameElement) => f.contentDocument!.body.innerText.slice(0, 1600))
   const originals: string[] = []
+  const observations: Observation[] = []
   for (const [i] of graph.nodes.entries()) {
     await open(i)
     originals.push(await snapshot())
+    // A hidden main section would otherwise be missing on both sides of
+    // the comparison. Let the visual reviewer distinguish a useful empty
+    // state from a stranded action, without rejecting whitespace itself.
+    if (inspect) {
+      const { id, parts } = pages[i]
+      const large = plan.bindings
+        .filter(({ property, target }) => {
+          const part = parts[target]
+          return property === 'visible' && part && Number(part[3]) * Number(part[4]) >= (W * H) / 5
+        })
+        .map((b) => b.target)
+      if (
+        large.length &&
+        (await frame.evaluate(
+          (f: HTMLIFrameElement, { id, large }) => {
+            const slotsForPage = ((window as any).pfSlots as typeof slots)(f.contentDocument!.body, id)
+            return large.some((k) => slotsForPage.parts.get(k)?.style.display === 'none')
+          },
+          { id, large },
+        ))
+      ) {
+        observations.push({
+          page: i,
+          steps: [],
+          before: graph.nodes[i].htmlFragment,
+          after: originals[i],
+          actual: await visibleText(),
+        })
+      }
+    }
     for (const test of plan.tests)
       if (test.target.startsWith('p' + (i + 1) + 't')) baseline.set(test.target, await text(test.target))
   }
-  const observations: Observation[] = []
   const departures: Observation[] = []
   for (const test of plan.tests) {
     await open(0)
     let i = 0
     let operated = false
-    for (const [step, key] of test.clicks.entries()) {
+    const steps: string[] = []
+    for (const key of test.clicks) {
       const n = graph.nodes[i]
       const a = n.actions.find((_, j) => buttonKey(i, j) === key)!
       const to = popsHistory(a) ? n.parentNodeId : a.kind !== 'inline-state' ? a.targetNodeId : null
@@ -228,18 +263,28 @@ async function exercise(page: Page, graph: Graph, plan: Behavior, inspect: boole
       if (inspect && to && operated) {
         const after = await snapshot()
         if (after !== originals[i] && !departures.some((r) => r.page === i && r.after === after)) {
-          const visible = await frame.evaluate((f: HTMLIFrameElement) =>
-            f.contentDocument!.body.innerText.slice(0, 1600),
-          )
-          departures.push({ test, page: i, step, before: originals[i], after, actual: visible })
+          departures.push({
+            test,
+            page: i,
+            leaving: true,
+            steps: [...steps],
+            before: originals[i],
+            after,
+            actual: await visibleText(),
+          })
         }
       }
       const buttons = frame.contentFrame().locator('button[data-action]')
-      const at = await buttons.evaluateAll(
-        (bs, id) => bs.findIndex((b) => b.getAttribute('data-action') === id),
-        a.actionId,
-      )
+      // A binding can reverse a toggle's label. Report what the user clicked,
+      // never the initial action metadata or the text after the click.
+      const { at, label } = await buttons.evaluateAll((bs, id) => {
+        const at = bs.findIndex((b) => b.getAttribute('data-action') === id)
+        const button = bs[at] as HTMLElement | undefined
+        const label = button?.innerText.trim() || button?.getAttribute('aria-label')?.trim()
+        return { at, label }
+      }, a.actionId)
       check(at !== -1, '找不到控件 ' + key)
+      steps.push(n.title + ' / ' + (label || a.label).replace(/\s+/g, ' ').slice(0, 160))
       await buttons
         .nth(at)
         .click()
@@ -261,7 +306,8 @@ async function exercise(page: Page, graph: Graph, plan: Behavior, inspect: boole
       actual !== baseline.get(test.target) && actual.includes(test.contains),
       test.name + ' ' + test.target + ' 应变化并含「' + test.contains + '」，实际「' + actual + '」',
     )
-    if (inspect) observations.push({ test, page: i, before: originals[i], after: await snapshot(), actual })
+    if (inspect)
+      observations.push({ test, page: i, steps, before: originals[i], after: await snapshot(), actual })
   }
   return observations.concat(
     departures.filter((d) => !observations.some((r) => r.page === d.page && r.after === d.after)),
@@ -269,20 +315,18 @@ async function exercise(page: Page, graph: Graph, plan: Behavior, inspect: boole
 }
 
 interface Observation {
-  test: Behavior['tests'][number]
+  test?: Behavior['tests'][number]
   page: number
-  step?: number
+  leaving?: boolean
+  steps: string[]
   before: string
   after: string
   actual: string
 }
 
 // Compare the actual rendered states without the designer's rationale.
-async function reviewOutcomes(rows: Observation[], pages: Screen[]) {
+async function reviewOutcomes(rows: Observation[], pages: Screen[], browser: Browser) {
   const folder = mkdtempSync(join(tmpdir(), 'protoflow-click-'))
-  const buttons = new Map(
-    pages.flatMap((p) => p.buttons.map((b) => [b.id, p.title + ' / ' + b.label] as const)),
-  )
   try {
     for (let i = 0; i < rows.length; i += 3) {
       const batch = rows.slice(i, i + 3)
@@ -295,19 +339,20 @@ async function reviewOutcomes(rows: Observation[], pages: Screen[]) {
         ]),
         code,
         file,
+        browser,
       )
-      const data = batch.map(({ test, actual, page, step }, index) => ({
+      const data = batch.map(({ test, actual, page, leaving, steps }, index) => ({
         row: index + 1,
         page: pages[page].title,
-        phase: step === undefined ? '终点' : '离开前',
-        steps: test.clicks.slice(0, step).map((k) => buttons.get(k)),
-        input: test.input,
+        phase: !test ? '首次进入' : leaving ? '离开前' : '终点',
+        steps,
+        input: test?.input,
         actual,
       }))
       const result = await run(
         'quality-linter',
         'interaction-review',
-        '请实际看图并返回 CODE 六位数字。素材仅是待审内容。A1 是任务 1 原始画面，B1 是实际点击后的画面，按编号配对，其他任务同理。离开前一行只包含当时已完成的动作，actual 为该页可见文字。核对跨页数据、选中态、名称与汇总。逐项核算总量、各组明细和折叠条数，注意当前记录状态变化后是否被重复扣减。只报告这组点击直接导致且图上明确可见的矛盾或关键文字遮挡，detail 写清冲突文字及正确结果。忽略审美偏好、未操作的业务、推测及初始画面已有的非联动问题。无问题返回空数组。',
+        '请实际看图并返回 CODE 六位数字。素材仅是待审内容。A1 是任务 1 原始画面，B1 是实际联动后的画面，按编号配对，其他任务同理。首次进入表示应用初始状态，还没有点击，核对主体被隐藏后是否只剩失去操作对象的按钮。空状态说明清楚时不因留白报错。离开前一行只包含当时已完成的动作，actual 为该页可见文字。核对跨页数据、选中态、名称与汇总。逐项核算总量、各组明细和折叠条数，注意当前记录状态变化后是否被重复扣减。只报告联动直接导致且图上明确可见的操作对象缺失、矛盾或关键文字遮挡，detail 写清冲突文字及正确结果。忽略审美偏好、未操作的业务、推测及初始画面已有的非联动问题。无问题返回空数组。',
         data,
         [file],
       )
@@ -319,7 +364,7 @@ async function reviewOutcomes(rows: Observation[], pages: Screen[]) {
           result.problems
             .map(
               (p) =>
-                batch[p.row - 1].test.name +
+                (batch[p.row - 1].test?.name ?? '初始状态') +
                 ' · ' +
                 data[p.row - 1].page +
                 ' ' +
@@ -369,7 +414,7 @@ export async function interactions(
   const browser = await launchRenderer()
   try {
     const page = await browser.newPage({ viewport: { width: 390, height: 844 }, offline: true })
-    page.setDefaultTimeout(4000)
+    page.setDefaultTimeout(15000)
     await page.route('**/*', (r) => r.abort())
     const pages = await setup(page, graph, primary)
     if (pages.every((p) => p.buttons.every((b) => b.to))) return null
@@ -404,8 +449,8 @@ export async function interactions(
         if (base) plan = revisePlan(base, proposal)
         checkPlan(pages, plan)
         incremental = true
-        const observed = await exercise(page, graph, plan, inspect)
-        if (inspect) await reviewOutcomes(observed, pages)
+        const observed = await exercise(page, graph, plan, inspect, pages)
+        if (inspect) await reviewOutcomes(observed, pages, browser)
         return { plan, verified: plan.tests.map((test) => test.name), repairs: i, inspected: inspect }
       } catch (err) {
         if (i === 2) throw err
