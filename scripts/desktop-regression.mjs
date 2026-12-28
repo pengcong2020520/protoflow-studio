@@ -104,12 +104,26 @@ async function desktop(name, scenario) {
     // firstWindow resolves at construction, before the first navigation.
     await page.locator('.connect:visible').first().waitFor()
     await page.waitForLoadState('load')
+    // Keep fixture windows identifiable in recordings and on a developer's
+    // desktop. This label is confined to the runner, outside the product DOM.
+    await page.evaluate(() => {
+      document.title = 'ProtoFlow Studio · 本机回归测试（独立工作区）'
+    })
+    await page.addStyleTag({
+      content: `html::after{content:"本机回归测试 · 模拟数据";position:fixed;bottom:4px;left:50%;
+        transform:translateX(-50%);background:#582974;color:white;font:600 12px/22px system-ui;
+        border-radius:5px;padding:0 10px;z-index:2147483647;pointer-events:none}`,
+    })
     const act = (action) => page.locator('[data-act="' + action + '"]:visible').first()
     const click = (action) => act(action).click()
     async function connect(service) {
       const scanned = page.waitForResponse('**/api/studio/scan')
       await page.locator('.connect:visible').first().click()
       await scanned
+      await page
+        .locator('.design-skill')
+        .filter({ hasText: 'cleverless-prototype-design + ui-ux-pro-max' })
+        .waitFor()
       await click('custom')
       if (await page.locator('#prefetch-opt').count())
         assert.equal(await page.locator('#prefetch-opt').isChecked(), false)
@@ -416,7 +430,7 @@ async function checkReviewGate() {
   try {
     await desktop('review', async ({ create, connect, page, click, act, entries }) => {
       await connect(api)
-      await create('看图验收', false)
+      const source = await create('看图验收', false)
       await act('enlarge-stream:A').waitFor()
       await page.locator('.stream-count').filter({ hasText: '3/3' }).waitFor()
       assert.equal(await act('pick:0').count(), 0)
@@ -432,14 +446,61 @@ async function checkReviewGate() {
       assert.equal(accepted.variants.length, 3)
       assert.equal(accepted.reviews[0].at(-1).checks.length, 3)
       assert.deepEqual(accepted.reviews[0].at(-1).redraw, [])
-      // A fresh project keeps the synthetic replacement independent of the
-      // fixed fixture sequence used to verify three successive complete rounds.
+      assert.match(await act('review').textContent(), /3 对通过.*已重画 B/)
+      await click('review')
+      assert.doesNotMatch(await page.locator('dialog.report .modal-head').innerText(), /H 代表/)
+      assert.match(await page.locator('.audit-head.unresolved').innerText(), /已重画 B/)
+      await page.keyboard.press('Escape')
+      const focused = () => page.evaluate(() => document.activeElement?.getAttribute('data-act'))
+      await act('enlarge:1').focus()
+      await page.keyboard.press('Enter')
+      const spec = page.locator('dialog .detailtabs [data-act="palette:1"]')
+      await spec.focus()
+      await page.keyboard.press('Enter')
+      assert.equal(await focused(), 'palette:1')
+      assert.equal(await spec.getAttribute('aria-pressed'), 'true')
+      await page.keyboard.press('ArrowLeft')
+      assert.equal(await focused(), 'palette:0')
+      await act('advance').focus()
+      await page.keyboard.press('Enter')
+      assert.equal(await focused(), 'advance')
+      await page.keyboard.press('Enter')
+      assert.equal(await focused(), 'prev')
+      await page.keyboard.press('Escape')
+      assert.equal(await focused(), 'enlarge:1')
+      assert.ok(await page.locator('#note').evaluate((el) => el.scrollHeight <= el.clientHeight + 1))
       await click('home')
       mode = 'success'
+      // The fake provider returns its first three designs again, marking
+      // every pair distinct. The local check must veto the two reused screens.
+      const offset = api.requests.length
+      const other = await create('跨项目复用', false)
+      await act('pick:0').waitFor()
+      const next = api.requests.slice(offset)
+      assert.deepEqual(
+        next
+          .filter((r) => r.schema === 'visual-replacement')
+          .map((r) => r.data.key)
+          .sort(),
+        ['A', 'C'],
+      )
+      assert.ok(!JSON.stringify(next).includes('看图验收'))
+      await click('review')
+      await page.locator('dialog.report .audit').filter({ hasText: '本机 · 构图' }).first().waitFor()
+      assert.match(await page.locator('dialog.report').innerText(), /其他项目的 3 版/)
+      await page.keyboard.press('Escape')
+      await click('home')
+      // Trashed projects no longer participate in new comparisons.
+      for (const id of [other, source]) {
+        await page.locator('#cards [data-act="open:' + id + '"]').hover()
+        await click('manage:' + id)
+        await click('trash:' + id)
+      }
       await create('三轮对照', false)
       await act('pick:0').waitFor()
       await click('save-now')
       const baseline = (await entries()).find((e) => e.project.desc.includes('三轮对照')).first
+      assert.equal(baseline.reviews[0][0].local.workspaceScreens, 0)
       mode = 'error'
       await click('next')
       await page.locator('.stream-bar[role=alert]').filter({ hasText: '429' }).waitFor()
@@ -587,10 +648,10 @@ async function checkReconciliation() {
       await connect(service)
       await create('出行手账')
       await click('pick:0')
-      await page.locator('#note[placeholder*="首屏设计"]').waitFor()
+      await page.locator('[aria-current="step"][data-act="visit:first"]').waitFor()
       await click('pick:0')
       await page.locator('dialog[open] .branch-link').filter({ hasText: '路线详情' }).click()
-      await page.locator('#note[placeholder*="路线详情"]').waitFor()
+      await page.locator('[aria-current="step"] .step-label').filter({ hasText: '路线详情' }).waitFor()
       await act('pick:0').waitFor()
       await sendImage(page, click, 'OLD-ONLY 路线使用粗标题')
       await act('pick:3').waitFor()
@@ -790,7 +851,22 @@ async function checkRequests() {
           .every((r) => !r.images.length && r.data.userRequest === 'BROKEN-ONE 蓝色'),
       )
       const turns = api.requests.length
-      for (const [j, text] of ['甲'.repeat(1000), '乙'.repeat(1000), '丙'.repeat(1000), '用白色'].entries()) {
+      // Exercise history trimming through the UI with legible, distinct
+      // design notes. Only the disposable loopback service receives these.
+      const lines = ['SKILL.md', 'ui-ux-pro-max.md']
+        .flatMap((file) =>
+          readFileSync(join('skills', 'cleverless-prototype-design', file), 'utf8').split(/\r?\n/),
+        )
+        .filter((line) => line.startsWith('- '))
+        .map((line) => line.slice(2).replace(/[*`]/g, ''))
+      const feedback = [1, 2, 3].map((part) => {
+        let note = '【长文本边界测试 · 设计规范摘录 ' + part + '】'
+        while (lines.length && note.length + lines[0].length < 1180) note += '\n' + lines.shift()
+        return note
+      })
+      assert.ok(feedback.every((text) => text.length <= 1200))
+      assert.ok(feedback.join('').length > 3000)
+      for (const [j, text] of [...feedback, '用白色'].entries()) {
         await note(text)
         await page
           .locator('.note-status.applied')
@@ -799,7 +875,10 @@ async function checkRequests() {
       }
       const lengths = api.requests.slice(turns).map((r) => r.data.userRequest.length)
       assert.ok(lengths.length >= 16 && Math.max(...lengths) <= 3000)
-      assert.ok(api.requests.at(-1).data.userRequest.startsWith('用白色'))
+      assert.equal(
+        api.requests.at(-1).data.userRequest,
+        '用白色\n补充要求：' + feedback[2] + '；' + feedback[1],
+      )
       assert.equal((await saved()).state.notes.at(-1).trimmed, true)
       await note('PAUSE-ME')
       await received(quitReceived, 'pause request')
@@ -853,7 +932,7 @@ async function checkSample() {
       const styles = await names()
       assert.equal(styles.length, 3)
       await click('pick:' + index)
-      await page.locator('#note[placeholder*="首屏设计"]').waitFor()
+      await page.locator('[aria-current="step"][data-act="visit:first"]').waitFor()
       const first = await names()
       assert.equal(new Set([...styles, ...first]).size, 6)
       assert.equal(await page.locator('.redraw-btn').count(), 0)

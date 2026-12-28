@@ -3,6 +3,8 @@ import type { Direction, Output, Variant, Visual } from './contracts'
 export type FrameLayout = number[][]
 export type VisualReview = {
   checks: Output<'visual-review'>['checks']
+  // Only counts and anonymous conflicts. No other project's content or identity.
+  local?: { workspaceScreens: number; hits: Output<'visual-review'>['checks'] }
   redraw: Variant['variantKey'][]
 }
 export type Round = {
@@ -27,6 +29,7 @@ export type Round = {
 export function passedReview(reviews?: VisualReview[], history?: number) {
   const last = reviews?.at(-1)
   if (!last || !Array.isArray(last.redraw) || last.redraw.length || !Array.isArray(last.checks)) return false
+  if (last.local !== undefined && (!Array.isArray(last.local?.hits) || last.local.hits.length)) return false
   const count = history ?? (last.checks.length - 3) / 3
   if (count < 0 || count % 3 !== 0 || last.checks.length !== 3 + 3 * count) return false
   const pairs = new Set(['A/B', 'A/C', 'B/C'])

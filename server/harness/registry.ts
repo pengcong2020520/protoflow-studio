@@ -6,7 +6,7 @@ export { chromePath } from './renderer'
 import { join } from 'node:path'
 import type { Adapter, Schema, Settings } from '../../shared/contracts'
 import { agents, definition, local, read, save, validate, check } from '../config/loader'
-import { designSkill } from '../config/design'
+import { designSkill, uiGuidance } from '../config/design'
 import { stageLabel, type HarnessAdapter } from './types'
 import { Cli } from './cli'
 import { LocalCli } from './local-cli'
@@ -89,7 +89,12 @@ export function studioStatus() {
   const bindings = agents().filter((a) => a.skills.includes(designSkill))
   return {
     design: bindings.length
-      ? { name: designSkill, hash: bindings[0].skillHashes[designSkill], roles: bindings.map((a) => a.title) }
+      ? {
+          name: designSkill,
+          hash: bindings[0].skillHashes[designSkill],
+          roles: bindings.map((a) => a.title),
+          supplement: { name: uiGuidance, hash: bindings[0].skillHashes[uiGuidance] },
+        }
       : undefined,
     settings: { defaultAdapter: connected },
     connectionId: connectionId(),

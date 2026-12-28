@@ -5,6 +5,7 @@ import { chromePath, launchRenderer, missingRenderer } from '../harness/renderer
 import { destinations, isReturn } from '../../shared/destinations'
 import { directionCollision, labelKey, repeatedLayout } from './directions'
 import { reviewScreens } from './review'
+import { conflicts, previousConflicts, withLocalReview } from './local-review'
 import { anchors } from '../graph/anchors'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -20,7 +21,7 @@ import {
   projectRules,
 } from '../../shared/project'
 import type { Direction, Variant, Visual } from '../../shared/contracts'
-import { persist } from '../graph/store'
+import { persist, visualPeers } from '../graph/store'
 import { check, validate } from '../config/loader'
 import { activeVisual, visualOf } from '../../shared/visual'
 import {
@@ -28,6 +29,7 @@ import {
   paintTask,
   usesPalette,
   distinct,
+  sameLook,
   directionTask,
   describeVisual,
   redesignTask,
@@ -107,6 +109,7 @@ export const signature = (r: Variant['recipe']) =>
 export function explore(
   p: Project,
   opts: {
+    peerIds?: string[]
     parent?: string
     prompt?: string
     rules?: boolean[]
@@ -317,11 +320,15 @@ export function explore(
             let proposal = initial
             let variant: Variant
             if (feedback) {
+              const avoid = previousConflicts(round.reviews?.slice(0, -1) ?? [], key)
               const result = await call(
                 agent,
                 'visual-replacement',
-                redesignTask(key, issue) + drawReqTask + refTask,
-                { ...planning, current: plans, discarded, feedback, key },
+                redesignTask(key, issue) +
+                  (avoid ? 'avoid 是该版此前被否决的画面特征。解决当前相似点时也要避开这些特征。' : '') +
+                  drawReqTask +
+                  refTask,
+                { ...planning, current: plans, discarded, feedback, avoid, key },
                 chatImages,
               )
               const { htmlFragment, actions, ...updated } = result.variant
@@ -337,7 +344,7 @@ export function explore(
                   drawReqTask +
                   refTask +
                   (compare
-                    ? '按自己提出的 direction 落实版面、视觉和操作细节，忠实表现具体业务对象。不要省略核心操作或额外引入无关功能。所有按钮留出完整的点击区域。'
+                    ? '按自己提出的 direction 落实版面、视觉和操作细节。otherLayouts 仅供避让，主内容区占比、主操作位置与这些构图拉开差距。忠实表现具体业务对象，不要省略核心操作或额外引入无关功能。所有按钮留出完整的点击区域。'
                     : '复用指定视觉，避免重复首屏构图。') +
                   issue,
                 {
@@ -346,6 +353,9 @@ export function explore(
                   visual,
                   plan,
                   direction: compare ? direction : undefined,
+                  otherLayouts: compare
+                    ? plans.filter((p) => p.variantKey !== key).map((p) => p.direction!.layout)
+                    : undefined,
                 },
                 chatImages,
               )
@@ -430,17 +440,24 @@ export function explore(
           for (let pass = 0; ; pass++) {
             step('正在看图比对本轮三版' + (earlier.length ? '与历史 ' + earlier.length + ' 版' : ''))
             const browser = await pool.get()
-            const review = await reviewScreens(round.cards, earlier, call, {
+            const observed = await reviewScreens(round.cards, earlier, call, {
               previous: prevChecks,
               changed: changedKeys,
               browser,
             })
             signal.throwIfAborted()
+            const review = withLocalReview(observed, round, history, visualPeers(p, opts.peerIds))
             round.reviews.push(review)
             const { redraw, checks } = review
             if (!redraw.length) {
               round.reviewState = 'done'
-              step('看图比对完成 · 共 ' + checks.length + ' 对')
+              const peers = review.local?.workspaceScreens ?? 0
+              step(
+                '看图比对完成 · 共 ' +
+                  checks.length +
+                  ' 对' +
+                  (peers ? '，另与本机 ' + peers + ' 版对照' : ''),
+              )
               break
             }
             const targets = plans.filter((plan) => redraw.includes(plan.variantKey))
@@ -457,14 +474,17 @@ export function explore(
               delete round.geometry![key]
             }
             check(pass < 3, '看图复查仍有相似方案 ' + redraw.join('、') + '，本轮未通过，请换一换')
-            step('看图发现相似，重新设计 ' + redraw.join('、'))
+            const issues = conflicts(review)
+            step(
+              '看图发现相似，重新设计 ' +
+                redraw.join('、') +
+                (review.local?.hits.length ? ' · ' + review.local.hits[0].evidence : ''),
+            )
             await finish(
               targets.map((plan) =>
                 draw(
                   plan,
-                  checks.filter(
-                    (c) => (c.similarStyle || c.similarLayout) && c.pair.split('/').includes(plan.variantKey),
-                  ),
+                  issues.filter((c) => c.pair.split('/').includes(plan.variantKey)),
                 ),
               ),
             )
@@ -500,6 +520,7 @@ export function explore(
 export function redrawCard(
   p: Project,
   opts: {
+    peerIds?: string[]
     roundId: string
     variantKey: Variant['variantKey']
     prompt?: string
@@ -688,30 +709,7 @@ export function redrawCard(
           const visualConflict =
             compareMode &&
             (directionCollision([nextDirection!], priorDirections) ||
-              !distinct(
-                [nextVisual, ...siblingVisuals.slice(0, 2)].slice(0, 3).length === 3
-                  ? [nextVisual, ...siblingVisuals.slice(0, 2)]
-                  : [
-                      nextVisual,
-                      {
-                        ...nextVisual,
-                        name: '占位甲',
-                        motif: '占位甲',
-                        treatment: '占位甲',
-                        primary: '#111111',
-                        canvas: '#FAFAFA',
-                      },
-                      {
-                        ...nextVisual,
-                        name: '占位乙',
-                        motif: '占位乙',
-                        treatment: '占位乙',
-                        primary: '#EEEEEE',
-                        canvas: '#111111',
-                      },
-                    ],
-                history.flatMap((r) => Object.values(r.visuals ?? {})),
-              ))
+              priorVisuals.some((v) => sameLook(v, nextVisual)))
           issue =
             others.some((c) => c.htmlFragment === card.htmlFragment) ||
             card.htmlFragment === oldCard.htmlFragment
@@ -753,14 +751,19 @@ export function redrawCard(
           const earlier = history.flatMap((r) => r.cards)
           if (compareMode) {
             step('正在复核重画后的方案 ' + key)
-            verified = await reviewScreens(
-              round.cards.map((c) => (c.variantKey === key ? card : c)),
-              earlier,
-              call,
-              { browser },
-            )
+            const candidate = {
+              ...round,
+              cards: round.cards.map((c) => (c.variantKey === key ? card : c)),
+              geometry: { ...round.geometry, [key]: geometry },
+              visuals: { ...round.visuals, [key]: nextVisual },
+            }
+            const observed = await reviewScreens(candidate.cards, earlier, call, { browser })
             signal.throwIfAborted()
-            const hits = verified.checks.filter((c) => c.similarLayout || c.similarStyle)
+            verified = withLocalReview(observed, candidate, history, visualPeers(p, opts.peerIds), {
+              key,
+              original: round,
+            })
+            const hits = conflicts(verified)
             if (hits.length) {
               issue = '实图仍有相似，请重新构思布局和视觉。' + hits.map((c) => c.evidence).join('。')
               check(
