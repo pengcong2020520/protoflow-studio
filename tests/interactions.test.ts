@@ -311,6 +311,125 @@ test('首次进入时对比绑定前后的主体，避免仅核对终点而漏�
   assert.equal(result?.repairs, 1)
 })
 
+test('恢复选择会同步嵌套编号和标签，不把图形、不同开关与其他选项的颜色混在一起', async (t) => {
+  if (!chromePath) return t.skip()
+  const code = await build({
+    entryPoints: ['studio/behavior.ts'],
+    bundle: true,
+    write: false,
+    format: 'iife',
+    globalName: 'actions',
+  })
+  const browser = await chromium.launch({ executablePath: chromePath })
+  try {
+    const page = await browser.newPage()
+    await page.setContent(
+      '<section>' +
+        ['一楼', '二楼', '三楼']
+          .map((title, i) => {
+            const hue = i ? '#666666' : '#b64612'
+            const heading = i ? 'span' : 'div'
+            return (
+              '<button data-action="floor' +
+              i +
+              '" style="border:none;border-left:3px solid ' +
+              (i ? 'transparent' : hue) +
+              '">' +
+              '<div style="color:' +
+              hue +
+              '"><div>0' +
+              (i + 1) +
+              '</div></div>' +
+              '<strong>' +
+              title +
+              '</strong><' +
+              heading +
+              ' style="color:' +
+              hue +
+              '">' +
+              ['入口', '展厅', '书屋'][i] +
+              '</' +
+              heading +
+              '>' +
+              '<span style="display:block;background:' +
+              ['gold', 'red', 'blue'][i] +
+              ';width:20px;height:10px"></span></button>'
+            )
+          })
+          .join('') +
+        '<button data-action="audio" style="background:navy;color:white">音频</button></section>' +
+        '<section><div><button data-action="near"><div style="color:green">附近</div></button></div>' +
+        '<div><button data-action="all"><b style="color:gray">全部</b></button></div></section>',
+    )
+    await page.addScriptTag({ content: code.outputFiles[0].text })
+    const states = await page.evaluate(() => {
+      const { session, bindPage } = (window as any).actions
+      const keys = ['floor0', 'floor1', 'floor2', 'audio', 'near', 'all']
+      const plan = {
+        initial: [
+          { key: 'floor', value: '0' },
+          { key: 'audio', value: '1' },
+          { key: 'scope', value: 'near' },
+        ],
+        events: [],
+        bindings: ['floor=0', 'floor==1', 'floor=2', 'audio=1', 'scope=near', 'scope=all'].map(
+          (value, i) => ({ target: 'p1b' + (i + 1), property: 'active', value }),
+        ),
+      }
+      // A restored state can be different from the authored state on the very first paint.
+      const runtime = session(plan, {
+        values: [
+          ['floor', '2'],
+          ['audio', '1'],
+          ['scope', 'all'],
+        ],
+        history: [],
+      })
+      const draw = bindPage(document.body, 0, keys, plan, runtime)
+      return ['2', '1', '0', '2'].map((step, index) => {
+        if (index) runtime.fire({ feedback: '', steps: [{ op: 'set', key: 'floor', value: step }] })
+        draw()
+        const buttons = Array.from(document.querySelectorAll('button'))
+        const cards = buttons.slice(0, 3).map((button) => ({
+          active: button.getAttribute('aria-pressed'),
+          colors: [
+            getComputedStyle(button).borderLeftColor,
+            getComputedStyle(button.firstElementChild!.firstElementChild!).color,
+            getComputedStyle(button.children[2]).color,
+          ],
+          swatch: (button.lastElementChild as HTMLElement).style.backgroundColor,
+        }))
+        return {
+          cards,
+          audio: buttons[3].style.backgroundColor,
+          scope: buttons.slice(4).map((b) => getComputedStyle(b.firstElementChild!).color),
+        }
+      })
+    })
+    for (const [i, state] of states.entries()) {
+      const current = [2, 1, 0, 2][i]
+      for (const [j, card] of state.cards.entries()) {
+        assert.equal(card.active, String(j === current))
+        assert.deepEqual(
+          card.colors,
+          j === current
+            ? Array(3).fill('rgb(182, 70, 18)')
+            : ['rgba(0, 0, 0, 0)', 'rgb(102, 102, 102)', 'rgb(102, 102, 102)'],
+        )
+      }
+      assert.deepEqual(
+        state.cards.map((c) => c.swatch),
+        ['gold', 'red', 'blue'],
+      )
+      assert.equal(state.audio, 'navy')
+      assert.deepEqual(state.scope, ['rgb(128, 128, 128)', 'rgb(0, 128, 0)'])
+    }
+    assert.deepEqual(states[0], states.at(-1))
+  } finally {
+    await browser.close()
+  }
+})
+
 test('选中时复用同组单边线，不重画外框，不改变独立主操作', async (t) => {
   if (!chromePath) return t.skip()
   const code = await build({

@@ -53,6 +53,8 @@ export function progressRatio(value: string) {
   return Math.max(0, Math.min(1, fraction))
 }
 
+const comparison = /^(.+?)(!=|==|=)(.*)$/
+
 type Entries = [string, string][]
 export type SessionState = { values: Entries; history: Entries[] }
 
@@ -96,7 +98,7 @@ export function session(plan: Behavior, saved?: SessionState) {
     return stack[0]
   }
   const matches = (s: string, state = values) => {
-    const m = /^(.+?)(!=|==|=)(.*)$/.exec(s)
+    const m = comparison.exec(s)
     if (!m) return ['1', 'true'].includes(format(s, state))
     const key = format(m[1].trim(), state)
     const actual = state.has(key) ? state.get(key) : key
@@ -156,21 +158,28 @@ export function session(plan: Behavior, saved?: SessionState) {
 
 type Runtime = ReturnType<typeof session>
 
-// Learn the selected and unselected treatments from the actual option group.
-// Only exchange emphasis, never a swatch, illustration, label or layout property.
-function optionStyles(plan: Behavior, controls: Map<string, HTMLElement>) {
+// A row can hold unrelated switches, and options can be inside separate
+// wrappers. First identify the shared state key. Repeated sets of the same
+// options (for example a list and a toolbar) keep their own appearance.
+function optionStyles(
+  plan: Behavior,
+  controls: Map<string, HTMLElement>,
+  remember: (el: HTMLElement) => void,
+) {
   const initial = session(plan)
-  const groups = new Map<Element, { el: HTMLElement; selected: boolean }[]>()
-  for (const r of plan.bindings) {
-    if (r.property !== 'active' || r.when) continue
+  const options = plan.bindings.flatMap((r) => {
+    if (r.property !== 'active' || r.when) return []
     const el = controls.get(r.target)
-    if (!el?.parentElement) continue
-    const group = groups.get(el.parentElement) ?? []
-    group.push({ el, selected: initial.matches(r.value) })
-    groups.set(el.parentElement, group)
-  }
+    const test = comparison.exec(r.value)
+    if (!el || !test || test[2] === '!=') return []
+    return [{ el, key: test[1].trim(), value: test[3].trim(), selected: initial.matches(r.value) }]
+  })
+  const unique = (rows: typeof options) => new Set(rows.map((r) => r.value)).size === rows.length
+  const groups = [...Map.groupBy(options, (r) => r.key).values()].flatMap((rows) =>
+    unique(rows) ? [rows] : [...Map.groupBy(rows, (r) => r.el.parentElement).values()].filter(unique),
+  )
   const treatments = new Map<HTMLElement, (on: boolean) => void>()
-  for (const group of groups.values()) {
+  for (const group of groups) {
     const selected = group.filter((o) => o.selected)
     const normal = group.find((o) => !o.selected)
     if (selected.length !== 1 || !normal) continue
@@ -184,24 +193,40 @@ function optionStyles(plan: Behavior, controls: Map<string, HTMLElement>) {
       'borderLeftColor',
       'boxShadow',
     ] as const
-    const tree = (el: HTMLElement) => [el, ...el.querySelectorAll<HTMLElement>('span,b,strong,small,i')]
-    const before = tree(normal.el),
-      after = tree(selected[0].el)
-    const changes = before.flatMap((e, i) => {
-      if (e.tagName !== after[i]?.tagName) return []
+    // Match text runs by reading order, not the wrapper tag. An extra div
+    // or an inherited color must not leave the old number highlighted.
+    const tree = (el: HTMLElement) => [
+      el,
+      ...[...el.querySelectorAll<HTMLElement>('*')].filter(
+        (node) =>
+          !node.closest('svg') &&
+          [...node.childNodes].some((child) => child.nodeType === 3 && child.textContent?.trim()),
+      ),
+    ]
+    const rows = group.map((r) => ({ ...r, nodes: tree(r.el) }))
+    const before = rows.find((r) => !r.selected)!.nodes
+    const after = rows.find((r) => r.selected)!.nodes
+    const changes = before.flatMap((node, i) => {
+      if (i && rows.some((r) => r.nodes.length !== before.length)) return []
       return props.flatMap((prop) => {
         if (i && prop !== 'color' && prop !== 'fontWeight') return []
-        const a = e.style[prop],
-          b = after[i].style[prop]
-        return a === b ? [] : [{ i, prop, a, b }]
+        const read = (el: HTMLElement) => el.style[prop] || (i ? getComputedStyle(el)[prop] : '')
+        const a = read(node),
+          b = read(after[i])
+        // Different colors across unselected options describe content, not
+        // a shared active treatment. Never transfer illustration or swatch paint.
+        if (a === b || rows.some((r) => !r.selected && read(r.nodes[i]) !== a)) return []
+        return [{ i, prop, a, b }]
       })
     })
-    if (!changes.some((c) => c.i === 0)) continue
-    for (const { el } of group) {
-      const nodes = tree(el)
+    if (!changes.length) continue
+    for (const { el, nodes, selected } of rows) {
       treatments.set(el, (on) => {
-        for (const { i, prop, a, b } of changes)
-          if (nodes[i]?.tagName === before[i].tagName) nodes[i].style[prop] = on ? b : a
+        if (on === selected) return
+        for (const { i, prop, a, b } of changes) {
+          remember(nodes[i])
+          nodes[i].style[prop] = on ? b : a
+        }
       })
     }
   }
@@ -223,13 +248,17 @@ export function bindPage(
     if (i >= 0) controls.set(buttonKey(page, i), b)
   }
   const original = new Map([...texts].map(([key, t]) => [key, t.data]))
-  const options = optionStyles(plan, controls)
   const initial = session(plan)
   const styles = new Map<HTMLElement, string>()
   const rules = plan.bindings.filter(
     (r) => r.target.startsWith(prefix) && /[tsb]/.test(r.target[prefix.length]),
   )
   const changed = new Set<HTMLElement>()
+  const remember = (el: HTMLElement) => {
+    if (!styles.has(el)) styles.set(el, el.style.cssText)
+    changed.add(el)
+  }
+  const options = optionStyles(plan, controls, remember)
   return () => {
     for (const [key, t] of texts) t.data = original.get(key)!
     for (const el of changed) {
@@ -253,8 +282,7 @@ export function bindPage(
       }
       const el = controls.get(r.target) || parts.get(r.target) || t?.parentElement
       if (!el) throw Error('缺少控件 ' + r.target)
-      if (!styles.has(el)) styles.set(el, el.style.cssText)
-      changed.add(el)
+      remember(el)
       if (r.property === 'active') {
         const on = matches(r.value)
         el.setAttribute('aria-pressed', String(on))
