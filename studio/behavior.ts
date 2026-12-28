@@ -1,5 +1,6 @@
 import type { Output } from '../shared/contracts'
 import { fitDetails } from './detail'
+import { optionFrame } from './selection'
 import { refineContrast } from '../shared/contrast'
 
 export type Behavior = Output<'interactions'>
@@ -180,6 +181,7 @@ function optionStyles(
   )
   const treatments = new Map<HTMLElement, (on: boolean) => void>()
   const labels = new Set<HTMLElement>()
+  const frames: (() => void)[] = []
   for (const group of groups) {
     const selected = group.filter((o) => o.selected)
     const normal = group.find((o) => !o.selected)
@@ -187,6 +189,7 @@ function optionStyles(
     const props = [
       'color',
       'fontWeight',
+      'fontSize',
       'backgroundColor',
       'borderTopStyle',
       'borderRightStyle',
@@ -225,13 +228,25 @@ function optionStyles(
         const read = (el: HTMLElement) => el.style[prop] || (inherited ? getComputedStyle(el)[prop] : '')
         const a = read(node),
           b = read(after[i])
+        // Only a small, repeated label emphasis can follow selection.
+        // Different-length titles may have their own fitted sizes.
+        if (prop === 'fontSize') {
+          const rise = parseFloat(b) - parseFloat(a)
+          if (!i || rows.length < 3 || !a.endsWith('px') || !b.endsWith('px') || !(rise > 0 && rise <= 2))
+            return []
+        }
         // Different colors across unselected options describe content, not
         // a shared active treatment. Never transfer illustration or swatch paint.
         if (a === b || rows.some((r) => !r.selected && read(r.nodes[i]) !== a)) return []
         return [{ i, prop, a, b }]
       })
     })
-    if (!changes.length) continue
+    const frame = optionFrame(group, remember)
+    if (frame) {
+      frames.push(frame.render)
+      for (const box of frame.boxes) labels.add(box)
+    }
+    if (!changes.length && !frame) continue
     for (const { el, nodes, selected } of rows) {
       for (const node of nodes) {
         if (
@@ -250,7 +265,7 @@ function optionStyles(
       })
     }
   }
-  return { treatments, labels }
+  return { treatments, labels, frames }
 }
 
 export function bindPage(
@@ -332,7 +347,11 @@ export function bindPage(
         if (options.labels.has(el)) continue
         // A text-only status is an ink change. A container or illustration
         // keeps its lettering and changes the underlying surface instead.
-        if (el.querySelector(':scope > svg[role="img"]')) {
+        if (
+          el.querySelector(':scope > svg[role="img"]') ||
+          el.matches('i[data-icon]') ||
+          (!el.textContent?.trim() && el.querySelector(':scope > i[data-icon]:only-child'))
+        ) {
           // An illustration's currentColor belongs to its painted object,
           // not to the rectangular background of the component.
           el.style.color = c
@@ -374,6 +393,7 @@ export function bindPage(
         el.style.scale = Math.min(1.6, Math.max(0.35, scale)) + ' 1'
       }
     }
+    for (const render of options.frames) render()
     fitDetails(body)
     if (checkInk) refineContrast(body)
   }
