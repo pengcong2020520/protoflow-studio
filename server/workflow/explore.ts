@@ -7,7 +7,13 @@ import { directionCollision, labelKey, repeatedLayout, occupiedAreas, occupiedGu
 import { avoidanceSheet, avoidGuide, reviewScreens } from './review'
 import { reviewCraft } from './craft'
 import { conflicts, previousConflicts, withLocalReview } from './local-review'
-import { conflictSource, redrawFailure, reviewInputs, verifiedNeighbours } from './redraw-review'
+import {
+  avoidanceFeedback,
+  conflictSource,
+  redrawFailure,
+  reviewInputs,
+  verifiedNeighbours,
+} from './redraw-review'
 import { anchors } from '../graph/anchors'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -788,26 +794,14 @@ export function redrawCard(
           visual: lockedVisual,
           requiredPages: required.length ? required : undefined,
         }
-        const siblingVisuals = others.map((c) => round.visuals?.[c.variantKey]).filter(Boolean) as Visual[]
-        const siblingDirections = others
-          .map((c) => round.directions?.[c.variantKey])
-          .filter(Boolean)
-          .map((d) => ({ layout: d!.layout, style: d!.style, brief: d!.brief }))
-        const priorDirections = compareMode
-          ? [
-              ...history.flatMap((r) =>
-                Object.values(r.directions ?? {}).map(({ layout, style, brief }) => ({
-                  layout,
-                  style,
-                  brief,
-                })),
-              ),
-              ...siblingDirections,
-            ]
-          : []
-        const priorVisuals = compareMode
-          ? [...history.flatMap((r) => Object.values(r.visuals ?? {})), ...siblingVisuals]
-          : []
+        // The original is a negative example in free exploration. Keep it
+        // last, as on the avoidance sheet, even when replacing an early round.
+        const compareRounds = compareMode ? [...history, { ...round, cards: [...others, oldCard] }] : []
+        const occupied = occupiedAreas(compareRounds)
+        const priorDirections = compareRounds.flatMap((r) =>
+          Object.values(r.directions ?? {}).map(({ layout, style, brief }) => ({ layout, style, brief })),
+        )
+        const priorVisuals = compareRounds.flatMap((r) => Object.values(r.visuals ?? {}))
         const discarded: unknown[] = [
           {
             variantKey: key,
@@ -818,11 +812,7 @@ export function redrawCard(
             direction: round.directions?.[key],
           },
         ]
-        const feedback =
-          round.reviews
-            ?.at(-1)
-            ?.checks.filter((c) => (c.similarStyle || c.similarLayout) && c.pair.split('/').includes(key)) ??
-          []
+        let feedback: VisualReview['checks'] | undefined
         let issue = ''
         step('正在单独重新设计方案 ' + key)
         for (let attempt = 0; attempt < 2; attempt++) {
@@ -834,25 +824,23 @@ export function redrawCard(
             const result = await call(
               agent,
               'visual-replacement',
-              redesignTask(key, issue) + (prompt ? '。用户补充要求：' + prompt : '') + drawReqTask + refTask,
+              redesignTask(key, issue, 'request') +
+                (prompt ? '。用户补充要求：' + prompt : '') +
+                drawReqTask +
+                refTask +
+                (avoid ? '附图最后一张是本次要替换的原稿。' : '') +
+                (avoid && feedback ? 'feedback 中的 avoidLabel 指向附图中上次重画仍然撞稿的画面。' : '') +
+                (occupied.length ? occupiedGuide : ''),
               {
                 ...data,
                 compare: true,
                 excludedVisuals: priorVisuals,
                 excludedDirections: priorDirections,
+                occupied,
                 path: path.map(({ htmlFragment, ...summary }) => summary),
                 current: others.map(({ htmlFragment, ...summary }) => summary),
                 discarded,
-                feedback: feedback.length
-                  ? feedback
-                  : [
-                      {
-                        pair: key + '/OLD',
-                        similarLayout: true,
-                        similarStyle: true,
-                        evidence: '用户主动请求更换该版',
-                      },
-                    ],
+                feedback,
                 key,
               },
               chatImages,
@@ -896,20 +884,9 @@ export function redrawCard(
             autoPolish: true,
           })
           signal.throwIfAborted()
-          const compareRounds: Round[] = [
-            ...history,
-            {
-              ...round,
-              cards: others,
-              geometry: Object.fromEntries(
-                others
-                  .map((c) => [c.variantKey, round.geometry?.[c.variantKey]])
-                  .filter(([, g]) => Boolean(g)),
-              ),
-            },
-          ]
           const dupRecipe =
-            excluded.includes(signature(card.recipe)) && signature(card.recipe) !== signature(oldCard.recipe)
+            excluded.includes(signature(card.recipe)) &&
+            (compareMode || signature(card.recipe) !== signature(oldCard.recipe))
           const repeated = compareMode && repeatedLayout(compareRounds, card.htmlFragment, geometry)
           const visualConflict =
             compareMode &&
@@ -941,6 +918,14 @@ export function redrawCard(
           }
           if (issue) {
             check(attempt === 0, '方案 ' + key + ' 重画仍不符合要求。' + issue)
+            if (compareMode)
+              discarded.push({
+                title: card.title,
+                recipe: card.recipe,
+                visual: nextVisual,
+                direction: nextDirection,
+                issue,
+              })
             step('正在进一步优化方案 ' + key + ' 的排版与配色…')
             continue
           }
@@ -1005,6 +990,16 @@ export function redrawCard(
                 if (p.job) p.job.redrawConflict = conflictSource(hit, history)
                 throw new PublicFailure('CHECK', redrawFailure(hit, key, verified.replacement?.pair))
               }
+              // The same job is retrying just one slot. Keep confirmations
+              // for pairs that exclude it, even on a legacy first review.
+              for (const check of verified.checks) {
+                if (check.pair.split('/').includes(key) || prior.reused[check.pair]) continue
+                prior.checks.push(check)
+                prior.reused[check.pair] = check.pair
+              }
+              feedback = avoid
+                ? avoidanceFeedback(hits, key, earlier.length, others, verified.replacement?.pair)
+                : hits
               discarded.push({
                 title: card.title,
                 recipe: card.recipe,

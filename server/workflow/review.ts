@@ -14,6 +14,7 @@ import { launchRenderer, loadOfflineDocument } from '../harness/renderer'
 import type { Call } from './engine'
 
 const keys = ['A', 'B', 'C'] as const
+export const avoidanceLimit = 9
 
 // Feed the actual silhouettes back to the next designer, never the blind
 // reviewer. The input is limited to this step inside a single project.
@@ -22,7 +23,7 @@ export function avoidanceSheet() {
   let serial = 0
   return {
     async draw(cards: Variant[], browser?: Browser) {
-      const subset = cards.slice(-9)
+      const subset = cards.slice(-avoidanceLimit)
       if (!subset.length) return []
       folder ??= mkdtempSync(join(tmpdir(), 'protoflow-avoid-'))
       const file = join(folder, String(++serial) + '.png')

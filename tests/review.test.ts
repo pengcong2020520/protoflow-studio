@@ -360,17 +360,67 @@ test('待审、失败、相似或缺少组合的记录均不能选用，也不�
   assert.equal(passedReview(proof), false)
 })
 
+test('主动重画把目标原稿加入视觉与实测布局排除清单，原配方换标题也不能直接送审', async (t) => {
+  const { redrawCard } = await import('../server/workflow/explore')
+  const { occupiedAreas } = await import('../server/workflow/directions')
+  const p = create('redraw-guide', '单卡更换')
+  assert.equal(await generate(p), 'waiting')
+  const r = structuredClone(p.rounds[0])
+  const [a, b, c] = r.cards
+  const expected = occupiedAreas([{ ...r, cards: [a, c, b] }])
+  assert.equal(expected.length, 3)
+  let draws = 0
+  let reviewed = 0
+  t.mock.method(mock, 'run', async (req: Request) => {
+    const response = await original(req)
+    if (req.schema === 'visual-replacement') {
+      const data = JSON.parse(req.prompt.split('素材 JSON\n')[1])
+      assert.deepEqual(data.occupied, expected)
+      assert.ok(data.excludedVisuals.some((v: { name: string }) => v.name === r.visuals!.B!.name))
+      assert.ok(data.excludedDirections.some((d: { brief: string }) => d.brief === r.directions!.B!.brief))
+      assert.match(req.prompt, /附图最后一张是本次要替换的原稿/)
+      assert.equal(req.images.length, 1)
+      assert.equal(data.feedback, undefined)
+      assert.equal(data.discarded.length, ++draws)
+      const value = response as Output<'visual-replacement'>
+      value.variant.recipe = b.recipe
+    }
+    if (req.schema === 'visual-review') reviewed++
+    return response
+  })
+  redrawCard(p, { roundId: r.id, variantKey: 'B' })
+  while (busy(p)) await wait(5)
+  assert.equal(p.job?.status, 'error')
+  assert.match(p.job!.steps.at(-1)!, /配方与已有方案重复/)
+  assert.equal(draws, 2)
+  assert.equal(reviewed, 0)
+  assert.deepEqual(p.rounds[0], r)
+})
+
 test('重画未通过看图复核，原卡、视图、历史与审查结论保持不变', async (t) => {
   const { redrawCard } = await import('../server/workflow/explore')
   const p = create('atomic-review', '更换卡片')
   assert.equal(await generate(p), 'waiting')
+  delete p.rounds[0].reviewInputs
   const before = structuredClone(p.rounds[0])
   let reviews = 0
+  let redrawn = 0
+  const pairs: string[][] = []
   t.mock.method(mock, 'run', async (req: Request) => {
     const response = await original(req)
+    if (req.schema === 'visual-replacement') {
+      const data = JSON.parse(req.prompt.split('素材 JSON\n')[1])
+      if (redrawn++) {
+        assert.equal(data.feedback.length, 1)
+        assert.equal(data.feedback[0].pair, 'A/B')
+        assert.equal(data.feedback[0].avoidLabel, 'D1')
+        assert.equal(data.feedback[0].similarLayout, true)
+      } else assert.equal(data.feedback, undefined)
+    }
     if (req.schema === 'visual-review') {
       reviews++
       const value = response as Output<'visual-review'>
+      pairs.push(value.checks.map((c) => c.pair))
       value.checks.find((c) => c.pair === 'A/B')!.similarLayout = true
     }
     return response
@@ -378,7 +428,12 @@ test('重画未通过看图复核，原卡、视图、历史与审查结论保�
   redrawCard(p, { roundId: before.id, variantKey: 'B' })
   while (busy(p)) await wait(5)
   assert.equal(p.job?.status, 'error')
-  assert.ok(reviews >= 1)
+  assert.equal(reviews, 2)
+  assert.equal(redrawn, 2)
+  assert.deepEqual(pairs, [
+    ['A/B', 'A/C', 'B/C', 'B/H1'],
+    ['A/B', 'B/C', 'B/H1'],
+  ])
   assert.deepEqual(p.rounds[0], before)
 })
 test('重启将待审与伪完成的旧轮次标为失败，保留原预览供恢复', async () => {

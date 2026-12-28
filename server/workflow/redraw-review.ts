@@ -3,10 +3,32 @@ import type { Variant } from '../../shared/contracts'
 import { acceptedRound, type Round, type VisualReview } from '../../shared/project'
 import { frameDoc } from '../../shared/render'
 import { clean } from '../graph/sanitize'
+import { avoidanceLimit } from './review'
 
 type Key = Variant['variantKey']
 type Pair = VisualReview['checks'][number]
 type Inputs = NonNullable<Round['reviewInputs']>
+
+// The judge sees A/B/C/H, while the designer sees D1…D9 in drawing
+// order. A hidden older page or an anonymous workspace hit has no D label.
+export function avoidanceFeedback(
+  hits: Pair[],
+  key: Key,
+  earlier: number,
+  others: Variant[],
+  retired?: string,
+) {
+  const labels = [
+    ...Array.from({ length: earlier }, (_, index) => 'H' + (index + 1)),
+    ...others.map((card) => card.variantKey),
+    'OLD',
+  ].slice(-avoidanceLimit)
+  return hits.map((hit) => {
+    const other = hit.pair === retired ? 'OLD' : hit.pair.split('/').find((label) => label !== key)
+    const index = other ? labels.indexOf(other) : -1
+    return index < 0 ? hit : { ...hit, avoidLabel: 'D' + (index + 1) }
+  })
+}
 
 // A/H1 on one sheet can describe H5/C on a later sheet. Tie a result to
 // the two rendered documents and their slots, never to a sheet index alone.

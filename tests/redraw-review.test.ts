@@ -4,6 +4,7 @@ import { examples } from '../shared/example'
 import { acceptedRound, passedReview, redrawProblem, type Round } from '../shared/project'
 import { conflicts } from '../server/workflow/local-review'
 import {
+  avoidanceFeedback,
   conflictSource,
   redrawFailure,
   reviewInputs,
@@ -38,6 +39,17 @@ function accepted(id: string, history: Round[] = []): Round {
   assert.ok(acceptedRound(r))
   return r
 }
+
+test('重画退回原因定位到实际避让图，旧图、历史图与同组稿使用正确的编号', () => {
+  const others = examples.filter((c) => c.variantKey !== 'B')
+  const hits = ['A/B', 'B/C', 'B/H1', 'B/H4', 'B/H9', 'B/H10', 'B/OLD', 'B/LOCAL'].map(passed)
+  const result = avoidanceFeedback(hits, 'B', 9, others, 'B/H10')
+  assert.deepEqual(
+    result.map((c) => ('avoidLabel' in c ? c.avoidLabel : null)),
+    ['D7', 'D8', null, 'D1', 'D6', 'D9', 'D9', null],
+  )
+  assert.ok(hits.every((c) => !('avoidLabel' in c)))
+})
 
 test('在已有九稿的第一轮重画 B，沿用原图中另外 13 对证据并核对正反编号', () => {
   const first = accepted('first')
