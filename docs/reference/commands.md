@@ -37,7 +37,7 @@ Mac 测试传入应用内的 `Contents/MacOS/ProtoFlow Studio`，Windows 传入�
 | `npm run setup:renderer` | 下载锁文件对应的 Playwright 无头截图组件。桌面打包时会自动准备本平台需要的版本 |
 | `npm test` | 运行测试。未安装专用组件时部分截图测试会跳过，提交前请检查跳过数为零 |
 | `node scripts/desktop-smoke.mjs` | 构建后用独立桌面配置执行一次真实 agy 连接验证 |
-| `npm run test:desktop` | 本机 agy 生成风格，检查三个窄窗口尺寸的操作区域，再生成首屏与详情、补齐分支并生成全景。在播放器中收藏路线、返回、取消收藏，再次返回核对首页状态 |
+| `npm run test:desktop` | 本机 agy 生成风格，检查三个窄窗口尺寸的操作区域，再生成首屏与详情、补齐分支并生成全景。在播放器中收藏、返回、取消收藏并核对首页。最后编辑单页，逐次核对按钮和快捷键操作后的磁盘草稿与撤销历史 |
 | `node scripts/desktop-regression.mjs "<可执行文件路径>"` | 对已安装的应用执行同样的 agy 实测。使用与安装包同版本的源码 |
 | `npm run test:desktop:contracts` | CI 在临时工作区用固定响应验证接口、故障处理、离线示例、会话隔离和恢复。此项不提供模型生成质量证明 |
 | `npm run schemas` | 修改 `shared/contracts.ts` 后重新生成 `schemas/*.schema.json` |

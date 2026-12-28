@@ -188,4 +188,46 @@ await withAgy('regression', async ({ page, act, click, note, shot, check }) => {
   await stateOfHome('未收藏', '15-synced')
   await page.click('.player-close')
   note('panorama', { pages: nodes.length, verified: interaction.verified, repairs: interaction.repairs })
+
+  // Exercise both input routes while the editor is still open. Saving the
+  // project or closing the window would mask a missed autosave notification.
+  await page.locator('.paper .node').first().click()
+  const edit = page.locator('dialog[open].page-editor')
+  await edit.locator('#layers .layer[title^="文本"]').first().click()
+  const title = edit.locator('#props textarea').first()
+  const original = await title.inputValue()
+  const replacement = original === '徒步手账' ? '徒步笔记' : '徒步手账'
+  const surface = edit.locator('.editor-hit')
+  const checkpoint = async (step, changed) => {
+    assert.equal(await title.inputValue(), changed ? replacement : original)
+    assert.equal(await act('edit-undo').isEnabled(), changed)
+    assert.equal(await act('edit-redo').isEnabled(), !changed)
+    await page.waitForFunction(
+      ({ changed, replacement }) => {
+        const saved = window.studioWorkspace.load().data.entries.map((s) => JSON.parse(s))
+        const draft = saved.find((s) => s.project.live)?.state.editorDraft
+        if (!draft || draft.undo.length !== Number(changed) || draft.redo.length !== Number(!changed))
+          return false
+        const layer = draft.layers.find((v) => v.idx === draft.idx)
+        return changed ? layer?.text[0] === replacement : !layer
+      },
+      { changed, replacement },
+      { polling: 250, timeout: 12000 },
+    )
+    note('draft-on-disk', { step, changed, undo: Number(changed), redo: Number(!changed) })
+  }
+  await title.fill(replacement)
+  await checkpoint('edit', true)
+  await click('edit-undo')
+  await checkpoint('undo', false)
+  await click('edit-redo')
+  await checkpoint('redo', true)
+  await shot('16-redone')
+  await surface.press('ControlOrMeta+z')
+  await checkpoint('shortcut-undo', false)
+  await surface.press('ControlOrMeta+Shift+z')
+  await checkpoint('shortcut-redo', true)
+  await shot('17-redone-shortcut')
+  await page.keyboard.press('Escape')
+  await edit.waitFor({ state: 'hidden' })
 })
