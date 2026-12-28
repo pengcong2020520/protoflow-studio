@@ -22,6 +22,17 @@ function optionalText(v: unknown, max = inputLimits.request) {
   return v.trim()
 }
 
+function peerIds(value: unknown) {
+  if (value === undefined) return
+  check(
+    Array.isArray(value) &&
+      value.length <= 3 &&
+      value.every((id) => typeof id === 'string' && /^[0-9a-f-]{36}$/.test(id)),
+    '本机对照项目编号无效',
+  )
+  return value as string[]
+}
+
 projects.get('/', (_, res) => {
   res.json(list())
 })
@@ -42,6 +53,7 @@ projects.post('/:id/explore/generate', async (req, res) => {
   if (req.body.prefetch === true) check(!req.body.referenceImages?.length, '后台预备不接受附图')
   res.json(
     explore(get(req.params.id), {
+      peerIds: peerIds(req.body.peerIds),
       parent: req.body.parentNodeId,
       prompt: req.body.prompt,
       rules: readRuleFlags(req.body.rules),
@@ -62,6 +74,7 @@ projects.post('/:id/explore/redraw', async (req, res) => {
   check(['A', 'B', 'C'].includes(variantKey), '方案编号无效')
   res.json(
     redrawCard(get(req.params.id), {
+      peerIds: peerIds(req.body.peerIds),
       roundId,
       variantKey,
       prompt: typeof req.body.prompt === 'string' ? req.body.prompt : '',

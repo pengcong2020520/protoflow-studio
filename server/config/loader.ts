@@ -3,7 +3,7 @@ import { readFileSync, readdirSync, writeFileSync, mkdirSync, renameSync, exists
 import { resolve, dirname } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import { Ajv } from 'ajv'
-import { compileDesignSkill, designSkill } from './design'
+import { compileDesignSkill, compileUiGuidance, designSkill, uiGuidance } from './design'
 import { schemas, type Schema, type Output, type AgentInfo } from '../../shared/contracts'
 export const dataRoot = resolve(process.env.PROTOFLOW_DATA || '.')
 export const local = resolve(dataRoot, '.local')
@@ -39,6 +39,8 @@ const safe = (id: string) => {
   return id
 }
 function load() {
+  const extra = readFileSync('skills/' + designSkill + '/' + uiGuidance + '.md', 'utf8')
+  const enhance = compileUiGuidance(extra)
   return readdirSync('agents', { withFileTypes: true })
     .filter((d) => d.isDirectory())
     .map((d) => {
@@ -51,12 +53,18 @@ function load() {
       const parts = def.skills.map((k, i) =>
         k === designSkill ? compileDesignSkill(texts[i]) : () => texts[i],
       )
+      const skillHashes = Object.fromEntries(def.skills.map((k, i) => [k, hash(texts[i])]))
+      if (def.skills.includes(designSkill)) {
+        parts.push(enhance)
+        texts.push(extra)
+        skillHashes[uiGuidance] = hash(extra)
+      }
       const prompt = (schema: Schema) =>
         [role, ...parts.map((part) => part(schema))].filter(Boolean).join('\n')
       const info: AgentInfo = {
         ...def,
         hash: hash(src + [role, ...texts].join('\n')),
-        skillHashes: Object.fromEntries(def.skills.map((k, i) => [k, hash(texts[i])])),
+        skillHashes,
       }
       return { info, prompt }
     })

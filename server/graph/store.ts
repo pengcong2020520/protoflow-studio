@@ -73,6 +73,17 @@ export const list = () =>
   Array.from(projects.values(), ({ id, name, createdAt }) => ({ id, name, createdAt })).sort((a, b) =>
     b.createdAt.localeCompare(a.createdAt),
   )
+
+// Only the Studio knows which local projects are active (not in the trash).
+// Do not enumerate other folders, including projects no longer in its index.
+export function visualPeers(owner: Project, ids?: string[]) {
+  if (owner.brand || !ids?.length) return []
+  return [...new Set(ids)].slice(0, 3).flatMap((id) => {
+    const p = projects.get(id)
+    if (!p || p.id === owner.id || p.brand || unavailableProjects.has(id)) return []
+    return p.rounds.filter((r) => r.visualMode === 'compare' && acceptedRound(r)).slice(-3)
+  })
+}
 export function get(id: string) {
   check(!unavailableProjects.has(id), '项目记录无法读取，已隔离。请退出后检查本机备份。')
   const p = projects.get(id)

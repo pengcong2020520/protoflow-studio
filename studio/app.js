@@ -722,7 +722,7 @@ function discussion() {
    .join('')}</div></div>
  <div class="compose-mini">
  ${btn('rules', i('ShieldCheck', 16) + '项目规则<span class="rule-count">' + s.rules.filter(Boolean).length + '</span><span class="grow"></span>' + i('Settings2', 15), 'soft rules')}
- <div class="small-prompt" data-drop><textarea id="note" aria-label="补充需求" placeholder="告诉 AI 怎么改「${esc(t.name)}」（布局、控件、交互），发送即重画本页…" maxlength="${inputLimits.note}">${esc(s.draft)}</textarea><div class="file-preview"></div><div class="promptbar">${tool('attach', 'Paperclip', '添加参考图')}<span class="send-hint">Enter 发送并重画</span><span class="grow"></span>${tool('send', 'ArrowUp', '发送并按此要求重画「' + esc(t.name) + '」', 'send', 18, s.draft.trim() || s.img ? '' : 'disabled')}</div></div>
+ <div class="small-prompt" data-drop><textarea id="note" aria-label="补充需求" placeholder="描述要调整的布局、控件或交互" maxlength="${inputLimits.note}">${esc(s.draft)}</textarea><div class="file-preview"></div><div class="promptbar">${tool('attach', 'Paperclip', '添加参考图')}<span class="send-hint">Enter 发送并重画</span><span class="grow"></span>${tool('send', 'ArrowUp', '发送并按此要求重画「' + esc(t.name) + '」', 'send', 18, s.draft.trim() || s.img ? '' : 'disabled')}</div></div>
  </div></div>`
 }
 function dots(v) {
@@ -847,6 +847,20 @@ function refreshStreamDom() {
   }
   refreshPrefetchControls()
 }
+function reviewLink(reviews, blocked) {
+  if (!reviews?.length) return ''
+  const latest = reviews.at(-1)
+  const changes = reviews.slice(0, -1).flatMap((r) => r.redraw)
+  const updated = [...new Set(changes)].join('、')
+  const status = blocked ? '比对未通过' : latest.checks.length + ' 对通过'
+  const note = updated ? '已重画 ' + updated : ''
+  return btn(
+    'review',
+    i('ScanEye', 15) + status + (note ? '<span>· ' + esc(note) + '</span>' : ''),
+    'review-link' + (blocked ? ' unresolved' : ''),
+    'title="' + esc([status, note, '查看画面比对记录'].filter(Boolean).join('，')) + '"',
+  )
+}
 function study() {
   page = 'study'
   if (desktop) state().lastView = page
@@ -888,7 +902,7 @@ function study() {
     topbar() +
     `<section class="workspace">${discussion()}<div class="side-mask" data-act="collapse"></div><div class="stage">
  <div class="study-heading unified"><div class="titles">${tool('collapse', 'PanelLeftOpen', '展开设计对话', 'reveal-side')}${stageNav()}
- ${reviews?.length ? btn('review', i('ScanEye', 15) + '已比对 ' + reviews.at(-1).checks.length + ' 对' + (reviews.at(-1).redraw.length ? ' · 有相似' : ''), 'review-link') : ''}</div>
+ ${streaming ? '' : reviewLink(reviews, blocked)}</div>
  <div class="actions">${btn('gallery', i('GalleryHorizontalEnd', 16) + '全部 ' + total + ' 版', 'soft all')}<span class="sep"></span>${nextBtnHtml(t)}${delegateBtn}</div></div>
  ${streamBarHtml(t)}
  ${stepErr && !streaming && roundItems().length ? `<div class="stream-bar problem" role="alert">${esc(stepErr)}<span class="grow"></span>${btn('more', '重新生成', 'soft')}</div>` : ''}
@@ -1975,11 +1989,11 @@ const engineIcons = {
   'pi-cli': 'Command',
 }
 function designStatus(design) {
-  return design
-    ? `<div class="design-skill" title="${esc(design.name)} · ${esc(design.hash.slice(0, 8))}">
-      ${i('PenTool', 17)}<span><b>原型设计规范</b><small>${esc(design.name)}</small></span>
+  if (!design) return ''
+  const rules = [design, design.supplement].filter(Boolean)
+  return `<div class="design-skill" title="${rules.map((r) => esc(r.name) + ' · ' + esc(r.hash.slice(0, 8))).join('&#10;')}">
+      ${i('PenTool', 17)}<span><b>原型设计规范</b><small>${rules.map((r) => esc(r.name)).join(' + ')}</small></span>
       <span class="connected">${i('CircleCheck', 15)}已加载</span></div>`
-    : ''
 }
 function requireEngineFor(label, runFn) {
   if (!network || activeEngine) return true
@@ -2553,6 +2567,23 @@ function buildExplorePayload(t, prefetch = false, noteId = '') {
     referenceImages,
   }
 }
+// Only active local projects take part. The loopback service resolves IDs.
+function visualPeers(owner) {
+  if (!owner.live) return
+  return projects
+    .filter(
+      (p) =>
+        p.live &&
+        p.source &&
+        p.source !== owner.source &&
+        !p.trash &&
+        !p.brand &&
+        collection[p.id]?.variants.length,
+    )
+    .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
+    .slice(0, 3)
+    .map((p) => p.source)
+}
 async function ensureProjectId(project, plan) {
   if (project.source) return project.source
   const work = workFor(project)
@@ -2737,6 +2768,7 @@ async function generate(t, token = ++task, opts = {}) {
   }
   try {
     const start = await api('projects/' + remoteId + '/explore/generate', {
+      peerIds: style && !plan.brand ? visualPeers(owner) : undefined,
       parentNodeId: parentRef || '',
       requireBranches: t.id === 'first',
       requiredPages: style ? undefined : requiredPages,
@@ -2913,6 +2945,7 @@ async function startRedraw(index, confirmed = false) {
   refreshStreamDom()
   try {
     const start = await api('projects/' + remoteId + '/explore/redraw', {
+      peerIds: style && !plan.brand ? visualPeers(owner) : undefined,
       roundId,
       variantKey,
       prompt: userRequest,
@@ -3160,6 +3193,19 @@ function detail(n, kind = 'screen') {
   const vs = bundle().variants,
     d = vs[n]
   if (!d) return
+  // show() replaces the dialog body. Keep the same logical control alive
+  // for keyboard users, including after advancing to the end of the pager.
+  const previousFocus = modal.open && modal.querySelector(':focus')
+  let focus = ''
+  if (previousFocus) {
+    if (previousFocus.closest('.pager')) {
+      const next = previousFocus.matches('[data-act="advance"]')
+      focus = next && n < vs.length - 1 ? '.pager [data-act="advance"]' : '.pager button:enabled'
+    } else if (previousFocus.closest('.choosebar') && canSelect(stepNow(), n) && !workFor().redraw)
+      focus = '.choosebar button'
+    else if (previousFocus.closest('.modal-head')) focus = '.modal-head .close'
+    else focus = '.detailtabs .on'
+  }
   viewing = n
   mode = kind
   const spec = [
@@ -3178,24 +3224,46 @@ function detail(n, kind = 'screen') {
   show(
     modalTitle(caption(d), '第 ' + (1 + Math.floor(n / 3)) + ' 轮　·　方案 ' + d.key) +
       `<div class="inspect"><div class="phone-full">${picture(d.id, caption(d) + ' 首屏')}</div>
- <div class="inspect-side"><div class="detailtabs">${btn('enlarge:' + n, '设计思路', kind === 'screen' ? 'on' : '')}${btn('palette:' + n, '视觉规范', kind !== 'screen' ? 'on' : '')}</div><div class="why">${kind === 'screen' ? notes : palette}</div>
+ <div class="inspect-side"><div class="detailtabs">${btn('enlarge:' + n, '设计思路', kind === 'screen' ? 'on' : '', 'aria-pressed="' + (kind === 'screen') + '"')}${btn('palette:' + n, '视觉规范', kind !== 'screen' ? 'on' : '', 'aria-pressed="' + (kind !== 'screen') + '"')}</div><div class="why">${kind === 'screen' ? notes : palette}</div>
  <div class="choosebar">${btn('pick:' + n, actionLabel(stepNow()), 'primary', canSelect(stepNow(), n) && !workFor().redraw ? '' : 'disabled')}</div>
  <div class="pager">${tool('prev', 'ChevronLeft', '上一版', '', 18, n > 0 ? '' : 'disabled')}<span>${n + 1} / ${vs.length}</span>${tool('advance', 'ChevronRight', '下一版', '', 18, n < vs.length - 1 ? '' : 'disabled')}</div></div></div>`,
     'large-modal detail',
+    focus,
   )
 }
 function reviews() {
   const list = bundle().reviews[stepNow().round]
-  const count = list.reduce((s, r) => s + r.redraw.length, 0)
+  const count = list.slice(0, -1).reduce((s, r) => s + r.redraw.length, 0)
+  const history = list.some((r) => r.checks.some((c) => c.pair.includes('/H')))
+  const intro = [
+    count ? '本轮自动重画 ' + count + ' 次。' : '',
+    'A、B、C 是本轮方案。',
+    history ? 'H 代表本项目的历史方案。' : '',
+  ].join('')
   const body = list
     .map((r, j) => {
-      const hits = r.checks.filter((c) => c.similarLayout || c.similarStyle)
-      return `<section class="audit"><div class="audit-head"><b>${j ? '复查 ' + j : '首次比对'}</b><span>${hits.length ? '重画 ' + r.redraw.join('、') : r.checks.length + ' 对通过'}</span></div>${(hits.length ? hits : r.checks).map((c) => `<div class="record"><span>${esc(c.pair).replace('/', ' 与 ')}</span><p>${esc(c.evidence).replaceAll('；', '，').replaceAll('：', '，')}</p></div>`).join('')}</section>`
+      const hits = [
+        ...(r.local?.hits || []).map((c) => ({ ...c, local: true })),
+        ...r.checks.filter((c) => c.similarLayout || c.similarStyle),
+      ]
+      const workspace = r.local?.workspaceScreens
+      const summary = hits.length
+        ? (j < list.length - 1 ? '已重画 ' : '未通过 · ') + r.redraw.map(esc).join('、')
+        : r.checks.length + ' 对通过'
+      const rows = (hits.length ? hits : r.checks).map((c) => {
+        const reason = [c.similarLayout && '构图', c.similarStyle && '风格'].filter(Boolean).join('和')
+        const label = reason ? (c.local ? '本机' : '看图') + ' · ' + reason + '相似　' : ''
+        return `<div class="record"><span>${esc(c.pair).replace('/', ' 与 ')}</span><p>${label}${esc(c.evidence).replaceAll('；', '，').replaceAll('：', '，')}</p></div>`
+      })
+      return `<section class="audit"><div class="audit-head${hits.length ? ' unresolved' : ''}"><b>${j ? '复查 ' + j : '首次比对'}</b><span>${summary}</span></div>${workspace ? '<p class="muted">另在本机与其他项目的 ' + esc(workspace) + ' 版对照。W 代表本机样张，未发送给模型。</p>' : ''}${rows.join('')}</section>`
     })
     .join('')
   show(
-    modalTitle('画面比对记录', '本轮共重画 ' + count + ' 次。A、B、C 是本轮方案，H 代表历史方案。') + body,
-    'report',
+    modalTitle('画面比对记录', intro) +
+      '<div class="audit-log" role="region" aria-label="逐对比对详情" tabindex="0">' +
+      body +
+      '</div>',
+    'report visual-report',
   )
 }
 
@@ -3868,7 +3936,7 @@ root.oninput = (e) => {
 document.addEventListener('keydown', (e) => {
   if (e.isComposing) return
   if (modal.open) {
-    if (modal.classList.contains('detail') && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
+    if (modal.querySelector('.detailtabs') && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
       e.preventDefault()
       detail(viewing + (e.key === 'ArrowRight' ? 1 : -1), mode)
     }

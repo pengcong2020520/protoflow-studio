@@ -154,15 +154,18 @@ test('单张首屏有可见容器但截图为空白时，不把整张拼图送�
 })
 
 test('第四轮分图覆盖完整历史，不重复对照本轮方案', async () => {
+  const batches: number[] = []
   const review = await reviewScreens(
     examples,
     [...examples, ...examples, ...examples],
     (id, key, task, data, images) => {
       assert.ok(Array.isArray(images))
+      batches.push((data as { pairs: string[] }).pairs.length)
       return run(id, key, task, data, images)
     },
   )
   assert.equal(review.checks.length, 30)
+  assert.deepEqual(batches, [12, 9, 9])
   assert.equal(new Set(review.checks.map((r) => r.pair)).size, 30)
   assert.ok(review.checks.some((c) => c.pair === 'C/H9'))
 })
@@ -183,13 +186,79 @@ test('已指定统一视觉时不做风格去重，在线方案不能交给离�
   )
 })
 
+test('工作区拦住跨项目复用，重画只接收匿名原因，其他项目不进模型或新存档', async (t) => {
+  const { visualPeers } = await import('../server/graph/store')
+  const old = create('对照项目私有名', '对照项目描述')
+  assert.equal(await generate(old), 'waiting')
+  const prior = old.rounds[0]
+  prior.cards[0].htmlFragment = prior.cards[0].htmlFragment.replace('>', '>用户不共享的内容')
+  prior.visuals!.A!.name = '私有的艺术方向'
+  prior.directions!.A!.brief = '私有的构思来源'
+  old.rounds.push(
+    { ...prior, complete: false },
+    { ...prior, visualMode: 'shared' },
+    { ...prior, visualMode: 'sample' },
+  )
+  const before = structuredClone(old)
+  const fresh = create('新建任务', '一份不同需求')
+  const peerIds = [old.id, old.id, fresh.id]
+  assert.deepEqual(visualPeers(fresh, peerIds), [prior])
+  assert.deepEqual(visualPeers(fresh), [])
+  assert.deepEqual(visualPeers({ ...fresh, brand: true }, peerIds), [])
+  const privateText = [
+    old.id,
+    old.name,
+    old.messages[0].text,
+    '用户不共享的内容',
+    '私有的艺术方向',
+    '私有的构思来源',
+  ]
+  const replacements: string[] = []
+  t.mock.method(mock, 'run', async (req: Request) => {
+    for (const word of privateText) assert.ok(!req.prompt.includes(word) && !req.instructions.includes(word))
+    if (req.schema === 'visual-review') {
+      assert.equal(req.images.length, 1)
+      assert.equal(readFileSync(req.images[0]).readUInt32BE(20), 80 + 706 + 58)
+      assert.equal(JSON.parse(req.prompt.split('素材 JSON\n')[1]).pairs.length, 3)
+    }
+    if (req.schema === 'visual-replacement') {
+      const data = JSON.parse(req.prompt.split('素材 JSON\n')[1])
+      assert.ok(data.feedback.some((f: { pair: string }) => f.pair === data.key + '/LOCAL'))
+      assert.doesNotMatch(req.prompt, /\/W\d|peerIds|workspaceScreens/)
+      assert.equal(req.images.length, 0)
+      replacements.push(data.key)
+    }
+    return original(req)
+  })
+  assert.equal(await generate(fresh, { peerIds }), 'waiting', fresh.job?.steps.at(-1))
+  assert.deepEqual(replacements.sort(), ['A', 'B', 'C'])
+  const log = fresh.rounds[0].reviews!
+  assert.ok(log[0].checks.every((c) => !c.similarStyle && !c.similarLayout))
+  assert.ok(log[0].local!.hits.length >= 3)
+  assert.deepEqual(log.at(-1)?.local, { workspaceScreens: 3, hits: [] })
+  assert.deepEqual(old, before)
+  for (const word of privateText) assert.ok(!JSON.stringify(fresh).includes(word))
+})
+
 test('复查反复发现同一位置相似时停止，不用失败轮次污染下一次生成', async (t) => {
   const p = create('review-limit', '阅读')
   let redraws = 0
   t.mock.method(mock, 'run', async (req: Request) => {
     const response = await original(req)
-    if (req.schema === 'visual-replacement') redraws++
-    if (req.schema === 'visual-review') (response as Output<'visual-review'>).checks[0].similarStyle = true
+    if (req.schema === 'visual-replacement') {
+      const data = JSON.parse(req.prompt.split('素材 JSON\n')[1])
+      assert.equal(data.feedback[0].evidence, '冲突原因 ' + redraws)
+      assert.deepEqual(
+        data.avoid ?? [],
+        Array.from({ length: redraws }, (_, i) => '冲突原因 ' + i),
+      )
+      redraws++
+    }
+    if (req.schema === 'visual-review') {
+      const hit = (response as Output<'visual-review'>).checks[0]
+      hit.similarStyle = true
+      hit.evidence = '冲突原因 ' + redraws
+    }
     return response
   })
   assert.equal(await generate(p), 'error')
@@ -207,7 +276,7 @@ test('复查反复发现同一位置相似时停止，不用失败轮次污染�
 })
 
 test('增量看图审查仅发送涉及变更卡片的组合，跳过无关历史分片并合并结果', async () => {
-  const history = [...examples, ...examples, ...examples] // 9 history cards => 2 sheets (H1-H6, H7-H9)
+  const history = [...examples, ...examples, ...examples] // three sheets, one prior round per image
   const initial = await reviewScreens(examples, history, (id, key, task, data, images) => {
     assert.ok(Array.isArray(images))
     return run(id, key, task, data, images)
