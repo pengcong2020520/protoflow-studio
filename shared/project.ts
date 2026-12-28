@@ -15,6 +15,9 @@ export type Round = {
   nodeId: string
   version: number
   visualMode?: 'compare' | 'shared' | 'sample'
+  // Only same-step alternatives count as history when the brand is locked.
+  // Absent on legacy projects, present even for a first layout batch.
+  layoutGroup?: string
   comparedScreens?: number
   geometry?: Partial<Record<Variant['variantKey'], FrameLayout>>
   directions?: Partial<Record<Variant['variantKey'], Direction & { key: string; display: string }>>
@@ -64,7 +67,8 @@ export function acceptedRound(r: Round) {
             last.evidence.trim().length >= 6
           )
         }))) &&
-    (r.visualMode !== 'compare' || (r.reviewState === 'done' && passedReview(r.reviews, r.comparedScreens)))
+    ((r.visualMode !== 'compare' && r.layoutGroup === undefined && !r.reviewState) ||
+      (r.reviewState === 'done' && passedReview(r.reviews, r.comparedScreens)))
   )
 }
 

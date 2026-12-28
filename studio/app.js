@@ -20,6 +20,7 @@ import {
   pages,
   nearest,
   initialSteps,
+  projectTitle,
   stories,
   liveBranches,
   setBranches,
@@ -62,7 +63,9 @@ async function api(path, body) {
           body: JSON.stringify(body),
         }
       : { headers },
-  )
+  ).catch(() => {
+    throw Error('与本机服务的连接中断，请检查工作台是否仍在运行后重试。')
+  })
   const result = await res.json().catch(() => {
     throw Error('本机服务响应格式异常，请重试')
   })
@@ -135,7 +138,9 @@ function series(node = stepNow()) {
     fragments[id] = aligned.html
     return { ...d, id, actions: aligned.actions, v: base.v, sourceVisual: d.v }
   })
-  const result = { variants, reviews: [], source: raw.variants }
+  // Keep each original round's audit available after the visual guide is
+  // applied. Themed HTML is derived, while the review belongs to the draft.
+  const result = { variants, reviews: raw.reviews, source: raw.variants }
   s.themed.set(cacheKey, result)
   return result
 }
@@ -246,8 +251,11 @@ function eligibleStyle(project, source, round) {
   )
 }
 function canSelect(step, index) {
-  if (step.id !== 'style') return true
-  return eligibleStyle(current, originals(step), Math.floor(index / 3))
+  const source = originals(step),
+    n = Math.floor(index / 3)
+  if (step.id === 'style') return eligibleStyle(current, source, n)
+  if (!source.reviewStates?.[n]) return true
+  return source.reviewStates[n] === 'done' && passedReview(source.reviews[n], source.comparedScreens?.[n])
 }
 function stopIdleTimer() {
   clearTimeout(idleTimer)
@@ -869,7 +877,7 @@ function study() {
     r = t.round,
     b = bundle(),
     reviews = b.reviews[r],
-    blocked = t.id === 'style' && b.variants.length > 0 && !canSelect(t, r * 3),
+    blocked = b.variants.length > 0 && !canSelect(t, r * 3),
     total = b.variants.length,
     streaming = isStreamingHere(t)
   const parent = s.steps[t.parent]
@@ -879,7 +887,9 @@ function study() {
     ? letters.map((k, j) => streamSlot(k, j, t)).join('')
     : roundItems().map(studyCard).join('')
   const stepErr =
-    lastStepError[pid() + ':' + t.id] || (blocked ? '这轮未通过看图复核，保留预览。请重新生成后再选用。' : '')
+    lastStepError[pid() + ':' + t.id] ||
+    (t.retryBatch === true ? '上次生成未完成，已保留之前的方案。' : '') ||
+    (blocked ? '这轮未通过看图复核，保留预览。请重新生成后再选用。' : '')
   const emptyStageHtml =
     !streaming && !roundItems().length
       ? `<div class="empty-stage">
@@ -2682,6 +2692,7 @@ async function generate(t, token = ++task, opts = {}) {
   if (desktop && !activeEngine) throw Error('已保留进度，请先点击右上角「连接」后继续生成。')
   if (!blocking && !prefetch && !freshPrompt && isPrefetchingHere(t)) {
     work.stream.mode = 'generate'
+    delete t.retryBatch
     delete lastStepError[owner.id + ':' + t.id]
     if (desktop && work.stream.jobId) {
       state().pending = { job: work.stream.jobId, step: t.id }
@@ -2721,7 +2732,10 @@ async function generate(t, token = ++task, opts = {}) {
     s.steps[t.id] === t &&
     states[projId] === s &&
     originals(t, owner).variants === target.variants
-  if (!prefetch) delete lastStepError[projId + ':' + t.id]
+  if (!prefetch) {
+    delete t.retryBatch
+    delete lastStepError[projId + ':' + t.id]
+  }
   if (blocking) {
     progress(
       '正在生成三版' + taskName,
@@ -2770,6 +2784,8 @@ async function generate(t, token = ++task, opts = {}) {
     const start = await api('projects/' + remoteId + '/explore/generate', {
       peerIds: style && !plan.brand ? visualPeers(owner) : undefined,
       parentNodeId: parentRef || '',
+      stepId: t.id,
+      revision: !!noteId,
       requireBranches: t.id === 'first',
       requiredPages: style ? undefined : requiredPages,
       fresh: style && !plan.brand,
@@ -2839,6 +2855,8 @@ async function generate(t, token = ++task, opts = {}) {
     if (!validTarget() || owner.source !== remoteId) return
     if (!background()) delete s.pending
     const next = appendRound(target, r)
+    delete t.retryBatch
+    delete lastStepError[projId + ':' + t.id]
     if (style) collection[projId] = next
     else s.series[t.id] = next
     const wasPrefetch = streamObj?.mode === 'prefetch'
@@ -2872,7 +2890,11 @@ async function generate(t, token = ++task, opts = {}) {
       linkedNote.error = err.message || '生成失败，请重试'
       scheduleSave(projId)
     }
-    if (!background()) lastStepError[projId + ':' + t.id] = err.message || '生成失败，请重试'
+    if (!noteId && validTarget()) {
+      t.retryBatch = true
+      scheduleSave(owner.id)
+    }
+    lastStepError[projId + ':' + t.id] = err.message || '生成失败，请重试'
     if (streamObj && work.stream === streamObj) {
       work.stream = null
       if (page === 'study' && pid() === projId && stepNow().id === t.id) study()
@@ -3119,10 +3141,7 @@ async function liveStart() {
   const desc = prefs.draft.trim() || (img ? '依据参考图探索原型' : '')
   if (!desc) return
   const session = connectionId
-  const title =
-    desc.match(/(?:设计|创建|制作|搭建|开发)\s*「([^」\n]{1,28})」/)?.[1] ||
-    Array.from(desc).slice(0, 14).join('') ||
-    '新项目'
+  const title = projectTitle(desc)
   const brand = prefs.brand
   let source
   creating = true
@@ -3240,6 +3259,7 @@ function reviews() {
   const count = list.slice(0, -1).reduce((s, r) => s + r.redraw.length, 0)
   const history = list.some((r) => r.checks.some((c) => c.pair.includes('/H')))
   const intro = [
+    stepNow().id !== 'style' || current.brand ? '沿用选定风格，核对排版与操作位置。' : '',
     count ? '本轮自动重画 ' + count + ' 次。' : '',
     'A、B、C 是本轮方案。',
     history ? 'H 代表本项目的历史方案。' : '',
@@ -3639,6 +3659,7 @@ async function command(a) {
     }
     case 'more':
       hide()
+      if (!requireEngineFor('重新生成「' + stepNow().name + '」方案', () => command('more'))) return
       await generate(stepNow())
       break
     case 'archive':
@@ -4067,8 +4088,14 @@ function restoreDesktop() {
   for (const json of entries) {
     try {
       const { project: p, state: s, first, markup } = decodeProject(json)
-      if (p.live) projects.unshift(p)
-      else {
+      if (p.live) {
+        const title = projectTitle(p.desc || '', p.title)
+        if (title !== p.title) {
+          for (const lane of s.graph?.lanes || []) if (lane.title === p.title) lane.title = title
+          p.title = title
+        }
+        projects.unshift(p)
+      } else {
         const sample = byId(p.id)
         if (!sample) throw Error('示例已移除')
         Object.assign(sample, p)

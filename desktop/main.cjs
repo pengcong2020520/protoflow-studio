@@ -3,9 +3,16 @@ const { workspace } = require('./workspace.cjs')
 const { join, delimiter } = require('node:path')
 const { homedir } = require('node:os')
 
+// Only development builds started with an explicit, separate user-data
+// directory may render a test window without taking over the desktop.
+const backgroundTest =
+  !app.isPackaged &&
+  app.commandLine.hasSwitch('protoflow-background-test') &&
+  !!app.commandLine.getSwitchValue('user-data-dir')
+if (backgroundTest && process.platform === 'darwin') app.setActivationPolicy('prohibited')
 let win
 function activate() {
-  if (!win || win.isDestroyed()) return
+  if (backgroundTest || !win || win.isDestroyed()) return
   if (win.isMinimized()) win.restore()
   win.show()
   win.focus()
@@ -79,6 +86,7 @@ async function start() {
       preload: join(__dirname, 'preload.cjs'),
       session: local,
       nodeIntegration: false,
+      backgroundThrottling: !backgroundTest,
       contextIsolation: true,
       sandbox: true,
       webSecurity: true,

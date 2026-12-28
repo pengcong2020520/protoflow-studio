@@ -39,15 +39,16 @@ export function withLocalReview(
 ): VisualReview {
   const fresh = current.cards.map(({ variantKey: key }) => ({ key, ...sample(current, key) }))
   const past = samples(history)
-  const peers = samples(workspace)
+  const shared = current.visualMode === 'shared'
+  const peers = shared ? [] : samples(workspace)
   const hits: VisualReview['checks'] = []
   function compare(a: (typeof fresh)[number], b: ReturnType<typeof sample>, label: string) {
     const layout =
-      sharedComposition(a.layout, b.layout) ||
+      (!shared && sharedComposition(a.layout, b.layout)) ||
       (Math.max(layoutSimilarity(a.boxes, b.boxes), layoutSimilarity(b.boxes, a.boxes)) >= 0.75
         ? '实测主要区域、文字和操作位置高度重合'
         : '')
-    const style = a.colors && b.colors && sharedStyle(a.colors, b.colors)
+    const style = !shared && a.colors && b.colors && sharedStyle(a.colors, b.colors)
     if (!layout && !style) return
     hits.push({
       pair: a.key + '/' + label,

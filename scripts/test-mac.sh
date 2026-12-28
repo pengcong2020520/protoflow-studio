@@ -29,7 +29,7 @@ if [[ -n "${PF_RELEASE_TAG:-}" ]]; then
   spctl --assess --type execute --verbose=2 "$app"
 fi
 
-node scripts/desktop-smoke.mjs "$exe"
-node --import tsx scripts/desktop-regression.mjs "$exe"
+node scripts/desktop-isolation.mjs "$exe"
+node --import tsx scripts/desktop-contracts.mjs "$exe"
 digest=$(shasum -a 256 "$dmg" | awk '{ print $1 }')
 echo "digest=$digest" >> "${GITHUB_OUTPUT:?}"
