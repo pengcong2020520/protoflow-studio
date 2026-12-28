@@ -205,3 +205,69 @@ test('错位、歧义、非连续路径不提供可选点，隐藏的替换图�
     await browser.close()
   }
 })
+
+test('透明与隐藏的独立标记可反复切换，保留半透明绘制及未授权的隐藏层', async (t) => {
+  if (!chromePath) return t.skip()
+  const { browser, page, show } = await harness()
+  try {
+    await show(
+      svg(backing()) +
+        [
+          'opacity:1',
+          'opacity:0',
+          'visibility:hidden;opacity:0;display:none',
+          'opacity:.45;visibility:hidden',
+          'opacity:0',
+        ]
+          .map(
+            (style, i) =>
+              '<div data-part="m' +
+              i +
+              '" style="width:20px;height:20px;border:1px solid green;' +
+              style +
+              '"></div>',
+          )
+          .join('') +
+        '<div data-part="label" style="opacity:0">文字</div><div style="display:none"><div data-part="nested" style="height:20px;opacity:0"></div></div>',
+    )
+    const result = await page.evaluate(() => {
+      const { bindPage, session, slots } = (window as any).behavior
+      const body = document.querySelector('iframe')!.contentDocument!.body
+      const masks = [...slots(body, 'p1').layers.values()]
+      const plan = {
+        initial: [{ key: 'v', value: '0' }],
+        events: [],
+        bindings: [0, 1, 2, 3, 5, 6].map((i) => ({
+          target: 'p1s' + (i + 1),
+          property: 'visible',
+          value: 'v=' + [0, 1, 2, 2, 0, 2, 2][i],
+        })),
+      }
+      const model = session(plan),
+        draw = bindPage(body, 0, [], plan, model)
+      const steps = ['0', '1', '2', '0', '2'].map((value) => {
+        model.fire({ feedback: '', steps: [{ op: 'set', key: 'v', value }] })
+        draw()
+        return [...body.querySelectorAll('[data-part]')].map((e) =>
+          e.checkVisibility({ opacityProperty: true, visibilityProperty: true })
+            ? getComputedStyle(e).opacity
+            : '-',
+        )
+      })
+      return { masks, steps }
+    })
+    assert.deepEqual(result.masks, [
+      [],
+      ['opacity'],
+      ['display', 'visibility', 'opacity'],
+      ['visibility'],
+      ['opacity'],
+      ['opacity'],
+    ])
+    const first = ['1', '-', '-', '-', '-', '-', '-']
+    const last = ['-', '-', '1', '0.45', '-', '-', '-']
+    assert.deepEqual(result.steps, [first, ['-', '1', '-', '-', '-', '-', '-'], last, first, last])
+  } finally {
+    await browser.close()
+  }
+})

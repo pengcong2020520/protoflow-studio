@@ -16,7 +16,7 @@ import {
   upgradeSettings,
 } from '../server/harness/registry'
 import { findTool } from '../server/harness/discovery'
-import { Cli } from '../server/harness/cli'
+import { Cli, cliBudget } from '../server/harness/cli'
 import { customEndpoint } from '../server/harness/compatible'
 import { cliFailure, LocalCli, openCodeText } from '../server/harness/local-cli'
 import { validateDecisions } from '../server/studio'
@@ -375,4 +375,13 @@ if (text.startsWith('slow')) {
     }),
     (e: Error) => e.name === 'AbortError',
   )
+})
+
+test('agy 仅对跨页联动与联动看图延长时限，保留连接探测和进程退出余量', () => {
+  for (const schema of ['interactions', 'interaction-review'] as const) {
+    assert.deepEqual(cliBudget('agy', schema), { print: '600s', timeout: 610000 })
+    assert.equal(cliBudget('codex', schema).timeout, 310000)
+  }
+  assert.deepEqual(cliBudget('agy', 'probe'), { print: '60s', timeout: 65000 })
+  assert.deepEqual(cliBudget('agy', 'variant'), { print: '300s', timeout: 310000 })
 })

@@ -729,3 +729,16 @@ test('预览恢复操作路径和未提交输入，关闭、重置与独立导�
     await browser.close()
   }
 })
+
+test('联动验收的引擎超时不会当成设计问题重复规划', async (t) => {
+  if (!chromePath) return t.skip()
+  const { providerFailure } = await import('../server/errors')
+  const calls: string[] = []
+  t.mock.method(mock, 'run', async (req: import('../server/harness/types').Request) => {
+    calls.push(req.schema)
+    if (req.schema === 'interaction-review') throw providerFailure('联动看图验收超时')
+    return plan
+  })
+  await assert.rejects(interactions(library(), '#166554', '图书馆自助借阅', true), /联动看图验收超时/)
+  assert.deepEqual(calls, ['interactions', 'interaction-review'])
+})

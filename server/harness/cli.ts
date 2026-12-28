@@ -13,6 +13,15 @@ import { schemas } from '../../shared/contracts'
 import { stageLabel, type HarnessAdapter, type Request } from './types'
 const abortError = () => Object.assign(Error('已取消生成'), { name: 'AbortError' })
 const execute = promisify(execFile)
+// The multi-page plan and its screenshot review cover several screens per
+// request. Keep a grace period for the CLI to flush the final JSON and exit.
+export function cliBudget(bin: 'agy' | 'codex', schema: Request['schema']) {
+  const probe = schema === 'probe'
+  const linked = bin === 'agy' && (schema === 'interactions' || schema === 'interaction-review')
+  const seconds = probe ? 60 : linked ? 600 : 300
+  return { print: seconds + 's', timeout: (seconds + (probe ? 5 : 10)) * 1000 }
+}
+
 export class Cli implements HarnessAdapter {
   constructor(readonly bin: 'agy' | 'codex') {}
   get id() {
@@ -68,6 +77,7 @@ export class Cli implements HarnessAdapter {
           : []),
         images.length ? '仅允许读取以下参考图片 ' + images.join(' ') : '请勿调用任何工具。',
       ].join('\n')
+      const budget = cliBudget(this.bin, req.schema)
       const args = agy
         ? [
             '--print=',
@@ -83,7 +93,7 @@ export class Cli implements HarnessAdapter {
             '--add-dir',
             cwd,
             '--print-timeout',
-            req.schema === 'probe' ? '60s' : '300s',
+            budget.print,
           ]
         : [
             'exec',
@@ -103,7 +113,7 @@ export class Cli implements HarnessAdapter {
       const child = spawn(tool.command, [...tool.args, ...args], {
         cwd,
         env: childEnv(this.bin, cwd),
-        timeout: req.schema === 'probe' ? 65000 : 310000,
+        timeout: budget.timeout,
         stdio: 'pipe',
         windowsHide: true,
       })
@@ -152,7 +162,14 @@ export class Cli implements HarnessAdapter {
       if (code !== 0 || !output) {
         if (code === null || /deadline exceeded|timed? ?out|timeout/i.test(err))
           throw providerFailure(
-            this.bin + (req.schema === 'probe' ? ' 连接验证超时，请检查网络后重试' : ' 生成超时'),
+            this.bin +
+              (req.schema === 'probe'
+                ? ' 连接验证超时，请检查网络后重试'
+                : req.schema === 'interactions'
+                  ? ' 跨页联动规划超时'
+                  : req.schema === 'interaction-review'
+                    ? ' 联动看图验收超时'
+                    : ' 生成超时'),
           )
         if (agy && /unknown flag|flag provided but not defined|unrecognized option/i.test(err))
           throw providerFailure('agy CLI 不支持当前参数，请在终端运行 agy update 后重新连接')

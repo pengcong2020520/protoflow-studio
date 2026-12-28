@@ -8,8 +8,26 @@ export type Behavior = Output<'interactions'>
 export type EventRule = Behavior['events'][number]
 const indexes = new WeakMap<
   HTMLElement,
-  { texts: Map<string, Text>; parts: Map<string, HTMLElement>; tracks: ReturnType<typeof tracksFor> }
+  {
+    texts: Map<string, Text>
+    parts: Map<string, HTMLElement>
+    layers: Map<string, string[]>
+    tracks: ReturnType<typeof tracksFor>
+  }
 >()
+
+// An explicit graphic layer can start hidden. Only undo the declarations
+// that concealed that layer itself, never an ancestor, text or a control.
+function layerMask(el: HTMLElement) {
+  if (!el.hasAttribute('data-part') || el.closest('svg') || el.matches('button')) return
+  if (el.textContent?.trim()) return
+  if (el.childElementCount && !el.querySelector(':scope > svg[role="img"]:only-child')) return
+  const hidden: string[] = []
+  if (el.style.display === 'none') hidden.push('display')
+  if (['hidden', 'collapse'].includes(el.style.visibility)) hidden.push('visibility')
+  if (parseFloat(el.style.opacity) === 0) hidden.push('opacity')
+  return hidden
+}
 
 // Map inert text nodes and graphic layers. Both the planner
 // and player use this walk on the rendered, final (post-review) document.
@@ -34,7 +52,12 @@ export function slots(body: HTMLElement, prefix: string) {
     )
       parts.set(prefix + 's' + (parts.size + 1), el)
   }
-  const index = { texts, parts, tracks: tracksFor(parts) }
+  const layers = new Map<string, string[]>()
+  for (const [id, el] of parts) {
+    const mask = layerMask(el)
+    if (mask) layers.set(id, mask)
+  }
+  const index = { texts, parts, layers, tracks: tracksFor(parts) }
   indexes.set(body, index)
   return index
 }
@@ -280,7 +303,7 @@ export function bindPage(
   runtime: Runtime,
 ) {
   const prefix = 'p' + (page + 1)
-  const { texts, parts, tracks } = slots(body, prefix)
+  const { texts, parts, layers, tracks } = slots(body, prefix)
   const controls = new Map<string, HTMLElement>()
   for (const b of body.querySelectorAll<HTMLElement>('button[data-action]')) {
     const i = actionIds.indexOf(b.dataset.action!)
@@ -307,6 +330,7 @@ export function bindPage(
     }
     const { format, matches } = runtime
     for (const id of paths) tracks.get(id)?.reset()
+    const visibility = new Map<HTMLElement, { mask?: string[]; show: boolean }>()
     let checkInk = false
     for (const r of rules) {
       if (r.when && !matches(r.when)) continue
@@ -349,9 +373,7 @@ export function bindPage(
         ;(el as HTMLButtonElement).disabled = disabled
         if (disabled) el.style.cursor = 'default'
       } else if (r.property === 'visible') {
-        if (!matches(r.value)) el.style.display = 'none'
-        else if (el.style.display === 'none' && el.querySelector(':scope > svg[role="img"]:only-child'))
-          el.style.removeProperty('display')
+        visibility.set(el, { mask: layers.get(r.target), show: matches(r.value) })
       } else if (r.property === 'tint') {
         const c = format(r.value)
         if (!c) continue
@@ -406,6 +428,13 @@ export function bindPage(
         if (!Number.isFinite(scale)) throw Error('无效尺寸 ' + r.target)
         el.style.scale = Math.min(1.6, Math.max(0.35, scale)) + ' 1'
       }
+    }
+    // Use the last applicable rule. A transparent marker keeps its original
+    // layout footprint when deselected, just as it did before the first click.
+    for (const [el, { mask, show }] of visibility) {
+      if (show) {
+        for (const property of mask ?? []) el.style.removeProperty(property)
+      } else if (!mask?.length) el.style.display = 'none'
     }
     for (const render of options.frames) render()
     fitDetails(body)
