@@ -57,7 +57,11 @@ const instructions =
   '业务对象、数据、必要操作相同，或仅一个常见局部相似，不足以判重。evidence 用一句简短中文给出图上可见的相似点或差异，具体到主操作、字阶、信息分组或材质。只评价相似性，勿把单张页面的可读性问题当成重复。'
 
 export async function capture(
-  pages: { label: string; card: Pick<Variant, 'htmlFragment'> }[],
+  pages: {
+    label: string
+    card: Pick<Variant, 'htmlFragment'>
+    samples?: ({ x: number; y: number } | undefined)[]
+  }[],
   code: string,
   file: string,
   sharedBrowser?: Browser,
@@ -111,20 +115,47 @@ export async function capture(
     // Check pixels inside each frame, excluding the label and the surrounding board.
     for (let attempt = 0; attempt < 3; attempt++) {
       const png = await page.screenshot({ path: file, scale: 'css', animations: 'disabled' })
-      const painted = await page.evaluate(async (data) => {
-        const image = new Image()
-        image.src = 'data:image/png;base64,' + data
-        await image.decode()
-        const canvas = document.createElement('canvas')
-        const ctx = canvas.getContext('2d', { willReadFrequently: true })!
-        return Array.from(document.querySelectorAll('iframe')).every((frame) => {
-          const { x, y, width, height } = frame.getBoundingClientRect()
-          ctx.drawImage(image, x + 1, y + 1, width - 2, height - 2, 0, 0, canvas.width, canvas.height)
-          const pixels = new Uint32Array(ctx.getImageData(0, 0, canvas.width, canvas.height).data.buffer)
-          return pixels.some((pixel) => pixel !== pixels[0])
-        })
-      }, png.toString('base64'))
-      if (painted) return
+      const samples = await page.evaluate(
+        async ({ data, points }) => {
+          const image = new Image()
+          image.src = 'data:image/png;base64,' + data
+          await image.decode()
+          const canvas = document.createElement('canvas')
+          const ctx = canvas.getContext('2d', { willReadFrequently: true })!
+          const frames = Array.from(document.querySelectorAll('iframe'))
+          const painted = frames.every((frame) => {
+            const { x, y, width, height } = frame.getBoundingClientRect()
+            ctx.drawImage(image, x + 1, y + 1, width - 2, height - 2, 0, 0, canvas.width, canvas.height)
+            const pixels = new Uint32Array(ctx.getImageData(0, 0, canvas.width, canvas.height).data.buffer)
+            return pixels.some((pixel) => pixel !== pixels[0])
+          })
+          if (!painted) return null
+          // Read only the requested in-frame pixels of the exact PNG submitted
+          // to the reviewer. Never sample adjacent frames, labels or the header.
+          return frames.map((frame, index) => {
+            const box = frame.getBoundingClientRect()
+            return (
+              points[index]?.map((point) => {
+                if (
+                  !point ||
+                  !Number.isInteger(point.x) ||
+                  !Number.isInteger(point.y) ||
+                  point.x < 0 ||
+                  point.y < 0 ||
+                  point.x >= box.width ||
+                  point.y >= box.height
+                )
+                  return null
+                ctx.drawImage(image, box.x + point.x, box.y + point.y, 1, 1, 0, 0, 1, 1)
+                const rgb = ctx.getImageData(0, 0, 1, 1).data
+                return '#' + Array.from(rgb.slice(0, 3), (v) => v.toString(16).padStart(2, '0')).join('')
+              }) ?? []
+            )
+          })
+        },
+        { data: png.toString('base64'), points: pages.map((p) => p.samples) },
+      )
+      if (samples) return samples
     }
     throw new PublicFailure('CHECK', '审查图中有空白首屏，请检查页面内容后重试')
   } catch (error) {

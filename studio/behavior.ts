@@ -1,11 +1,15 @@
 import type { Output } from '../shared/contracts'
 import { fitDetails } from './detail'
 import { optionFrame } from './selection'
+import { tracksFor } from './track'
 import { refineContrast } from '../shared/contrast'
 
 export type Behavior = Output<'interactions'>
 export type EventRule = Behavior['events'][number]
-const indexes = new WeakMap<HTMLElement, { texts: Map<string, Text>; parts: Map<string, HTMLElement> }>()
+const indexes = new WeakMap<
+  HTMLElement,
+  { texts: Map<string, Text>; parts: Map<string, HTMLElement>; tracks: ReturnType<typeof tracksFor> }
+>()
 
 // Map inert text nodes and graphic layers. Both the planner
 // and player use this walk on the rendered, final (post-review) document.
@@ -30,7 +34,7 @@ export function slots(body: HTMLElement, prefix: string) {
     )
       parts.set(prefix + 's' + (parts.size + 1), el)
   }
-  const index = { texts, parts }
+  const index = { texts, parts, tracks: tracksFor(parts) }
   indexes.set(body, index)
   return index
 }
@@ -276,7 +280,7 @@ export function bindPage(
   runtime: Runtime,
 ) {
   const prefix = 'p' + (page + 1)
-  const { texts, parts } = slots(body, prefix)
+  const { texts, parts, tracks } = slots(body, prefix)
   const controls = new Map<string, HTMLElement>()
   for (const b of body.querySelectorAll<HTMLElement>('button[data-action]')) {
     const i = actionIds.indexOf(b.dataset.action!)
@@ -293,6 +297,7 @@ export function bindPage(
     changed.add(el)
   }
   const options = optionStyles(plan, controls, remember)
+  const paths = new Set(rules.flatMap((r) => (r.property === 'pathPoint' ? [r.target] : [])))
   return () => {
     for (const [key, t] of texts) t.data = original.get(key)!
     for (const el of changed) {
@@ -301,9 +306,16 @@ export function bindPage(
       if (el.tagName === 'BUTTON') (el as HTMLButtonElement).disabled = false
     }
     const { format, matches } = runtime
+    for (const id of paths) tracks.get(id)?.reset()
     let checkInk = false
     for (const r of rules) {
       if (r.when && !matches(r.when)) continue
+      if (r.property === 'pathPoint') {
+        const track = tracks.get(r.target)
+        if (!track) throw Error('找不到图形路径 ' + r.target)
+        track.select(format(r.value))
+        continue
+      }
       const t = texts.get(r.target)
       if (r.property === 'fraction' && t) {
         t.data = Math.round(progressRatio(format(r.value)) * 100) + '%'
@@ -338,6 +350,8 @@ export function bindPage(
         if (disabled) el.style.cursor = 'default'
       } else if (r.property === 'visible') {
         if (!matches(r.value)) el.style.display = 'none'
+        else if (el.style.display === 'none' && el.querySelector(':scope > svg[role="img"]:only-child'))
+          el.style.removeProperty('display')
       } else if (r.property === 'tint') {
         const c = format(r.value)
         if (!c) continue

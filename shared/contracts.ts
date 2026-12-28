@@ -82,7 +82,7 @@ const interactions = obj({
   bindings: t.Array(
     obj({
       target: name,
-      property: choices('text', 'active', 'visible', 'tint', 'scale', 'disabled', 'fraction'),
+      property: choices('text', 'active', 'visible', 'tint', 'scale', 'disabled', 'fraction', 'pathPoint'),
       value: expression,
       when: t.Optional(expression),
     }),

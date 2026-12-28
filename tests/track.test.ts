@@ -1,0 +1,207 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { build } from 'esbuild'
+import { chromePath, launchRenderer } from '../server/harness/renderer'
+import { clean } from '../server/graph/sanitize'
+import { frameDoc } from '../shared/render'
+import type { Behavior } from '../studio/behavior'
+
+async function harness() {
+  const bundle = await build({
+    entryPoints: ['studio/behavior.ts'],
+    format: 'iife',
+    bundle: true,
+    globalName: 'behavior',
+    write: false,
+  })
+  const browser = await launchRenderer()
+  const page = await browser.newPage({ offline: true, viewport: { width: 390, height: 844 } })
+  await page.addScriptTag({ content: bundle.outputFiles[0].text })
+  const show = async (drawing: string) => {
+    await page.evaluate(
+      (src) => {
+        const f = document.createElement('iframe')
+        f.sandbox.add('allow-same-origin')
+        f.width = '375'
+        f.height = '706'
+        f.srcdoc = src
+        document.body.replaceChildren(f)
+      },
+      frameDoc(clean(drawing)),
+    )
+    await page.frameLocator('iframe').locator('body svg').first().waitFor()
+  }
+  return { browser, page, show }
+}
+
+const path = 'M 15 70 L 60 22 Q 82 20 98 53 C 124 67 150 30 167 61'
+const line = 'M15,70 L60,22'
+const backing = (d = path) => '<path d="' + d + '" fill="none" stroke="#c8cacc"></path>'
+const svg = (children: string) =>
+  '<svg role="img" viewBox="0 0 200 90" width="200" height="90">' + children + '</svg>'
+const art = (d = path, extra = '', x = 0) =>
+  '<div style="width:200px;height:90px;position:relative">' +
+  svg(backing(d) + extra) +
+  '<div data-part="indicator" style="position:absolute;left:' +
+  x +
+  'px;top:0;color:#156544">' +
+  svg(
+    '<path d="' +
+      line +
+      '" fill="none" stroke="currentColor"></path><circle cx="15" cy="70" r="4" fill="currentColor"></circle>',
+  ) +
+  '</div></div>'
+
+test('曲线图的指示点只沿原图的线段切换，变色独立，重进、撤销、条件失效均恢复', async (t) => {
+  if (!chromePath) return t.skip()
+  const { browser, page, show } = await harness()
+  try {
+    const html = art(path, backing())
+    await show(html)
+    const plan: Behavior = {
+      initial: [
+        { key: 'index', value: '1' },
+        { key: 'active', value: '1' },
+      ],
+      events: [],
+      tests: [],
+      bindings: [
+        { target: 'p1s1', property: 'pathPoint', value: '{index}', when: 'active=1' },
+        { target: 'p1s1', property: 'tint', value: '#a25411', when: 'index=4' },
+      ],
+    }
+    const results = await page.evaluate((plan) => {
+      const { bindPage, slots, session } = (window as any).behavior
+      const body = document.querySelector('iframe')!.contentDocument!.body
+      const model = session(plan)
+      const render = bindPage(body, 0, [], plan, model)
+      const wrap = body.querySelector('[data-part]')!
+      const dot = wrap.querySelector('circle')!
+      const points = slots(body, 'p1').tracks.get('p1s1')?.points
+      const states = ['1', '2', '3', '4', 'undo', 'off'].map((v) => {
+        model.fire({
+          feedback: '',
+          steps: [
+            {
+              op: v === 'undo' ? 'undo' : 'set',
+              key: v === 'off' ? 'active' : 'index',
+              value: v === 'off' ? '0' : v,
+            },
+          ],
+        })
+        render()
+        return {
+          pos: [dot.getAttribute('cx'), dot.getAttribute('cy')],
+          d: wrap.querySelector('path')!.getAttribute('d'),
+          color: getComputedStyle(wrap).color,
+          original: body.querySelector('svg path')!.getAttribute('d'),
+        }
+      })
+      return { points, states }
+    }, plan)
+    assert.deepEqual(results.points, [
+      [15, 70],
+      [60, 22],
+      [98, 53],
+      [167, 61],
+    ])
+    assert.deepEqual(
+      results.states.map((z) => z.pos),
+      [
+        ['15', '70'],
+        ['60', '22'],
+        ['98', '53'],
+        ['167', '61'],
+        ['98', '53'],
+        ['15', '70'],
+      ],
+    )
+    assert.equal(results.states[0].d, line)
+    assert.equal(results.states[2].d, 'M 60 22 Q 82 20 98 53')
+    assert.equal(results.states[3].d, 'M 98 53 C 124 67 150 30 167 61')
+    assert.equal(results.states[4].d, results.states[2].d)
+    assert.equal(results.states[5].d, line)
+    assert.equal(results.states[3].color, 'rgb(162, 84, 17)')
+    assert.equal(results.states[4].color, 'rgb(21, 101, 68)')
+    assert.ok(results.states.every((s) => s.original === path))
+    await show(html)
+    const check = await page.evaluate((plan) => {
+      const { bindPage, session } = (window as any).behavior
+      const body = document.querySelector('iframe')!.contentDocument!.body
+      const model = session(plan)
+      model.fire({ feedback: '', steps: [{ op: 'set', key: 'index', value: '4' }] })
+      const restored = session(plan, model.snapshot())
+      const draw = bindPage(body, 0, [], plan, restored)
+      draw()
+      const actual = body.querySelector('[data-part] path')!.getAttribute('d')
+      const rejected = ['0', '-1', '5', '1.5', 'M 5 7', 'none'].map((value) => {
+        restored.fire({ feedback: '', steps: [{ op: 'set', key: 'index', value }] })
+        try {
+          draw()
+          return false
+        } catch {
+          return true
+        }
+      })
+      return { actual, rejected }
+    }, plan)
+    assert.equal(check.actual, results.states[3].d)
+    assert.ok(check.rejected.every(Boolean))
+  } finally {
+    await browser.close()
+  }
+})
+
+test('错位、歧义、非连续路径不提供可选点，隐藏的替换图层可独立切换', async (t) => {
+  if (!chromePath) return t.skip()
+  const { browser, page, show } = await harness()
+  try {
+    for (const html of [
+      art(path, '', 10),
+      art(path, backing(line + ' L 140 40')),
+      art(line + ' M 81 100 L 52 32'),
+      art(line + ' l 80 0'),
+      art(line + ' L15 70'),
+      art(line),
+    ]) {
+      await show(html)
+      assert.equal(
+        await page.evaluate(() => {
+          const body = document.querySelector('iframe')!.contentDocument!.body
+          return (window as any).behavior.slots(body, 'p1').tracks.size
+        }),
+        0,
+      )
+    }
+    await show(
+      '<div data-part="a">' +
+        svg(backing()) +
+        '</div><div data-part="b" style="display:none">' +
+        svg(backing(line)) +
+        '</div>',
+    )
+    const result = await page.evaluate(() => {
+      const { bindPage, session } = (window as any).behavior
+      const body = document.querySelector('iframe')!.contentDocument!.body
+      const plan = {
+        initial: [{ key: 'v', value: '0' }],
+        events: [],
+        bindings: [0, 1].map((i) => ({ target: 'p1s' + (i + 1), property: 'visible', value: 'v=' + i })),
+      }
+      const model = session(plan),
+        draw = bindPage(body, 0, [], plan, model)
+      return ['0', '1', '0'].map((value) => {
+        model.fire({ feedback: '', steps: [{ op: 'set', key: 'v', value }] })
+        draw()
+        return [...body.querySelectorAll('[data-part]')].map((e) => e.getBoundingClientRect().height > 0)
+      })
+    })
+    assert.deepEqual(result, [
+      [true, false],
+      [false, true],
+      [true, false],
+    ])
+  } finally {
+    await browser.close()
+  }
+})
