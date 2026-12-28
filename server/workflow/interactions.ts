@@ -27,6 +27,7 @@ parts 的图形部件还会注明图意与初始显隐。同组的独立标记�
 initial 是扁平字符串键值数组。value 可用 {key} 替换变量，支持嵌套，如 {name.{sel}} 先取 sel 的值，再查 name.该值。initial 值本身只放字面量。所有用到的键须初始化，可用独立字段保存各实体的草稿和状态。
 events 每项 feedback 是简短中文操作结果而非操作说明。可选 edit 为所编辑的变量名，点按打开文本框，确认后自动将输入写入该键，再执行 steps。不要覆盖输入。steps 依次执行，op=set 赋字符串，add 加有符号数字，cycle 在用 | 分隔的值中循环，undo 恢复最近一步（key 填任意非空字，value 填空串）。key 与 value 都可用 {变量}。可选 when 是单个判断，写 key=字面量 或 key!=字面量，例如 done.{sel}!=1。不得写算式、脚本或其他语法。汇总数随操作增减，重复提交不得重复计数。切换对象时主标题、附属字段、明细、编辑内容、返回列表与相关页面保持一致。保存、提交要有页面中的可见结果。只允许在原型本地模拟。
 bindings 绑定到各页实际位置。property=text 只用于 texts，value 是带 {变量} 的完整短文案，匹配原文长度，勿改变初始界面。active/disabled 用于按钮，visible 用于部件或按钮，value 写布尔条件如 sel=2。互斥选项的每一项都以同一个状态键绑定 active，使用不同的等值条件。固定选项的编号、名称和按钮必须一一对应，切换选中外观时不更换选项身份。buttons 的 labelSlots 是按钮内的文字编号，不要轮换这些文字来模拟选中。将当前项的属性绑定在摘要或展开说明里，可变读数与真正的动态列表仍按数据更新。不要再用 tint 覆盖这些选项的按钮、文字或外框。需要变色的独立图形请单独绑定。不可把选中项写死到静态文案里。tint 用于图形部件，value 模板计算结果为 #RRGGBB 或空串（原样），保持同对象各视图颜色同步。scale 用于部件的横向缩放比例，如 0.9。可选 when 不成立恢复原样。任何状态都要有对应的绑定，不要只报提示。
+parts 中初始隐藏的内容区会附上其中的文字编号。需要显示该内容时对内容区本身绑定 visible，不能只改标题、内部文字或按钮状态。切换视图时各区显隐互补，测试要检查打开的区内文字确实可见。互斥选项即使在折叠区也要初始化唯一选项，优先用不带 when 的 active 绑定。
 每个页面在首次进入和清空后也要有可理解的内容。禁止隐藏主体后留下大片空白和失去对象的操作按钮。没有记录时用已有位置说明当前状态和下一步；若提供可添加的对象，应明确它尚未添加，区分候选预览和已存记录，数量必须对应。数量为零却仍保留可操作的对象时，利用紧邻该对象的标题或状态标明它的身份，不能只在远处写解释。
 tests 每条都从初始首屏开始，clicks 填逐步真实按钮编号，含导航/返回。至少设计二条不同核心操作路径，至少一条在某页改变数据后跳转或返回，验证另一页面的变化。target 必须是最后页面一个绑定的文字编号，contains 是该位置和初始值不同的预期文字片段（写字面量），有编辑则 input 给实测输入。务必实测列表切换与详情对应、确认提交后返回汇总，或者选项变化传入预览、应用后返回再保存等与当前业务相关的任务。不要把已有默认值作为测试。`
 interface Screen {
@@ -103,6 +104,10 @@ async function setup(page: Page, graph: Graph) {
             const rect = e.getBoundingClientRect()
             const drawing = e.querySelector(':scope > svg[role="img"]')
             const mask = map.layers.get(k)
+            const content =
+              mask?.includes('display') && e.textContent?.trim()
+                ? [...map.texts].filter(([, t]) => e.contains(t)).map(([slot]) => slot)
+                : []
             return [
               k,
               [
@@ -114,8 +119,11 @@ async function setup(page: Page, graph: Graph) {
                 e.style.backgroundImage?.slice(0, 75),
                 ...(mask
                   ? [
-                      drawing?.getAttribute('aria-label') || (drawing ? '图形' : '标记'),
+                      content.length
+                        ? '内容区'
+                        : drawing?.getAttribute('aria-label') || (drawing ? '图形' : '标记'),
                       mask.length ? '初始隐藏' : '初始显示',
+                      ...content,
                     ]
                   : []),
               ],

@@ -16,17 +16,30 @@ const indexes = new WeakMap<
   }
 >()
 
-// An explicit graphic layer can start hidden. Only undo the declarations
-// that concealed that layer itself, never an ancestor, text or a control.
+// A named panel may start collapsed. Only a standalone graphic may also
+// opt back into visibility/opacity. Never change an ancestor's styles.
 function layerMask(el: HTMLElement) {
-  if (!el.hasAttribute('data-part') || el.closest('svg') || el.matches('button')) return
-  if (el.textContent?.trim()) return
-  if (el.childElementCount && !el.querySelector(':scope > svg[role="img"]:only-child')) return
+  if (!el.hasAttribute('data-part') || el.closest('svg')) return
   const hidden: string[] = []
   if (el.style.display === 'none') hidden.push('display')
+  if (
+    el.matches('button') ||
+    el.textContent?.trim() ||
+    (el.childElementCount && !el.querySelector(':scope > svg[role="img"]:only-child'))
+  )
+    return hidden.length ? hidden : undefined
   if (['hidden', 'collapse'].includes(el.style.visibility)) hidden.push('visibility')
   if (parseFloat(el.style.opacity) === 0) hidden.push('opacity')
   return hidden
+}
+
+function expandPanel(style: CSSStyleDeclaration) {
+  // A collapsed panel has no computed layout. Use its explicit container
+  // properties, never child properties like flex:1 or grid-column.
+  if (style.gridTemplateColumns || style.gridTemplateRows || style.gridAutoFlow) style.display = 'grid'
+  else if (style.flexDirection || style.flexWrap || style.alignItems || style.justifyContent)
+    style.display = 'flex'
+  else style.removeProperty('display')
 }
 
 // Map inert text nodes and graphic layers. Both the planner
@@ -195,12 +208,17 @@ function optionStyles(
   remember: (el: HTMLElement) => void,
 ) {
   const initial = session(plan)
-  const options = plan.bindings.flatMap((r) => {
-    if (r.property !== 'active' || r.when) return []
+  const rules = plan.bindings.filter((r) => r.property === 'active' && controls.has(r.target))
+  const byTarget = Map.groupBy(rules, (r) => r.target)
+  const options = rules.flatMap((r) => {
+    // A collapsed panel can guard all its choices with the same condition.
+    // Do not evaluate a guarded template early or combine alternate bindings.
+    if (byTarget.get(r.target)!.length !== 1 || (r.when && /[{}]/.test(r.value))) return []
     const el = controls.get(r.target)
     const test = comparison.exec(r.value)
     if (!el || !test || test[2] === '!=') return []
-    return [{ el, key: test[1].trim(), value: test[3].trim(), selected: initial.matches(r.value) }]
+    const key = JSON.stringify([test[1].trim(), r.when?.trim() || ''])
+    return [{ el, key, value: test[3].trim(), selected: initial.matches(r.value) }]
   })
   const unique = (rows: typeof options) => new Set(rows.map((r) => r.value)).size === rows.length
   const groups = [...Map.groupBy(options, (r) => r.key).values()].flatMap((rows) =>
@@ -375,7 +393,9 @@ export function bindPage(
         ;(el as HTMLButtonElement).disabled = disabled
         if (disabled) el.style.cursor = 'default'
       } else if (r.property === 'visible') {
-        visibility.set(el, { mask: layers.get(r.target), show: matches(r.value) })
+        const mask =
+          controls.has(r.target) && el.style.display === 'none' ? ['display'] : layers.get(r.target)
+        visibility.set(el, { mask, show: matches(r.value) })
       } else if (r.property === 'tint') {
         const c = format(r.value)
         if (!c) continue
@@ -435,7 +455,10 @@ export function bindPage(
     // layout footprint when deselected, just as it did before the first click.
     for (const [el, { mask, show }] of visibility) {
       if (show) {
-        for (const property of mask ?? []) el.style.removeProperty(property)
+        for (const property of mask ?? []) {
+          if (property === 'display') expandPanel(el.style)
+          else el.style.removeProperty(property)
+        }
       } else if (!mask?.length) el.style.display = 'none'
     }
     for (const render of options.frames) render()

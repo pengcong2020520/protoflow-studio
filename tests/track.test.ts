@@ -354,3 +354,149 @@ test('互斥控件中只有一个同形外框可见，保留占位，忽略错�
     await browser.close()
   }
 })
+
+test('显隐绑定恢复最初折叠的内容区，保留布局线索与独立遮挡', async (t) => {
+  if (!chromePath) return t.skip()
+  const { browser, page, show } = await harness()
+  try {
+    await show(
+      svg(backing()) +
+        '<div data-part="front">概况</div>' +
+        '<div data-part="more" style="display:none"><span>明细</span></div>' +
+        '<div data-part="none" style="display:none;flex-direction:column;justify-content:center"><span>暂无数据</span><span>可以添加</span></div>' +
+        '<div data-part="grid" style="display:none;grid-template-columns:1fr 1fr">统计</div>' +
+        '<button data-action="next" style="display:none;align-items:center"><span>继续</span></button>' +
+        '<div data-part="other" style="display:none">其他内容</div>' +
+        '<div style="display:none"><div data-part="inner" style="display:none">嵌套</div></div>' +
+        '<div data-part="label" style="display:none;opacity:0">透明文字</div>' +
+        '<div style="display:none">独立文字</div>',
+    )
+    const states = await page.evaluate(() => {
+      const { bindPage, session } = (window as any).behavior
+      const body = document.querySelector('iframe')!.contentDocument!.body
+      const plan = {
+        initial: [{ key: 'mode', value: 'base' }],
+        events: [],
+        bindings: [
+          { target: 'p1s1', property: 'visible', value: 'mode=base' },
+          ...['s2', 's3', 's4', 'b1', 's6', 's7', 't10'].map((k) => ({
+            target: 'p1' + k,
+            property: 'visible',
+            value: 'mode=drill',
+          })),
+          { target: 'p1s3', property: 'visible', value: 'mode=base', when: 'mode=other' },
+        ],
+      }
+      const model = session(plan),
+        draw = bindPage(body, 0, ['next'], plan, model)
+      return ['base', 'drill', 'other', 'drill', 'base'].map((value) => {
+        model.fire({ feedback: '', steps: [{ op: 'set', key: 'mode', value }] })
+        draw()
+        return [...body.querySelectorAll('div,button')].map((e) =>
+          e.checkVisibility({ opacityProperty: true, visibilityProperty: true })
+            ? getComputedStyle(e).display
+            : '-',
+        )
+      })
+    })
+    const base = ['block', '-', '-', '-', '-', '-', '-', '-', '-', '-']
+    const drill = ['-', 'block', 'flex', 'grid', 'flex', '-', '-', '-', '-', '-']
+    assert.deepEqual(states, [base, drill, base.map(() => '-'), drill, base])
+  } finally {
+    await browser.close()
+  }
+})
+
+test('同一显隐条件内的互斥控件恢复选中样式，条件不同或目标有多项绑定时互不借色', async (t) => {
+  if (!chromePath) return t.skip()
+  const { browser, page, show } = await harness()
+  try {
+    const check = async (scope: string) => {
+      await show(
+        svg(backing()) +
+          ['left', 'right']
+            .map(
+              (name, i) =>
+                '<button data-action="' +
+                name +
+                '" style="font-weight:' +
+                (i ? 400 : 600) +
+                ';border:none;border-left:3px solid ' +
+                (i ? 'transparent' : '#224466') +
+                '"><span>' +
+                name +
+                '</span></button>',
+            )
+            .join(''),
+      )
+      return page.evaluate((scope) => {
+        const { session, bindPage } = (window as any).behavior
+        const body = document.querySelector('iframe')!.contentDocument!.body
+        const initial = [
+          { key: 'pane', value: 'left' },
+          { key: 'show', value: '0' },
+          { key: 'ready', value: '1' },
+        ]
+        const bindings = [
+          { target: 'p1b1', property: 'active', value: 'pane=left', when: 'show=1' },
+          {
+            target: 'p1b2',
+            property: 'active',
+            value: 'pane=right',
+            when: scope === 'scope' ? 'ready=1' : 'show=1',
+          },
+        ]
+        if (scope === 'several')
+          bindings.push({ target: 'p1b1', property: 'active', value: 'pane=right', when: 'ready=0' })
+        const plan = { initial, events: [], bindings }
+        const model = session(plan),
+          draw = bindPage(body, 0, ['left', 'right'], plan, model)
+        return [
+          ['1', 'right'],
+          ['0', 'left'],
+          ['1', 'left'],
+          ['1', 'right'],
+        ].map(([show, pane]) => {
+          model.fire({
+            feedback: '',
+            steps: [
+              { op: 'set', key: 'show', value: show },
+              { op: 'set', key: 'pane', value: pane },
+            ],
+          })
+          draw()
+          return [...body.querySelectorAll('button')].map((b) => [
+            b.getAttribute('aria-pressed'),
+            getComputedStyle(b).borderLeftColor,
+            getComputedStyle(b).fontWeight,
+          ])
+        })
+      }, scope)
+    }
+    const off = ['rgba(0, 0, 0, 0)', '400'],
+      on = ['rgb(34, 68, 102)', '600']
+    const right = [
+      ['false', ...off],
+      ['true', ...on],
+    ]
+    assert.deepEqual(await check('together'), [
+      right,
+      [
+        [null, ...on],
+        [null, ...off],
+      ],
+      [
+        ['true', ...on],
+        ['false', ...off],
+      ],
+      right,
+    ])
+    for (const scope of ['scope', 'several'])
+      assert.deepEqual((await check(scope))[0], [
+        ['false', ...on],
+        ['true', ...off],
+      ])
+  } finally {
+    await browser.close()
+  }
+})
