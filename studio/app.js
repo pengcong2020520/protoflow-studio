@@ -1773,6 +1773,9 @@ function mountInspector(b, doc, surface, locked, draft) {
     direct(current).forEach((el, j) => (el.nodeValue = before.text[j]))
     selectLayer(idx)
     stack()
+    // The last undo/redo disables its button before the document click
+    // listener runs. Keyboard shortcuts don't dispatch a click at all.
+    scheduleSave()
   }
   function paint() {
     const r = tip(current)
