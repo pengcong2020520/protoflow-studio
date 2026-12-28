@@ -61,13 +61,14 @@ export async function capture(
   code: string,
   file: string,
   sharedBrowser?: Browser,
+  columns: 2 | 3 = 3,
 ) {
   const ownBrowser = !sharedBrowser
   const browser = sharedBrowser ?? (await launchRenderer())
   let page: Awaited<ReturnType<Browser['newPage']>> | undefined
   try {
     page = await browser.newPage({
-      viewport: { width: 3 * W + 64, height: 80 + Math.ceil(pages.length / 3) * (H + 58) },
+      viewport: { width: columns * (W + 16) + 16, height: 80 + Math.ceil(pages.length / columns) * (H + 58) },
       deviceScaleFactor: 2,
       offline: true,
       javaScriptEnabled: false,
@@ -91,7 +92,9 @@ export async function capture(
     })
     await loadOfflineDocument(
       page,
-      '<!doctype html><meta charset="utf-8"><style>body{margin:0 16px;background:#282c32;color:#fff;text-align:center;font:bold 32px/48px monospace}header{font:bold 42px/75px monospace;letter-spacing:4px}main{display:grid;grid-template-columns:repeat(3,1fr);gap:10px 16px}iframe{display:block;border:0;background:white}</style><header>CODE ' +
+      '<!doctype html><meta charset="utf-8"><style>body{margin:0 16px;background:#282c32;color:#fff;text-align:center;font:bold 32px/48px monospace}header{font:bold 42px/75px monospace;letter-spacing:4px}main{display:grid;grid-template-columns:repeat(' +
+        columns +
+        ',1fr);gap:10px 16px}iframe{display:block;border:0;background:white}</style><header>CODE ' +
         code +
         '</header><main>' +
         frames.join('') +

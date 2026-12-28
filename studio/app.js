@@ -3708,7 +3708,6 @@ async function command(a) {
       if ((t.round + 1) * 3 < series(t).variants.length) changeRound(t.round + 1)
       else if (!network) {
         command('rounds')
-        flash('已看完这组样张，可以回看前面的轮次')
       } else if (isPrefetchingHere(t)) {
         await generate(t)
       } else if (activeEngine) {
@@ -3800,6 +3799,7 @@ async function command(a) {
             'Layers',
             stepNow().round === n,
           ]),
+        network ? '' : '已看完这组样张，选择轮次回看。',
       )
       break
     case 'round':

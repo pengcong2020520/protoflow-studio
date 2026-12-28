@@ -179,6 +179,7 @@ function optionStyles(
     unique(rows) ? [rows] : [...Map.groupBy(rows, (r) => r.el.parentElement).values()].filter(unique),
   )
   const treatments = new Map<HTMLElement, (on: boolean) => void>()
+  const labels = new Set<HTMLElement>()
   for (const group of groups) {
     const selected = group.filter((o) => o.selected)
     const normal = group.find((o) => !o.selected)
@@ -187,6 +188,14 @@ function optionStyles(
       'color',
       'fontWeight',
       'backgroundColor',
+      'borderTopStyle',
+      'borderRightStyle',
+      'borderBottomStyle',
+      'borderLeftStyle',
+      'borderTopWidth',
+      'borderRightWidth',
+      'borderBottomWidth',
+      'borderLeftWidth',
       'borderTopColor',
       'borderRightColor',
       'borderBottomColor',
@@ -209,8 +218,11 @@ function optionStyles(
     const changes = before.flatMap((node, i) => {
       if (i && rows.some((r) => r.nodes.length !== before.length)) return []
       return props.flatMap((prop) => {
-        if (i && prop !== 'color' && prop !== 'fontWeight') return []
-        const read = (el: HTMLElement) => el.style[prop] || (i ? getComputedStyle(el)[prop] : '')
+        // A label can carry its own fill and rule. Transfer explicit edge
+        // style, width and color together, including the absence of an edge.
+        // Computed defaults would draw borders where the designer used none.
+        const inherited = i && (prop === 'color' || prop === 'fontWeight')
+        const read = (el: HTMLElement) => el.style[prop] || (inherited ? getComputedStyle(el)[prop] : '')
         const a = read(node),
           b = read(after[i])
         // Different colors across unselected options describe content, not
@@ -221,6 +233,14 @@ function optionStyles(
     })
     if (!changes.length) continue
     for (const { el, nodes, selected } of rows) {
+      for (const node of nodes) {
+        if (
+          node.textContent?.trim() &&
+          (!node.style.backgroundImage || node.style.backgroundImage === 'none') &&
+          !node.querySelector(':scope > svg[role="img"]')
+        )
+          labels.add(node)
+      }
       treatments.set(el, (on) => {
         if (on === selected) return
         for (const { i, prop, a, b } of changes) {
@@ -230,7 +250,7 @@ function optionStyles(
       })
     }
   }
-  return treatments
+  return { treatments, labels }
 }
 
 export function bindPage(
@@ -285,7 +305,7 @@ export function bindPage(
       if (r.property === 'active') {
         const on = matches(r.value)
         el.setAttribute('aria-pressed', String(on))
-        const apply = options.get(el)
+        const apply = options.treatments.get(el)
         if (apply) {
           apply(on)
           continue
@@ -307,6 +327,9 @@ export function bindPage(
         const c = format(r.value)
         if (!c) continue
         if (!/^#[a-f\d]{6}$/i.test(c)) throw Error('无效色值 ' + r.target)
+        // A data-part alias can point to the option itself, not a swatch.
+        // Let the group own its approved label paint regardless of rule order.
+        if (options.labels.has(el)) continue
         // A text-only status is an ink change. A container or illustration
         // keeps its lettering and changes the underlying surface instead.
         if (el.querySelector(':scope > svg[role="img"]')) {
