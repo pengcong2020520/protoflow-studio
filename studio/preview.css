@@ -2012,6 +2012,9 @@ dialog.large-modal {
   flex: 1;
   font-size: 14px;
 }
+.detail-footer {
+  display: contents;
+}
 .pager {
   justify-content: center;
   gap: 16px;
@@ -2808,6 +2811,20 @@ dialog.large-modal {
 .lanehead {
   font-weight: 555;
 }
+@media (max-width: 780px), (min-width: 1200px) {
+  .variant .v-name .redraw-btn {
+    width: auto;
+    min-width: 44px;
+    gap: 3px;
+    font-size: 12px;
+  }
+  .variant .v-name .redraw-btn::after {
+    content: '重画';
+  }
+}
+.confirm-redraw .modal-head p {
+  white-space: pre-line;
+}
 .mobile-tabs,
 .mobile-gallery {
   display: none;
@@ -2888,22 +2905,103 @@ dialog.large-modal {
     padding: 6px 12px 0;
   }
   .variant.phone-visible {
-    display: flex;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) repeat(3, auto);
+    grid-template-rows: minmax(44px, auto) 1fr auto;
+    align-items: center;
+    column-gap: 8px;
   }
+  /* Give each control its own hit area. A floating swatch covered the
+     redraw button when the title, palette and two actions shared a row. */
   .variant .varnum,
+  .variant .v-name .grow,
   .variant .colors > span:not(.dots),
   .variant .colors > .ico {
     display: none;
   }
   .variant .colors {
-    position: absolute;
-    right: 47px;
-    top: 6px;
+    grid-area: 1 / 2;
+    align-self: center;
     margin: 0;
   }
   .variant .v-name {
-    margin: 0 0 5px 2px;
+    display: contents;
+  }
+  .variant .v-name h3 {
+    grid-area: 1 / 1;
+    min-width: 0;
+  }
+  .variant .v-name .ico-btn {
+    min-width: 44px;
+    height: 44px;
+    margin: 0;
+  }
+  .review-link .review-arrow {
+    display: inline;
+  }
+  dialog.detail[open]:has(.detail-footer) {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    padding-bottom: 9px;
+  }
+  .detail:has(.detail-footer) .modal-head {
+    flex: none;
+    margin-bottom: 10px;
+  }
+  .detail:has(.detail-footer) .inspect {
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scroll-padding-bottom: 61px;
+    scrollbar-width: thin;
+    margin-right: -9px;
+    padding-right: 10px;
+  }
+  .detail:has(.detail-footer) .inspect-side {
+    display: contents;
+  }
+  .detail:has(.detail-footer) .phone-full {
+    width: min(100%, 375px, max(238px, calc((100dvh - 208px) * 0.53116)));
+  }
+  .detail:has(.detail-footer) .why {
+    flex: none;
+    overflow: visible;
+  }
+  .detail-footer {
+    background: white;
+    border-top: 1px solid var(--line);
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    position: sticky;
+    bottom: 0;
+    padding-top: 8px;
+    z-index: 1;
+  }
+  .detail-footer .choosebar {
+    flex: 1;
+    margin: 0;
+    min-width: 0;
+  }
+  .detail-footer .choosebar button {
+    font-size: 13px;
+    padding-inline: 4px;
+    white-space: normal;
     min-height: 44px;
+  }
+  .detail-footer .pager {
+    margin: 0;
+    gap: 2px;
+    white-space: nowrap;
+  }
+  .detail-footer .pager .ico-btn {
+    width: 44px;
+    height: 44px;
+  }
+  .variant .mini-phone,
+  .variant .v-actions {
+    grid-column: 1 / -1;
   }
   .variant .mini-phone {
     width: min(100%, max(215px, calc((100dvh - 354px) * 0.53116)));
@@ -2938,6 +3036,14 @@ dialog.large-modal {
   .exploring .titles .review-link {
     padding-inline: 3px;
     font-size: 12px;
+    gap: 2px;
+  }
+  .exploring .titles .review-link .ico:not(.review-arrow) {
+    display: none;
+  }
+  .exploring .actions .delegate {
+    font-size: 12px;
+    padding-inline: 5px;
   }
   .exploring .titles .turn {
     padding: 0 0 0 2px;
@@ -2948,7 +3054,10 @@ dialog.large-modal {
   }
 }
 @media (max-width: 358px) {
-  .review-link svg,
+  .exploring .top-left .sep,
+  .exploring .actions .delegate .ico,
+  .exploring .mobile-gallery span,
+  .review-link svg:not(.review-arrow),
   .exploring .actions .next .ico {
     display: none;
   }

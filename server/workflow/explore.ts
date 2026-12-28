@@ -7,6 +7,13 @@ import { directionCollision, labelKey, repeatedLayout, occupiedAreas, occupiedGu
 import { avoidanceSheet, avoidGuide, reviewScreens } from './review'
 import { reviewCraft } from './craft'
 import { conflicts, previousConflicts, withLocalReview } from './local-review'
+import {
+  avoidanceFeedback,
+  conflictSource,
+  redrawFailure,
+  reviewInputs,
+  verifiedNeighbours,
+} from './redraw-review'
 import { anchors } from '../graph/anchors'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -334,7 +341,7 @@ export function explore(
               agent,
               'recipes',
               task +
-                '三套均沿用 visual，切勿以换色、换标题或给同一模板增减装饰充当不同方案。分别规划第一眼看到的对象、占比、操作动线与主要控件位置。共同保留上级页的用语、数据与必要操作，返回是导航，不要抢占主操作的视觉层级。',
+                '三套均沿用 visual，共同保留上级页的用语、数据与必要操作。先为每套明确第一眼看到的对象、相对面积、阅读顺序、主要控件位置和实际操作路径。遮住标题和颜色后仍应能从主体轮廓认出是哪一版，不要三套共用一个分区模板再挪动按钮或装饰。返回是导航，不要抢占主操作的视觉层级。',
               planning,
               chatImages,
             )
@@ -457,7 +464,7 @@ export function explore(
                     : '') +
                   (compare
                     ? '按自己提出的 direction 落实版面、视觉和操作细节。otherLayouts 仅供避让，主内容区占比、主操作位置与这些构图拉开差距。忠实表现具体业务对象，不要省略核心操作或额外引入无关功能。所有按钮留出完整的点击区域。'
-                    : '严格复用已选设计的字阶、控件形状、间距、材质和图形语言。若有 styleSource，提取其中的可复用图形和控件，保留同一对象的造型、颜色、细节与初始状态。以当前页面职责调整构图，不照抄无关内容。') +
+                    : '严格复用已选设计的字阶、控件形状、间距、材质和图形语言。若有 styleSource，提取其中的可复用图形和控件，保留同一对象的造型、颜色、细节与初始状态。按本版 plan 落实主内容的面积、阅读顺序与实际操作路径。otherLayouts 是同一步的其他构图，仅用来避让。不能照抄参考页的大区块结构或无关内容。') +
                   issue,
                 {
                   ...data,
@@ -476,7 +483,7 @@ export function explore(
                         ...plans.filter((p) => p.variantKey !== key).map((p) => p.direction!.brief),
                         ...priorDirections.slice(-9).map((d) => d.layout),
                       ]
-                    : undefined,
+                    : plans.filter((p) => p.variantKey !== key).map((p) => p.recipe),
                 },
                 chatImages,
               )
@@ -623,6 +630,7 @@ export function explore(
             round.reviews.push(review)
             const { redraw, checks } = review
             if (!redraw.length) {
+              round.reviewInputs = reviewInputs(round, history)
               round.reviewState = 'done'
               const peers = review.local?.workspaceScreens ?? 0
               step(
@@ -745,8 +753,7 @@ export function redrawCard(
       p.rules = projectRules(opts.rules, p.rules)
       const pool = createBrowserPool()
       const refFiles = materializeRefs(referenceImages)
-      const chatImages = refFiles.files
-      const refTask = refFiles.files.length ? '请参考附带的参考图片理解用户期望的构图与视觉元素。' : ''
+      const sheets = avoidanceSheet()
       const drawReqTask = userRequest
         ? '。必须严格落实用户最新明确要求：' + userRequest + '，不可遗漏其中的核心组件、状态文案或交互操作。'
         : ''
@@ -764,6 +771,20 @@ export function redrawCard(
               : round.layoutGroup !== undefined && r.layoutGroup === round.layoutGroup && !userRequest),
         )
         const siblings = others.map((c) => c.recipe)
+        const earlier = history.flatMap((r) => r.cards)
+        const compareOriginal = compareMode || !userRequest
+        // The designer sees only this project's alternatives. A user attachment
+        // is a positive reference and must never be mixed with an avoidance sheet.
+        const avoid = !detached && compareOriginal && !refFiles.files.length
+        const chatImages = avoid
+          ? await sheets.draw([...earlier, ...others, oldCard], await pool.get())
+          : refFiles.files
+        const refTask = avoid
+          ? avoidGuide + (compareMode ? '也要避开相同的视觉风格。' : '保留品牌风格，只改变构图。')
+          : refFiles.files.length
+            ? '请参考附带的参考图片理解用户期望的构图与视觉元素。'
+            : ''
+        const prior = verifiedNeighbours(round, history, key)
         const data = {
           ...context(p),
           path,
@@ -773,26 +794,14 @@ export function redrawCard(
           visual: lockedVisual,
           requiredPages: required.length ? required : undefined,
         }
-        const siblingVisuals = others.map((c) => round.visuals?.[c.variantKey]).filter(Boolean) as Visual[]
-        const siblingDirections = others
-          .map((c) => round.directions?.[c.variantKey])
-          .filter(Boolean)
-          .map((d) => ({ layout: d!.layout, style: d!.style, brief: d!.brief }))
-        const priorDirections = compareMode
-          ? [
-              ...history.flatMap((r) =>
-                Object.values(r.directions ?? {}).map(({ layout, style, brief }) => ({
-                  layout,
-                  style,
-                  brief,
-                })),
-              ),
-              ...siblingDirections,
-            ]
-          : []
-        const priorVisuals = compareMode
-          ? [...history.flatMap((r) => Object.values(r.visuals ?? {})), ...siblingVisuals]
-          : []
+        // The original is a negative example in free exploration. Keep it
+        // last, as on the avoidance sheet, even when replacing an early round.
+        const compareRounds = compareMode ? [...history, { ...round, cards: [...others, oldCard] }] : []
+        const occupied = occupiedAreas(compareRounds)
+        const priorDirections = compareRounds.flatMap((r) =>
+          Object.values(r.directions ?? {}).map(({ layout, style, brief }) => ({ layout, style, brief })),
+        )
+        const priorVisuals = compareRounds.flatMap((r) => Object.values(r.visuals ?? {}))
         const discarded: unknown[] = [
           {
             variantKey: key,
@@ -803,11 +812,7 @@ export function redrawCard(
             direction: round.directions?.[key],
           },
         ]
-        const feedback =
-          round.reviews
-            ?.at(-1)
-            ?.checks.filter((c) => (c.similarStyle || c.similarLayout) && c.pair.split('/').includes(key)) ??
-          []
+        let feedback: VisualReview['checks'] | undefined
         let issue = ''
         step('正在单独重新设计方案 ' + key)
         for (let attempt = 0; attempt < 2; attempt++) {
@@ -819,25 +824,23 @@ export function redrawCard(
             const result = await call(
               agent,
               'visual-replacement',
-              redesignTask(key, issue) + (prompt ? '。用户补充要求：' + prompt : '') + drawReqTask + refTask,
+              redesignTask(key, issue, 'request') +
+                (prompt ? '。用户补充要求：' + prompt : '') +
+                drawReqTask +
+                refTask +
+                (avoid ? '附图最后一张是本次要替换的原稿。' : '') +
+                (avoid && feedback ? 'feedback 中的 avoidLabel 指向附图中上次重画仍然撞稿的画面。' : '') +
+                (occupied.length ? occupiedGuide : ''),
               {
                 ...data,
                 compare: true,
                 excludedVisuals: priorVisuals,
                 excludedDirections: priorDirections,
+                occupied,
                 path: path.map(({ htmlFragment, ...summary }) => summary),
                 current: others.map(({ htmlFragment, ...summary }) => summary),
                 discarded,
-                feedback: feedback.length
-                  ? feedback
-                  : [
-                      {
-                        pair: key + '/OLD',
-                        similarLayout: true,
-                        similarStyle: true,
-                        evidence: '用户主动请求更换该版',
-                      },
-                    ],
+                feedback,
                 key,
               },
               chatImages,
@@ -881,20 +884,9 @@ export function redrawCard(
             autoPolish: true,
           })
           signal.throwIfAborted()
-          const compareRounds: Round[] = [
-            ...history,
-            {
-              ...round,
-              cards: others,
-              geometry: Object.fromEntries(
-                others
-                  .map((c) => [c.variantKey, round.geometry?.[c.variantKey]])
-                  .filter(([, g]) => Boolean(g)),
-              ),
-            },
-          ]
           const dupRecipe =
-            excluded.includes(signature(card.recipe)) && signature(card.recipe) !== signature(oldCard.recipe)
+            excluded.includes(signature(card.recipe)) &&
+            (compareMode || signature(card.recipe) !== signature(oldCard.recipe))
           const repeated = compareMode && repeatedLayout(compareRounds, card.htmlFragment, geometry)
           const visualConflict =
             compareMode &&
@@ -926,6 +918,14 @@ export function redrawCard(
           }
           if (issue) {
             check(attempt === 0, '方案 ' + key + ' 重画仍不符合要求。' + issue)
+            if (compareMode)
+              discarded.push({
+                title: card.title,
+                recipe: card.recipe,
+                visual: nextVisual,
+                direction: nextDirection,
+                issue,
+              })
             step('正在进一步优化方案 ' + key + ' 的排版与配色…')
             continue
           }
@@ -945,11 +945,10 @@ export function redrawCard(
             step('方案 ' + key + ' 已重画')
             return 'waiting'
           }
-          // Keep the accepted card intact until the new three-card set passes.
-          // A history label can refer to a different page after another round
-          // is edited, so a manual replacement starts a new full comparison.
+          // Keep the original intact. Unverifiable pairs are always rechecked,
+          // including on legacy projects without document identities.
           let verified: VisualReview | undefined
-          const earlier = history.flatMap((r) => r.cards)
+          let verifiedInputs: Round['reviewInputs']
           if (compareMode || round.visualMode === 'shared') {
             step('正在复核重画后的方案 ' + key)
             const candidate = {
@@ -961,14 +960,18 @@ export function redrawCard(
             const observed = await reviewScreens(candidate.cards, earlier, call, {
               browser,
               layoutOnly: !compareMode,
+              previous: prior.checks,
+              changed: new Set([key]),
+              replaced: compareOriginal ? oldCard : undefined,
             })
+            if (prior.checks.length) observed.reused = prior.reused
             signal.throwIfAborted()
             verified = withLocalReview(
               observed,
               candidate,
               history,
               compareMode ? visualPeers(p, opts.peerIds) : [],
-              !compareMode && userRequest
+              !compareOriginal
                 ? undefined
                 : {
                     key,
@@ -981,10 +984,22 @@ export function redrawCard(
                 (compareMode
                   ? '实图仍有相似，请重新构思布局和视觉。'
                   : '实图仍有相似，沿用当前视觉，请重新构思布局。') + hits.map((c) => c.evidence).join('。')
-              check(
-                !attempt && hits.every((c) => c.pair.split('/').includes(key)),
-                '重画未通过相似性复核，已保留原方案，请重试',
-              )
+              const frozen = hits.find((c) => !c.pair.split('/').includes(key))
+              if (attempt || frozen) {
+                const hit = frozen ?? hits[0]
+                if (p.job) p.job.redrawConflict = conflictSource(hit, history)
+                throw new PublicFailure('CHECK', redrawFailure(hit, key, verified.replacement?.pair))
+              }
+              // The same job is retrying just one slot. Keep confirmations
+              // for pairs that exclude it, even on a legacy first review.
+              for (const check of verified.checks) {
+                if (check.pair.split('/').includes(key) || prior.reused[check.pair]) continue
+                prior.checks.push(check)
+                prior.reused[check.pair] = check.pair
+              }
+              feedback = avoid
+                ? avoidanceFeedback(hits, key, earlier.length, others, verified.replacement?.pair)
+                : hits
               discarded.push({
                 title: card.title,
                 recipe: card.recipe,
@@ -994,6 +1009,7 @@ export function redrawCard(
               step('看图发现相似，重新设计 ' + key)
               continue
             }
+            verifiedInputs = reviewInputs(candidate, history)
           }
           signal.throwIfAborted()
           const idx = round.cards.findIndex((c) => c.variantKey === key)
@@ -1005,6 +1021,7 @@ export function redrawCard(
           if (geometry) round.geometry = { ...round.geometry, [key]: geometry }
           if (verified) {
             round.reviews = [verified]
+            round.reviewInputs = verifiedInputs
             round.comparedScreens = earlier.length
             round.reviewState = 'done'
           }
@@ -1014,6 +1031,7 @@ export function redrawCard(
         }
         throw new PublicFailure('CHECK', '单卡重画未完成')
       } finally {
+        sheets.dispose()
         refFiles.cleanup()
         await pool.close()
       }

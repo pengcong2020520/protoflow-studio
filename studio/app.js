@@ -15,7 +15,7 @@ import { assemble, reviewCopy, withChanges } from './panorama'
 import { layout } from '../shared/layout'
 import { inspectTheme, measureTheme, themeIssues } from './acceptance'
 import { lint } from '../shared/lint'
-import { initialRules, projectRules, acceptedRound, passedReview } from '../shared/project'
+import { initialRules, projectRules, acceptedRound, passedReview, redrawProblem } from '../shared/project'
 import {
   pages,
   nearest,
@@ -228,6 +228,7 @@ let idleTimer
 /** @type {{label:string;run:()=>Promise<void>}|null} */
 let pendingAfterConnect = null
 const lastStepError = {}
+const redrawProblems = new WeakMap()
 function isStreamingHere(t = stepNow()) {
   const { stream } = workFor()
   return stream?.mode === 'generate' && stream.stepId === t.id
@@ -528,7 +529,7 @@ function topbar(isBoard = false) {
  ${btn('home', brand, 'home-link', 'title="返回项目空间" aria-label="返回项目空间"')}<span class="sep"></span>${btn('projects', iconProject(current) + '<span>' + (current.live ? '' : '示例 · ') + esc(current.title) + '</span>' + i('ChevronDown', 14), 'soft pname', 'aria-label="切换项目"')}
  </div><div class="tabs">${tab('方案探索', 'study', 'PanelsTopLeft')}${tab('全景画板', 'board', 'Workflow')}</div>
  <div class="top-right">${saveBadge()}${engineBtn()}
- ${isBoard ? btn('checks', i('CircleCheck', 16) + '规范检查', 'soft engine') + btn('play', i('Play', 15) + '<span>交互预览</span>', 'outline play-tour', 'aria-label="交互预览"') + btn('export', i('Download', 16) + '导出', 'primary') : btn('createboard', i('Workflow', 16) + '生成全景图', 'primary full-action', s.steps.first.selected === null ? 'disabled title="选好首屏后生成全景图"' : '') + btn('gallery', i('GalleryHorizontalEnd', 16) + '全部方案', 'soft mobile-gallery')}</div>
+ ${isBoard ? btn('checks', i('CircleCheck', 16) + '规范检查', 'soft engine') + btn('play', i('Play', 15) + '<span>交互预览</span>', 'outline play-tour', 'aria-label="交互预览"') + btn('export', i('Download', 16) + '导出', 'primary') : btn('createboard', i('Workflow', 16) + '生成全景图', 'primary full-action', s.steps.first.selected === null ? 'disabled title="选好首屏后生成全景图"' : '') + btn('gallery', i('GalleryHorizontalEnd', 16) + '<span>全部方案</span>', 'soft mobile-gallery', 'aria-label="全部方案"')}</div>
  </div>`
 }
 const rules = initialRules.map((r) => r.label)
@@ -741,8 +742,7 @@ function dots(v) {
   )
 }
 const caption = (c) => c.v.name.replace(/风$/, '')
-const actionLabel = (t) =>
-  t.id === 'style' ? '选此风格，设计首屏' : t.id === 'first' ? '选为首屏' : '选用此版'
+const actionLabel = (t) => (t.id === 'style' ? '选用并设计首屏' : t.id === 'first' ? '选为首屏' : '选用此版')
 function studyCard(c) {
   const v = c.v,
     j = c.index % 3,
@@ -862,11 +862,15 @@ function reviewLink(reviews, blocked) {
   const updated = [...new Set(changes)].join('、')
   const status = blocked ? '比对未通过' : latest.checks.length + ' 对通过'
   const note = updated ? '已重画 ' + updated : ''
+  const label = esc(['查看画面比对记录', status, note].filter(Boolean).join('，'))
   return btn(
     'review',
-    i('ScanEye', 15) + status + (note ? '<span>· ' + esc(note) + '</span>' : ''),
+    i('ScanEye', 15) +
+      (blocked ? status : '查看比对 · ' + status) +
+      (note ? '<span>· ' + esc(note) + '</span>' : '') +
+      i('ChevronRight', 13, 'review-arrow'),
     'review-link' + (blocked ? ' unresolved' : ''),
-    'title="' + esc([status, note, '查看画面比对记录'].filter(Boolean).join('，')) + '"',
+    'title="' + label + '" aria-label="' + label + '"',
   )
 }
 function study() {
@@ -890,6 +894,13 @@ function study() {
     lastStepError[pid() + ':' + t.id] ||
     (t.retryBatch === true ? '上次生成未完成，已保留之前的方案。' : '') ||
     (blocked ? '这轮未通过看图复核，保留预览。请重新生成后再选用。' : '')
+  const rejected = redrawProblems.get(t)
+  const showRejection =
+    rejected &&
+    !streaming &&
+    !stepErr &&
+    r === rejected.round &&
+    originals(t).variants[rejected.index] === rejected.card
   const emptyStageHtml =
     !streaming && !roundItems().length
       ? `<div class="empty-stage">
@@ -915,10 +926,19 @@ function study() {
  ${streaming ? '' : reviewLink(reviews, blocked)}</div>
  <div class="actions">${btn('gallery', i('GalleryHorizontalEnd', 16) + '全部 ' + total + ' 版', 'soft all')}<span class="sep"></span>${nextBtnHtml(t)}${delegateBtn}</div></div>
  ${streamBarHtml(t)}
+ ${showRejection ? `<div class="redraw-problem" role="alert">${i('CircleAlert', 16)}<span>${esc(rejected.message)}</span></div>` : ''}
  ${stepErr && !streaming && roundItems().length ? `<div class="stream-bar problem" role="alert">${esc(stepErr)}<span class="grow"></span>${btn('more', '重新生成', 'soft')}</div>` : ''}
  <div class="mobile-tabs">${letters.map((l, j) => btn('switch:' + j, '方案 ' + l + (t.selected === r * 3 + j ? i('Check', 14) : ''), 'switchtab ' + ((t.mobileChoice || 0) === j ? 'on' : ''), 'aria-pressed="' + ((t.mobileChoice || 0) === j) + '"')).join('')}</div>
  ${emptyStageHtml || '<div class="study">' + cardsHtml + '</div>'}
  </div></section>`
+  const path = $('.steps', root)
+  const here = $('.here', path)
+  if (here && path.scrollWidth > path.clientWidth) {
+    const viewport = path.getBoundingClientRect()
+    const item = here.getBoundingClientRect()
+    if (item.right > viewport.right || item.left < viewport.left)
+      path.scrollLeft += item.left - viewport.left - (viewport.width - item.width) / 2
+  }
   showAttachment()
   if (notesForStep(s, t).length) $('.dialog-feed').scrollTop = $('.dialog-feed').scrollHeight
   schedulePrefetch()
@@ -2733,6 +2753,7 @@ async function generate(t, token = ++task, opts = {}) {
   if (!prefetch) {
     delete t.retryBatch
     delete lastStepError[projId + ':' + t.id]
+    redrawProblems.delete(t)
   }
   if (blocking) {
     progress(
@@ -2926,15 +2947,16 @@ async function startRedraw(index, confirmed = false) {
   if (!confirmed && t.selected === index && (style ? s.series.first?.variants.length : t.children.length)) {
     show(
       modalTitle(
-        '重画已选方案',
+        '重画方案 ' + letters[index % 3] + ' · ' + (style ? caption(origCard) : origCard.title),
         style
-          ? '重画通过后，将归档首屏及下级要求，重新设计所有页面。原画板保留。'
-          : '将保留未变的入口。变更或移除的分支及其下级需要重新设计，相关要求和附图会归档。原画板保留。',
+          ? '通过复核后只替换这一稿，其他风格和原画板保留。\n\n首屏及下级页面需要按新风格重新设计，原有要求和附图会归档。'
+          : '通过复核后只替换这一稿，原画板和未变的入口保留。\n\n变更或移除的分支及其下级需要重新设计，相关要求和附图会归档。',
       ) +
         '<div class="end">' +
         btn('hide', '取消', 'soft') +
         btn('confirm-redraw:' + index, '确认重画', 'primary') +
         '</div>',
+      'confirm-redraw',
     )
     return
   }
@@ -2962,6 +2984,8 @@ async function startRedraw(index, confirmed = false) {
     statusText: '单独重新构思 ' + variantKey + ' 版…',
   }
   work.redraw = jobState
+  redrawProblems.delete(t)
+  $('.redraw-problem')?.remove()
   refreshStreamDom()
   try {
     const start = await api('projects/' + remoteId + '/explore/redraw', {
@@ -2996,7 +3020,15 @@ async function startRedraw(index, confirmed = false) {
       flash('已停止单卡重画')
       return
     }
-    if (p.job?.status === 'error') throw Error(p.job.steps.at(-1))
+    if (p.job?.status === 'error') {
+      redrawProblems.set(t, {
+        index,
+        round: Math.floor(index / 3),
+        card: origCard,
+        message: variantKey + ' 版未替换。' + redrawProblem(p.job, rawList.variants),
+      })
+      return
+    }
     let updatedCard, updatedVisual, updatedDir, checkedRound
     if (detached && p.job?.redrawnCard) {
       updatedCard = p.job.redrawnCard.card
@@ -3215,6 +3247,7 @@ function detail(n, kind = 'screen') {
   // show() replaces the dialog body. Keep the same logical control alive
   // for keyboard users, including after advancing to the end of the pager.
   const previousFocus = modal.open && modal.querySelector(':focus')
+  const showNotes = kind === 'palette' || (modal.open && n === viewing && $('.detailtabs', modal))
   let focus = ''
   if (previousFocus) {
     if (previousFocus.closest('.pager')) {
@@ -3246,21 +3279,33 @@ function detail(n, kind = 'screen') {
     modalTitle(caption(d), '第 ' + (1 + Math.floor(n / 3)) + ' 轮　·　方案 ' + d.key) +
       `<div class="inspect"><div class="phone-full">${picture(d.id, caption(d) + ' 首屏')}</div>
  <div class="inspect-side"><div class="detailtabs">${btn('enlarge:' + n, '设计思路', kind === 'screen' ? 'on' : '', 'aria-pressed="' + (kind === 'screen') + '"')}${btn('palette:' + n, '视觉规范', kind !== 'screen' ? 'on' : '', 'aria-pressed="' + (kind !== 'screen') + '"')}</div><div class="why">${kind === 'screen' ? notes : palette}</div>
- <div class="choosebar">${btn('pick:' + n, actionLabel(stepNow()), 'primary', canSelect(stepNow(), n) && !workFor().redraw ? '' : 'disabled')}</div>
- <div class="pager">${tool('prev', 'ChevronLeft', '上一版', '', 18, n > 0 ? '' : 'disabled')}<span>${n + 1} / ${vs.length}</span>${tool('advance', 'ChevronRight', '下一版', '', 18, n < vs.length - 1 ? '' : 'disabled')}</div></div></div>`,
+ <div class="detail-footer">
+ <div class="choosebar">${btn('pick:' + n, selectedId(n) ? i('Check', 16) + '已选用，继续' : actionLabel(stepNow()), 'primary', canSelect(stepNow(), n) && !workFor().redraw ? '' : 'disabled')}</div>
+ <div class="pager">${tool('prev', 'ChevronLeft', '上一版', '', 18, n > 0 ? '' : 'disabled')}<span>${n + 1} / ${vs.length}</span>${tool('advance', 'ChevronRight', '下一版', '', 18, n < vs.length - 1 ? '' : 'disabled')}</div></div></div></div>`,
     'large-modal detail',
     focus,
   )
+  const content = $('.inspect', modal)
+  if (showNotes && content.scrollHeight > content.clientHeight) {
+    // On a phone the tabs are below the artwork. Keep the chosen panel in
+    // view instead of resetting to the top of the illustration on every tap.
+    content.scrollTop =
+      $('.detailtabs', content).getBoundingClientRect().top - content.getBoundingClientRect().top
+  }
 }
 function reviews() {
   const list = bundle().reviews[stepNow().round]
-  const count = list.slice(0, -1).reduce((s, r) => s + r.redraw.length, 0)
+  const redrawn = [...new Set(list.slice(0, -1).flatMap((r) => r.redraw))].join('、')
   const history = list.some((r) => r.checks.some((c) => c.pair.includes('/H')))
+  const last = list.at(-1)
+  const reused = Object.keys(last?.reused || {}).length
   const intro = [
     stepNow().id !== 'style' || current.brand ? '沿用选定风格，核对排版与操作位置。' : '',
-    count ? '本轮自动重画 ' + count + ' 次。' : '',
+    redrawn ? '已重画 ' + redrawn + '，以下先列最新复查结果。' : '',
     'A、B、C 是本轮方案。',
     history ? 'H 代表本项目的历史方案。' : '',
+    reused ? '其中 ' + reused + ' 对画面未变，沿用原图结论。' : '',
+    last?.replacement ? '另已比对重画前后的两版。' : '',
   ].join('')
   const body = list
     .map((r, j) => {
@@ -3272,13 +3317,28 @@ function reviews() {
       const summary = hits.length
         ? (j < list.length - 1 ? '已重画 ' : '未通过 · ') + r.redraw.map(esc).join('、')
         : r.checks.length + ' 对通过'
-      const rows = (hits.length ? hits : r.checks).map((c) => {
-        const reason = [c.similarLayout && '构图', c.similarStyle && '风格'].filter(Boolean).join('和')
-        const label = reason ? (c.local ? '本机' : '看图') + ' · ' + reason + '相似　' : ''
-        return `<div class="record"><span>${esc(c.pair).replace('/', ' 与 ')}</span><p>${label}${esc(c.evidence).replaceAll('；', '，').replaceAll('：', '，')}</p></div>`
-      })
+      const findings = hits.length ? hits : r.replacement ? [r.replacement, ...r.checks] : r.checks
+      const rows = []
+      for (const [pair, results] of Map.groupBy(findings, (c) => c.pair)) {
+        const details = results.map((c) => {
+          const reason = [c.similarLayout && '构图', c.similarStyle && '风格'].filter(Boolean).join('和')
+          const original = r.reused?.[c.pair]
+          const label = reason
+            ? (c.local ? '本机' : '看图') + ' · ' + reason + '相似　'
+            : c === r.replacement
+              ? esc(c.pair.split('/')[1]) + ' 为重画前的原稿　'
+              : original
+                ? '沿用原图 ' + esc(original).replace('/', ' 与 ') + '　'
+                : ''
+          return `<p>${label}${esc(c.evidence).replaceAll('；', '，').replaceAll('：', '，')}</p>`
+        })
+        rows.push(
+          `<div class="record"><span>${esc(pair).replace('/', ' 与 ')}</span>${details.join('')}</div>`,
+        )
+      }
       return `<section class="audit"><div class="audit-head${hits.length ? ' unresolved' : ''}"><b>${j ? '复查 ' + j : '首次比对'}</b><span>${summary}</span></div>${workspace ? '<p class="muted">另在本机与其他项目的 ' + esc(workspace) + ' 版对照。W 代表本机样张，未发送给模型。</p>' : ''}${rows.join('')}</section>`
     })
+    .reverse()
     .join('')
   show(
     modalTitle('画面比对记录', intro) +

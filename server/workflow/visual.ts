@@ -27,7 +27,11 @@ export const paintTask =
   artworkTask +
   '逐字检查实际文案，去除内部指令、占位词、重复说明、无效小标签和对页面本身的介绍。需要说明数据或操作为模拟时简短提示一次。' +
   '把业务约束转成操作结果和当前值。界面中只写服务于当下决策的内容。禁止提前写出未发生的操作将导致哪些计数变化、跳转后要验收的数值或其他页面应该怎样同步。简短说明操作后果、确认提交前的真实变更预览或历史变化可按需保留。不要把页内、就地、占位、交互说明当成状态标签。'
-export function redesignTask(key: string, issue = '', change: 'both' | 'style' | 'layout' = 'both') {
+export function redesignTask(
+  key: string,
+  issue = '',
+  change: 'both' | 'style' | 'layout' | 'request' = 'both',
+) {
   const aim =
     change === 'style'
       ? '只发现风格重复。以 original 的页面为底稿，保留已有布局、操作动线、关键操作位置与内容。重做表面明暗、主辅色、控件轮廓、字形、层级节奏和图形语言，不能只改色值。'
@@ -35,7 +39,10 @@ export function redesignTask(key: string, issue = '', change: 'both' | 'style' |
         ? '只发现构图重复。复用 original 的视觉系统，重新组织主次区域的面积、相对位置和操作路径，形成全新阅读顺序。'
         : '改变视觉重心、区域关系、操作路径和整体视觉语言。'
   return (
-    '截图审查发现相似。请针对 feedback 中的可见问题，重新构思并绘制一个完整的首屏，variant.variantKey 保持 ' +
+    (change === 'request'
+      ? '用户要求更换一版。discarded 中的原稿和退稿都是要避开的方向。请从用户任务出发，选择已有方案未采用的第一眼焦点、内容主次和操作位置。先确认去掉颜色和文案也能一眼区分，再设计一套区别于所有旧稿的字形、明暗、材质与控件轮廓。'
+      : '截图审查发现相似。请针对 feedback 中的可见问题，') +
+    '重新构思并绘制一个完整的首屏，variant.variantKey 保持 ' +
     key +
     '。' +
     aim +
