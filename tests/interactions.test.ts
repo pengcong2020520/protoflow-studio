@@ -500,6 +500,83 @@ test('选中时复用同组单边线，不重画外框，不改变独立主操�
   }
 })
 
+test('独立开关保留设计的文字、图标和底色，同一行的不同状态不能互换外观', async (t) => {
+  if (!chromePath) return t.skip()
+  const code = await build({
+    entryPoints: ['studio/behavior.ts'],
+    bundle: true,
+    write: false,
+    format: 'iife',
+    globalName: 'actions',
+  })
+  const browser = await chromium.launch({ executablePath: chromePath })
+  try {
+    const page = await browser.newPage()
+    await page.setContent(
+      '<body style="color:#f4f5ec;background:#131617;--pf-active:#d5ec67">' +
+        '<div><button data-action="pin" style="color:#14201d;background:#d5ec67;box-shadow:0 1px 2px black">' +
+        '<svg width="12" height="12" fill="currentColor"><circle cx="6" cy="6" r="4"/></svg>固定</button></div>' +
+        '<div><button data-action="sound" style="color:#fff;background:#145337">声音</button>' +
+        '<button data-action="notice" style="color:#204715;background:#fff">提醒</button></div></body>',
+    )
+    await page.addScriptTag({ content: code.outputFiles[0].text })
+    const result = await page.evaluate(() => {
+      const { session, bindPage } = (window as any).actions
+      const keys = ['pin', 'sound', 'notice']
+      const plan = {
+        initial: keys.map((key) => ({ key, value: key === 'sound' ? '1' : '0' })),
+        events: [],
+        bindings: keys.map((key, i) => ({ target: 'p1b' + (i + 1), property: 'active', value: key + '=1' })),
+      }
+      const runtime = session(plan)
+      const draw = bindPage(document.body, 0, keys, plan, runtime)
+      const [original, first, changed, repeated, restored] = ['before', 'first', 'on', 'repeat', 'reset'].map(
+        (phase) => {
+          if (phase === 'on') {
+            runtime.fire({
+              feedback: '',
+              steps: keys.map((key) => ({ op: 'set', key, value: key === 'sound' ? '0' : '1' })),
+            })
+          }
+          if (phase === 'reset')
+            runtime.fire({
+              feedback: '',
+              steps: plan.initial.map(({ key, value }) => ({ op: 'set', key, value })),
+            })
+          if (phase !== 'before') draw()
+          return Array.from(document.querySelectorAll('button'), (el) => {
+            const s = getComputedStyle(el)
+            const icon = el.querySelector('svg')
+            return {
+              pressed: el.getAttribute('aria-pressed'),
+              paint: [s.color, s.backgroundColor, icon && getComputedStyle(icon).fill],
+              shadow: s.boxShadow,
+            }
+          })
+        },
+      )
+      return { original, first, changed, repeated, restored }
+    })
+    for (const view of [result.first, result.changed, result.restored]) {
+      assert.deepEqual(
+        view.map((x) => x.paint),
+        result.original.map((x) => x.paint),
+      )
+    }
+    assert.deepEqual(
+      result.changed.map((x) => x.pressed),
+      ['true', 'false', 'true'],
+    )
+    assert.match(result.changed[0].shadow, /inset/)
+    assert.match(result.changed[0].shadow, /1px 2px/)
+    assert.notEqual(result.changed[1].shadow, result.first[1].shadow)
+    assert.deepEqual(result.changed, result.repeated)
+    assert.deepEqual(result.restored, result.first)
+  } finally {
+    await browser.close()
+  }
+})
+
 test('预览恢复操作路径和未提交输入，关闭、重置与独立导出互不影响', async (t) => {
   if (!chromePath) return t.skip()
   const code = await build({ entryPoints: ['studio/player.js'], bundle: true, format: 'iife', write: false })
@@ -514,7 +591,7 @@ test('预览恢复操作路径和未提交输入，关闭、重置与独立导�
       const p = await browser.newPage()
       p.setDefaultTimeout(4500)
       await p.addScriptTag({ content: code.outputFiles[0].text })
-      await p.evaluate(
+      const blank = await p.evaluate(
         ({ nodes, saved, portable }) => {
           const w = window as any
           w.playPanorama(
@@ -529,10 +606,12 @@ test('预览恢复操作路径和未提交输入，关闭、重置与独立导�
                   },
                 },
           )
+          return !!document.querySelector('.prototype-player[open]:not(:has(iframe[data-ready]))')
         },
         { nodes, saved, portable },
       )
-      await p.locator('.prototype-player iframe[data-ready]').waitFor()
+      assert.equal(blank, false, '播放器不应先展示没有内容的弹窗')
+      await p.locator('.prototype-player[open] iframe[data-ready]').waitFor()
       return p
     }
     const before = await open()

@@ -94,12 +94,19 @@ import { fitDetails } from './detail'
       feedback.textContent =
         resume?.feedback ??
         (plan ? (onChange ? '演示进度自动保存到本机' : '演示数据 · 关闭预览后重置') : '仅演示跳转和操作说明')
+      const opening = !panel.open
       const iframe = document.createElement('iframe')
       iframe.title = n.title + ' · 交互预览'
       iframe.sandbox = 'allow-same-origin'
       iframe.srcdoc = n.doc
       iframe.onload = () => {
         if (!iframe.isConnected || !iframe.contentDocument?.defaultView) return
+        // Reveal the first page with its content instead of a blank frame.
+        // Never reopen a preview dismissed while navigating between pages.
+        if (!panel.open) {
+          if (!opening) return
+          panel.showModal()
+        }
         const doc = iframe.contentDocument
         const realm = iframe.contentDocument.defaultView
         const style = doc.createElement('style')
@@ -110,7 +117,6 @@ import { fitDetails } from './detail'
           panel.dataset.problem = err.message
           feedback.textContent = '联动异常 · ' + err.message
         }
-        doc.body.style.setProperty('--pf-active', nodes[0].primary || '#116453')
         let update
         try {
           if (plan && runtime)
@@ -234,10 +240,7 @@ import { fitDetails } from './detail'
       surface.replaceChildren(iframe)
       if (!resume?.draft) checkpoint()
     }
-    if (!panel.open) {
-      document.body.append(panel)
-      panel.showModal()
-    }
+    if (!panel.isConnected) document.body.append(panel)
     draw(byId(saved?.node) || nodes[start], saved)
   }
   const store = document.getElementById('play-data')
@@ -262,7 +265,6 @@ import { fitDetails } from './detail'
         if (!body?.childElementCount) return
         if (!nodes[0].behavior) return fitDetails(body)
         const plan = nodes[0].behavior
-        body.style.setProperty('--pf-active', nodes[0].primary)
         bindPage(
           body,
           nodes.indexOf(n),

@@ -1084,7 +1084,6 @@ function drawBoard() {
       if (plan) {
         const nodes = activeGraph().nodes
         const i = nodes.findIndex((n) => n.id === id)
-        body.style.setProperty('--pf-active', record.visual.primary)
         bindPage(
           body,
           i,
@@ -1562,7 +1561,6 @@ function previewNodes(includeDoc) {
   const record = state().consistency
   return activeGraph().nodes.map((n, index) => ({
     behavior: index === 0 && !record?.stale ? record?.interaction?.plan : undefined,
-    primary: index === 0 ? record?.visual?.primary : undefined,
     id: n.id,
     title: n.title,
     parentNodeId: n.parentNodeId,

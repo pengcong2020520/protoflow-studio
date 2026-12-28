@@ -248,7 +248,6 @@ export function bindPage(
     if (i >= 0) controls.set(buttonKey(page, i), b)
   }
   const original = new Map([...texts].map(([key, t]) => [key, t.data]))
-  const initial = session(plan)
   const styles = new Map<HTMLElement, string>()
   const rules = plan.bindings.filter(
     (r) => r.target.startsWith(prefix) && /[tsb]/.test(r.target[prefix.length]),
@@ -291,14 +290,13 @@ export function bindPage(
           apply(on)
           continue
         }
-        // A standalone toggle may be the primary action. Keep its original
-        // contrast and visual weight until the user actually changes it.
-        if (!r.when && on === initial.matches(r.value)) continue
-        const color = body.style.getPropertyValue('--pf-active') || 'currentColor'
-        el.style.backgroundColor = on ? 'color-mix(in srgb, ' + color + ' 12%, white)' : 'transparent'
-        el.style.color = on ? color : getComputedStyle(el.parentElement!).color
-        el.style.borderColor = on ? color : 'transparent'
-        el.style.boxShadow = on ? 'inset 0 -2px ' + color : 'none'
+        // A brand accent can itself be nearly white. Keep the approved
+        // paint pair and currentColor icons, adding only a reversible mark.
+        if (on) {
+          const shadow = el.style.boxShadow
+          el.style.boxShadow =
+            'inset 0 -3px currentColor' + (shadow && shadow !== 'none' ? ', ' + shadow : '')
+        }
       } else if (r.property === 'disabled') {
         const disabled = matches(r.value)
         ;(el as HTMLButtonElement).disabled = disabled
