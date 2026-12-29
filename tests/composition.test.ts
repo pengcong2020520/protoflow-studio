@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { composition, palette, sharedComposition, sharedStyle } from '../server/workflow/composition'
 import { layoutSimilarity } from '../server/workflow/directions'
-import { conflicts, withLocalReview } from '../server/workflow/local-review'
+import { conflicts, redesignScope, withLocalReview } from '../server/workflow/local-review'
 import { demo, examples, sampleLooks } from '../shared/example'
 import {
   acceptedRound,
@@ -191,4 +191,248 @@ test('手动更换只对目标卡补查旧稿和其他项目，旧项目没有�
   )
   assert.equal(JSON.stringify(verdict).includes(base.cards[0].title), false)
   assert.doesNotThrow(() => withLocalReview(clear, next, [], [{ ...base, geometry: undefined }]))
+})
+
+const poster: FrameLayout = [
+  [0, 0, 0, 375, 706],
+  [0, 0, 80, 375, 368],
+  [1, 14, 86, 160, 44],
+  [1, 58, 156, 230, 32],
+  [2, 14, 615, 226, 50],
+  [2, 258, 615, 106, 50],
+]
+const inset: FrameLayout = [
+  [0, 20, 76, 335, 318],
+  [1, 78, 116, 170, 40],
+  [1, 100, 320, 185, 22],
+  [2, 16, 632, 343, 46],
+]
+const originalSurface = {
+  ...sampleLooks[0],
+  display: 'mono' as const,
+  corners: 'small' as const,
+  canvas: '#13171c',
+  surface: '#1b2226',
+  ink: '#f8f8f8',
+  primary: '#ddea63',
+  accent: '#62d6db',
+}
+const recolored = {
+  ...originalSurface,
+  corners: 'square' as const,
+  primary: '#72ebbf',
+  accent: '#eda029',
+}
+
+test('不同强调色和底部动作下，结合实测主区域识别同一视觉系统', () => {
+  const a = palette(originalSurface, poster)
+  const b = palette(recolored, inset)
+  assert.equal(sharedStyle(palette(originalSurface), palette(recolored)), '')
+  assert.match(sharedStyle(a, b), /大面积内容区/)
+  assert.equal(sharedStyle(a, b), sharedStyle(b, a))
+  assert.equal(sharedStyle(a, palette(recolored, inset.toReversed())), sharedStyle(a, b))
+  const current = { ...base, geometry: { A: inset }, visuals: { A: recolored } }
+  const peer = { ...base, geometry: { A: poster }, visuals: { A: originalSurface } }
+  const result = withLocalReview(clear, current, [], [peer])
+  assert.deepEqual(result.redraw, ['A'])
+  assert.equal(result.local?.hits[0].similarStyle, true)
+  assert.equal(result.local?.hits[0].similarLayout, false)
+  assert.deepEqual(
+    conflicts(result).map((h) => h.pair),
+    ['A/LOCAL'],
+  )
+  assert.deepEqual(result.checks, clear.checks)
+  assert.deepEqual(withLocalReview(clear, { ...current, visualMode: 'shared' }, [], [peer]).redraw, [])
+})
+
+test('主色和轮廓很近时改字体或辅助色，仍核对实测区域', () => {
+  const pale = {
+    ...originalSurface,
+    canvas: '#f0f5f8',
+    surface: '#ffffff',
+    ink: '#172330',
+    display: 'sans' as const,
+    corners: 'large' as const,
+    primary: '#235a84',
+  }
+  const other = {
+    ...pale,
+    display: 'rounded' as const,
+    corners: 'pill' as const,
+    primary: '#255d93',
+    accent: '#b85218',
+  }
+  assert.match(sharedStyle(palette(pale, poster), palette(other, inset)), /大面积内容区/)
+  assert.equal(sharedStyle(palette(pale, poster), palette({ ...other, primary: '#8a2217' }, inset)), '')
+})
+
+test('插图与密集文本、错开的区域、空容器、不同轮廓或明暗关系不因局部配色被拦', () => {
+  const a = palette(originalSurface, poster)
+  for (const boxes of [
+    [inset[0], [1, 44, 84, 68, 12], inset[3]],
+    [inset[0], [1, 95, 501, 140, 38], inset[3]],
+    [[0, 20, 326, 335, 318], [1, 40, 338, 206, 35], inset[3]],
+    [[0, 32, 60, 144, 318], inset[1], inset[3]],
+    [[0, 0, 0, 375, 706], inset[1], inset[3]],
+    [inset[0], inset[3]],
+    [],
+  ])
+    assert.equal(sharedStyle(a, palette(recolored, boxes)), '')
+  assert.equal(sharedStyle(a, palette({ ...recolored, corners: 'large' }, inset)), '')
+  assert.equal(sharedStyle(a, palette({ ...recolored, primary: '#39557e' }, inset)), '')
+  assert.equal(sharedStyle(a, palette({ ...recolored, surface: '#556778' }, inset)), '')
+})
+
+test('保留宽面板相近但主操作不在同一区域或主色相反的探索稿', () => {
+  const a = palette(originalSurface, poster)
+  const content = inset.slice(0, 3)
+  for (const action of [
+    [2, 16, 348, 343, 46],
+    [2, 228, 634, 120, 46],
+    [2, 16, 560, 343, 112],
+  ])
+    assert.equal(sharedStyle(a, palette(recolored, [...content, action])), '')
+  const cool = { ...originalSurface, primary: '#724980' }
+  const warm = { ...recolored, primary: '#1c5839' }
+  assert.equal(sharedStyle(palette(cool, poster), palette(warm, inset)), '')
+})
+
+test('跨项目命中时两个维度都重新构思，已看图的本项目组合只改重复项', () => {
+  const a = { pair: 'B/W3', similarLayout: false, similarStyle: true, evidence: '控件造型相近' }
+  const b = { pair: 'A/H1', similarStyle: false, similarLayout: true, evidence: '页面结构重复' }
+  const flag = conflicts({ ...clear, local: { workspaceScreens: 3, hits: [a] } })
+  assert.equal(flag[0].pair, 'B/LOCAL')
+  assert.equal(redesignScope(flag), 'both')
+  assert.equal(redesignScope([{ ...b, pair: 'B/LOCAL' }]), 'both')
+  assert.equal(redesignScope([b]), 'layout')
+  assert.equal(redesignScope([{ ...a, pair: 'A/C' }]), 'style')
+  assert.equal(redesignScope([b, { ...a, pair: 'A/C' }]), 'both')
+  assert.equal(redesignScope(), 'both')
+})
+
+const mirrorX = (b: FrameLayout) => b.map(([role, x, y, w, h]) => [role, 375 - x - w, y, w, h])
+const pairedColumns: FrameLayout = [
+  [0, 8, 124, 124, 380],
+  [0, 140, 124, 227, 380],
+  [1, 14, 168, 106, 26],
+  [1, 14, 303, 106, 24],
+  [1, 14, 426, 106, 22],
+  [1, 155, 191, 134, 32],
+  [1, 155, 321, 142, 34],
+  [2, 14, 590, 340, 52],
+]
+test('两栏的窄列索引和相邻大字组应同时存在，换主次、镜像或改小字不凭单列推断', () => {
+  const a = composition(pairedColumns)
+  const moved = pairedColumns.map(([k, x, y, w, h]) => [k, x, y - 40, w, h])
+  assert.match(sharedComposition(a, composition(moved.toReversed())), /纵向索引/)
+  const mirrored = composition(mirrorX(pairedColumns))
+  assert.equal(sharedComposition(a, mirrored), '')
+  assert.match(sharedComposition(mirrored, composition(mirrorX(moved))), /纵向索引/)
+  for (const idx of [0, 1, 2, 3, 4, 5, 6, 7]) {
+    assert.equal(sharedComposition(a, composition(pairedColumns.filter((_, i) => i !== idx))), '')
+  }
+  assert.equal(
+    sharedComposition(a, composition(pairedColumns.map(([k, x, y, w, h]) => [k, x, y, w, k === 1 ? 18 : h]))),
+    '',
+  )
+})
+const openFeature: FrameLayout = [
+  [0, 10, 67, 355, 284],
+  [1, 26, 164, 78, 21],
+  [1, 16, 370, 280, 33],
+  [1, 20, 456, 84, 18],
+  [1, 144, 456, 64, 18],
+  [1, 262, 456, 72, 17],
+  [2, 20, 556, 335, 50],
+]
+test('上部稀疏大图、大标题、横排信息与主操作的次序相同才视作重复', () => {
+  const a = composition(openFeature)
+  const close = openFeature.map(([k, x, y, w, h]) => [k, x, y + 38, w, h])
+  assert.match(sharedComposition(a, composition(close.toReversed())), /上部主视觉/)
+  for (const idx of [0, 2, 3, 4, 5, 6]) {
+    assert.equal(sharedComposition(a, composition(openFeature.filter((_, i) => i !== idx))), '')
+  }
+  const panelText: FrameLayout = Array.from({ length: 5 }, (_, i) => [1, 40, 92 + i * 42, 278, 34])
+  assert.equal(sharedComposition(a, composition([...openFeature, ...panelText])), '')
+  const headingFirst = openFeature.map(([k, x, y, w, h], i) => [k, x, i === 2 ? 20 : y, w, h])
+  assert.equal(sharedComposition(a, composition(headingFirst)), '')
+  assert.equal(sharedComposition(a, composition(pairedColumns)), '')
+})
+test('只有强调色变化时，额外核对字形、控件形态、主色和实际宽按钮尺寸', () => {
+  const changed = { ...originalSurface, accent: '#a53225' }
+  const a = palette(originalSurface, poster)
+  const move: FrameLayout = [[2, 15, 467, 209, 49]]
+  assert.match(sharedStyle(a, palette(changed, move)), /宽按钮尺寸/)
+  assert.equal(sharedStyle(a, palette(changed, [])), '')
+  assert.equal(sharedStyle(a, palette({ ...changed, display: 'serif' }, move)), '')
+  assert.equal(sharedStyle(a, palette({ ...changed, corners: 'pill' }, move)), '')
+  assert.equal(sharedStyle(a, palette({ ...changed, primary: '#187a57' }, move)), '')
+  assert.equal(sharedStyle(a, palette(changed, [[2, 155, 468, 200, 48]])), '')
+})
+
+test('浅色内容与底色对调时同时核对实际操作位置、层级和轮廓', () => {
+  const ink = {
+    ...originalSurface,
+    canvas: '#fffefe',
+    surface: '#ecf1f4',
+    ink: '#182331',
+    primary: '#276298',
+    display: 'sans' as const,
+    corners: 'pill' as const,
+  }
+  const reversed = { ...ink, canvas: ink.surface, surface: ink.canvas, primary: '#255789', accent: '#df8108' }
+  const side: FrameLayout = [
+    [2, 210, 602, 136, 44],
+    [2, 154, 450, 186, 48],
+  ]
+  const wide: FrameLayout = [
+    [2, 24, 591, 327, 50],
+    [2, 34, 473, 307, 46],
+  ]
+  const one = palette(ink, side)
+  assert.match(sharedStyle(one, palette(reversed, wide)), /底色对调/)
+  assert.equal(sharedStyle(palette(reversed, wide), one), sharedStyle(one, palette(reversed, wide)))
+  for (const variant of [
+    { ...reversed, ink: '#4d6a25' },
+    { ...reversed, corners: 'square' as const },
+    { ...reversed, primary: '#7d2622' },
+    { ...reversed, display: 'mono' as const },
+  ]) {
+    assert.equal(sharedStyle(one, palette(variant, wide)), '')
+  }
+  for (const items of [
+    [],
+    wide.slice(0, 1),
+    [...wide, [2, 50, 354, 118, 44]],
+    wide.map(([k, x, y, w, h]) => [k, x, y - 174, w, h]),
+  ]) {
+    assert.equal(sharedStyle(one, palette(reversed, items)), '')
+  }
+})
+
+test('双操作在同一行时需要比例、顺序、高度、字体和明暗层次共同匹配', () => {
+  const changed = { ...originalSurface, corners: 'square' as const, primary: '#eaa947', accent: '#4681e6' }
+  const controls: FrameLayout = [
+    [2, 204, 562, 147, 50],
+    [2, 14, 562, 181, 50],
+  ]
+  const old = palette(originalSurface, poster.slice(-2))
+  const example: FrameLayout = [
+    [2, 234, 558, 123, 48],
+    [2, 18, 558, 204, 48],
+  ]
+  const pair = palette(changed, example)
+  assert.match(sharedStyle(old, pair), /底部主次操作/)
+  assert.equal(sharedStyle(old, pair), sharedStyle(pair, old))
+  assert.equal(sharedStyle(old, palette({ ...changed, display: 'sans' }, example)), '')
+  assert.equal(sharedStyle(old, palette({ ...changed, primary: '#394336' }, example)), '')
+  for (const rows of [
+    controls,
+    mirrorX(example),
+    example.slice(0, 1),
+    [...example, [2, 16, 355, 126, 40]],
+    example.map(([k, x, y, w, h]) => [k, x, y, w, h + 18]),
+    [example[0], [2, 25, 594, 209, 50]],
+  ])
+    assert.equal(sharedStyle(old, palette(changed, rows)), '')
 })

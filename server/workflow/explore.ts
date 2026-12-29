@@ -6,7 +6,7 @@ import { destinations, isReturn } from '../../shared/destinations'
 import { directionCollision, labelKey, repeatedLayout, occupiedAreas, occupiedGuide } from './directions'
 import { avoidanceSheet, avoidGuide, reviewScreens } from './review'
 import { reviewCraft } from './craft'
-import { conflicts, previousConflicts, withLocalReview } from './local-review'
+import { conflicts, previousConflicts, redesignScope, withLocalReview } from './local-review'
 import {
   avoidanceFeedback,
   conflictSource,
@@ -382,9 +382,7 @@ export function explore(
           repair?: { original: Variant; fix: string },
         ) {
           const key = initial.variantKey
-          const changingLayout = feedback?.some((c) => c.similarLayout)
-          const changingStyle = feedback?.some((c) => c.similarStyle)
-          const change = changingLayout === changingStyle ? 'both' : changingLayout ? 'layout' : 'style'
+          const change = redesignScope(feedback)
           const original = feedback
             ? discardedScreens.at(-1)!.cards.find((c) => c.variantKey === key)!
             : undefined
