@@ -820,7 +820,7 @@ dialog.page-editor {
   margin-top: 9px;
   cursor: pointer;
 }
-.cprop input {
+.cprop input[type='color'] {
   width: 22px;
   height: 22px;
   padding: 0;
@@ -828,8 +828,27 @@ dialog.page-editor {
   border-radius: 6px;
   overflow: hidden;
 }
-.cprop span {
+.cprop label {
+  margin: 0;
+  cursor: pointer;
+}
+.cprop input[data-paint] {
   margin-left: auto;
+  padding: 3px 4px;
+  min-width: 0;
+  width: 92px;
+  font: 12px monospace;
+  text-align: right;
+  text-transform: uppercase;
+  border: 1px solid transparent;
+}
+.cprop input[data-paint]:hover,
+.cprop input[data-paint]:focus {
+  border-color: var(--line);
+}
+.cprop input[data-paint]:invalid {
+  border-color: #b53a27;
+  color: #b53a27;
   letter-spacing: 0.02em;
 }
 .connections {
