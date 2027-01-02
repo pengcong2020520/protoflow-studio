@@ -1782,3 +1782,52 @@ dialog.prototype-player::backdrop {
   color: var(--soft);
   user-select: none;
 }
+
+.edit-stage:has(.editor-mode) {
+  gap: 7px;
+}
+.edit-stage:has(.editor-mode) .edit-phone {
+  width: min(375px, 92%, calc((94dvh - 180px) * 0.53116));
+}
+.editor-mode {
+  display: flex;
+  align-items: center;
+  padding: 3px;
+  background: white;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  font-size: 12px;
+}
+.editor-mode button {
+  padding: 6px 11px;
+  border-radius: 7px;
+  min-height: 32px;
+  color: var(--second);
+}
+.editor-mode button[aria-pressed='true'] {
+  background: #e2f4ee;
+  color: var(--accent);
+  font-weight: 650;
+}
+.edit-stage .editor-preview[hidden] {
+  display: none;
+}
+.edit-stage.viewing .edit-phone iframe:not(.editor-preview),
+.edit-stage.viewing .editor-hit {
+  visibility: hidden;
+}
+.edit-stage.viewing + aside #props {
+  display: none;
+}
+.edit-stage.viewing + aside > h3:first-child::after {
+  content: '切换模板后可编辑';
+  display: block;
+  font-size: 11px;
+  color: var(--second);
+  font-weight: 400;
+}
+@media (max-width: 760px) {
+  .edit-stage:has(.editor-mode) .edit-phone {
+    width: min(68vw, 250px);
+  }
+}

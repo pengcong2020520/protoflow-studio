@@ -1673,17 +1673,72 @@ function inspectNode(id, draft) {
     .join('')
   const locked = locks.has(b.lane)
   const content = frameHtml(activeGraph().nodes.find((n) => n.id === id))
+  const record = state().consistency
+  const plan = !record?.stale && record?.interaction?.plan
+  const compare = plan
+    ? '<div class="editor-mode" role="group" aria-label="页面状态"><button type="button" aria-pressed="false">当前画板 · 只读</button><button type="button" aria-pressed="true">' +
+      (locked ? '原始模板' : '编辑模板') +
+      '</button></div>'
+    : ''
   show(
     `<div class="edit-top"><div><small>${esc(b.code)}</small><b>${esc(b.title)}</b></div><span class="grow"></span>${tool('edit-undo', 'Undo2', '撤销修改', '', 17, 'disabled')}${tool('edit-redo', 'Redo2', '重做修改', '', 17, 'disabled')}<span class="sep"></span>${locked ? btn('hide', i('Lock', 15) + '已锁定', 'outline') : btn('save-edit', i('Check', 16) + '保存修改', 'primary')}${tool('hide', 'X', '关闭编辑器')}</div>
- <div class="edit-body"><aside class="layers"><h3>${i('Layers', 17)}页面组件 <small id="layer-count"></small></h3><div id="layers"></div></aside>
- <div class="edit-stage"><div class="edit-phone">${frame(content, b.title)}<div class="editor-hit" tabindex="0" aria-label="点击组件后拖动，或用方向键移动"><div class="selection"></div></div></div><small>${locked ? '此链路已锁定，仅供查看' : '拖动组件移动位置，方向键微调，按住 Shift 每次移动 10 px'}</small></div>
+ <div class="edit-body"><aside class="layers"><h3>${i('Layers', 17)}${plan ? '模板组件' : '页面组件'} <small id="layer-count"></small></h3><div id="layers"></div></aside>
+ <div class="edit-stage">${compare}<div class="edit-phone">${frame(content, b.title)}<div class="editor-hit" tabindex="0" aria-label="点击组件后拖动，或用方向键移动"><div class="selection"></div></div></div><small>${locked ? '此链路已锁定，仅供查看' : '拖动组件移动位置，方向键微调，按住 Shift 每次移动 10 px'}</small></div>
  <aside class="properties"><h3>${i('SlidersHorizontal', 16)}组件属性</h3><div id="props"></div>${links ? '<div class="connections"><h3>关联页面</h3>' + links + '</div>' : ''}</aside>
  </div>`,
     'page-editor',
   )
   const iframe = $('.edit-phone iframe'),
     surface = $('.editor-hit')
-  iframe.onload = () => mountInspector(b, iframe.contentDocument, surface, locked, draft)
+  iframe.onload = () => {
+    mountInspector(b, iframe.contentDocument, surface, locked, draft)
+    if (!plan || !surface.isConnected) return
+    const buttons = $$('.editor-mode button', modal)
+    const hint = $('.edit-stage > small', modal)
+    const editHint = hint.textContent
+    const stage = $('.edit-stage', modal)
+    const props = $('#props', modal)
+    const save = $('[data-act="save-edit"]', modal)
+    const preview = document.createElement('iframe')
+    preview.className = 'screen-doc editor-preview'
+    preview.title = b.title + ' · 当前画板'
+    preview.setAttribute('sandbox', 'allow-same-origin')
+    preview.tabIndex = -1
+    preview.hidden = true
+    let ready = false,
+      viewing = !draft
+    function switchMode(usePreview) {
+      viewing = usePreview
+      buttons.forEach((button, j) => button.setAttribute('aria-pressed', String(usePreview === (j === 0))))
+      stage.classList.toggle('viewing', usePreview)
+      hint.textContent = usePreview ? '显示已保存的演示状态。选择组件即可查看模板。' : editHint
+      for (const control of $$('[data-act="edit-undo"],[data-act="edit-redo"]', modal))
+        control.inert = usePreview
+      props.inert = usePreview
+      if (save) save.disabled = usePreview
+      preview.hidden = !usePreview || !ready
+    }
+    preview.onload = () => {
+      if (!preview.isConnected || !preview.contentDocument?.body.firstElementChild) return
+      const nodes = activeGraph().nodes
+      const pageIndex = nodes.findIndex((n) => n.id === b.id)
+      if (pageIndex < 0) return
+      bindPage(
+        preview.contentDocument.body,
+        pageIndex,
+        nodes[pageIndex].actions.map((a) => a.actionId),
+        plan,
+        session(plan, state().preview?.runtime),
+      )()
+      ready = true
+      switchMode(viewing)
+    }
+    preview.srcdoc = frameDoc(content)
+    iframe.after(preview)
+    buttons.forEach((button, j) => (button.onclick = () => switchMode(j === 0)))
+    $('#layers').addEventListener('click', () => switchMode(false))
+    switchMode(!draft)
+  }
 }
 function mountInspector(b, doc, surface, locked, draft) {
   if (!surface.isConnected || !doc?.body?.firstElementChild) return
@@ -1933,6 +1988,7 @@ function mountInspector(b, doc, surface, locked, draft) {
       },
     })
   function editorKeys(e) {
+    if (surface.closest('.edit-stage.viewing')) return
     if (e.isComposing || e.target.matches('input,textarea')) return
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
       e.preventDefault()
