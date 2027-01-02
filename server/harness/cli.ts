@@ -13,6 +13,36 @@ import { schemas } from '../../shared/contracts'
 import { stageLabel, type HarnessAdapter, type Request } from './types'
 const abortError = () => Object.assign(Error('已取消生成'), { name: 'AbortError' })
 const execute = promisify(execFile)
+function agyFailure(output: string, probe: boolean, timedOut: boolean, code: number | null) {
+  if (timedOut || /deadline exceeded|timed? ?out|timeout/i.test(output))
+    return probe ? 'agy 连接验证超时，请检查网络或稍后手动重试' : 'agy 生成超时'
+  if (/unknown flag|flag provided but not defined|unrecognized option|unsupported.*version/i.test(output))
+    return 'agy CLI 不支持当前参数，请在终端运行 agy update 后重新连接'
+  if (/\b403\b|access den(?:ied|y)|forbidden|permission_denied/i.test(output))
+    return 'agy 服务拒绝访问（403），请检查账号权限与服务配置'
+  if (
+    /\b401\b|not logged in|unauthori[sz]ed|authentication required|unauthenticated|login required|invalid_grant|credential/i.test(
+      output,
+    )
+  )
+    return 'agy 尚未授权，请在终端运行 agy login 后重试'
+  if (
+    /\b503\b|\b529\b|overloaded|model[ _-]?busy|service unavailable|capacity|temporarily unavailable/i.test(
+      output,
+    )
+  )
+    return 'agy 模型当前繁忙，请稍后手动重试'
+  if (/quota|\b429\b|rate[ ._-]?limit|resource_exhausted|too many requests/i.test(output))
+    return '429 agy 额度不足或请求受限，请稍后手动重试'
+  if (
+    /EAI_AGAIN|ENOTFOUND|ECONNREFUSED|ECONNRESET|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|network is unreachable|no such host|connection refused|tls|certificate|proxy|socket hang up/i.test(
+      output,
+    )
+  )
+    return 'agy 无法连接网络服务，请检查网络或代理设置后重试'
+  if (code !== null && code !== 0) return 'agy 异常退出，请检查登录、版本或网络后手动重试'
+  return 'agy 未返回有效响应，请检查登录、版本与网络后重试'
+}
 export class Cli implements HarnessAdapter {
   constructor(readonly bin: 'agy' | 'codex') {}
   get id() {
@@ -48,9 +78,11 @@ export class Cli implements HarnessAdapter {
     // Models only receive ephemeral copies of the supplied images, never the project store.
     const cwd = mkdtempSync(join(tmpdir(), 'protoflow-'))
     let onAbort: (() => void) | undefined
+    let timer: ReturnType<typeof setTimeout> | undefined
     let forceKill: ReturnType<typeof setTimeout> | undefined
     try {
       const agy = this.bin === 'agy',
+        probe = req.schema === 'probe',
         schema = schemaPath(req.schema)
       const images = req.images.map((p, i) => {
         const dest = join(cwd, 'ref' + i + extname(p))
@@ -79,11 +111,11 @@ export class Cli implements HarnessAdapter {
             '--sandbox',
             // Only the connection handshake is trivial. Let the user's CLI
             // choose its configured effort for design, review and interaction.
-            ...(req.schema === 'probe' ? ['--effort', 'low'] : []),
+            ...(probe ? ['--effort', 'low'] : []),
             '--add-dir',
             cwd,
             '--print-timeout',
-            req.schema === 'probe' ? '60s' : '300s',
+            probe ? '120s' : '300s',
           ]
         : [
             'exec',
@@ -100,18 +132,36 @@ export class Cli implements HarnessAdapter {
             '-',
           ]
       const tool = launchTool(this.bin)
+      let timedOut = false
       const child = spawn(tool.command, [...tool.args, ...args], {
         cwd,
         env: childEnv(this.bin, cwd),
-        timeout: req.schema === 'probe' ? 65000 : 310000,
+        ...(agy ? {} : { timeout: probe ? 65000 : 310000 }),
         stdio: 'pipe',
         windowsHide: true,
       })
       const stop = () => {
-        if (!child.killed) child.kill('SIGTERM')
+        if (child.exitCode === null && child.signalCode === null) {
+          try {
+            child.kill('SIGTERM')
+          } catch {}
+        }
         forceKill ??= setTimeout(() => {
-          if (child.exitCode === null) child.kill('SIGKILL')
+          if (child.exitCode === null && child.signalCode === null) {
+            try {
+              child.kill('SIGKILL')
+            } catch {}
+          }
         }, 1500)
+      }
+      if (agy) {
+        timer = setTimeout(
+          () => {
+            timedOut = true
+            stop()
+          },
+          probe ? 125000 : 310000,
+        )
       }
       if (req.signal) {
         onAbort = stop
@@ -147,20 +197,26 @@ export class Cli implements HarnessAdapter {
           }
         } catch {}
       })
-      const code = await exit
+      let code: number | null
+      try {
+        code = await exit
+      } catch {
+        if (req.signal?.aborted) throw abortError()
+        throw providerFailure(agy ? agyFailure(err, probe, timedOut, 1) : cliFailure(this.bin, err))
+      } finally {
+        reader.close()
+      }
       if (req.signal?.aborted) throw abortError()
-      if (code !== 0 || !output) {
+      if (timedOut || code !== 0 || !output) {
+        if (agy) throw providerFailure(agyFailure(err, probe, timedOut, code))
         if (code === null || /deadline exceeded|timed? ?out|timeout/i.test(err))
-          throw providerFailure(
-            this.bin + (req.schema === 'probe' ? ' 连接验证超时，请检查网络后重试' : ' 生成超时'),
-          )
-        if (agy && /unknown flag|flag provided but not defined|unrecognized option/i.test(err))
-          throw providerFailure('agy CLI 不支持当前参数，请在终端运行 agy update 后重新连接')
+          throw providerFailure(this.bin + (probe ? ' 连接验证超时，请检查网络后重试' : ' 生成超时'))
         throw providerFailure(cliFailure(this.bin, err))
       }
       return output
     } finally {
       if (onAbort && req.signal) req.signal.removeEventListener('abort', onAbort)
+      if (timer) clearTimeout(timer)
       if (forceKill) clearTimeout(forceKill)
       rmSync(cwd, { recursive: true, force: true })
     }

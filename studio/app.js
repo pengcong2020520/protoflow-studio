@@ -2087,7 +2087,7 @@ function engineView(tab = 'agents', loading = false, error = '') {
         active = d?.authenticated && id === current
       return `<div class="adapter"><div class="agent-mark n-${id}">${i(engineIcons[id], 18)}</div>
        <span><b>${name}</b><small>${loading ? '检查中…' : !network ? '离线文件' : d?.authenticated ? '已验证' : d?.available ? esc(recentErrors[id] || '已安装，待验证') : esc(d?.detail || '未扫描')}</small></span><span class="grow"></span>
-       ${active ? btn('disconnect', '断开连接', 'outline') : btn('connect:' + id, loading ? '扫描中' : d?.available ? (recentErrors[id] ? '重试' : '验证并连接') : '未检测到', 'outline', !d?.available || loading ? 'disabled' : '')}</div>`
+       ${active ? btn('disconnect', '断开连接', 'outline') : btn('connect:' + id, loading ? '扫描中' : d?.available ? (recentErrors[id] ? '重试连接' : '验证并连接') : '未检测到', 'outline', !d?.available || loading ? 'disabled' : '')}</div>`
     })
     .join('')
   const body =
@@ -2155,7 +2155,14 @@ async function scan(auto = false) {
     if (!marker?.isConnected || verifying) return
     engines = scanned
     updateEngine(engines.settings.defaultAdapter, engines.connectionId)
-    engineView(activeEngine === 'compatible' ? 'api' : 'agents')
+    const lastFailed = Object.entries(recentErrors).find(([id, msg]) => msg && engines.engines[id]?.available)
+    engineView(
+      activeEngine === 'compatible' ? 'api' : 'agents',
+      false,
+      !activeEngine && lastFailed
+        ? names[lastFailed[0]] + ' 上次连接未通过（' + lastFailed[1] + '），请点击「重试连接」手动验证。'
+        : '',
+    )
     if (auto && !activeEngine) {
       const available = Object.keys(engineIcons).filter((id) => engines.engines[id]?.available)
       const choice = engines.preferred
@@ -2163,7 +2170,7 @@ async function scan(auto = false) {
         : available.length === 1
           ? available[0]
           : null
-      if (choice) await connect(choice)
+      if (choice && choice !== 'agy-cli' && !lastFailed) await connect(choice)
     }
   } catch (err) {
     if (marker?.isConnected) engineView('agents', false, '扫描失败，请检查本机服务。')
@@ -2192,27 +2199,36 @@ async function connect(id, config) {
     if (id !== 'compatible')
       recentErrors[id] = err.message.includes('403')
         ? '服务拒绝访问（403）'
-        : err.message.includes('429')
-          ? '额度不足或请求过快'
-          : err.message.includes('超时')
-            ? '验证超时'
-            : err.message.includes('登录') || err.message.includes('agy login')
-              ? '请检查本机登录状态'
-              : '验证未通过'
+        : err.message.includes('繁忙')
+          ? '模型繁忙，请稍后手动重试'
+          : err.message.includes('429') || err.message.includes('受限')
+            ? '额度不足或请求受限'
+            : err.message.includes('超时')
+              ? '连接验证超时，可手动重试'
+              : err.message.includes('update') || err.message.includes('参数')
+                ? 'CLI 版本需更新'
+                : err.message.includes('网络') || err.message.includes('无法连接')
+                  ? '网络连接失败，可手动重试'
+                  : err.message.includes('登录') ||
+                      err.message.includes('agy login') ||
+                      err.message.includes('授权')
+                    ? '请先在本机完成 CLI 登录'
+                    : '验证未通过，可手动重试'
     if (modal.open && modal.classList.contains('engine-pane')) {
       const row = $('.engine-pane [data-act="connect:' + id + '"]')
       if (row && recentErrors[id]) {
         $('small', row.closest('.adapter')).textContent = recentErrors[id]
-        row.textContent = '重试'
+        row.textContent = '重试连接'
       }
       const status = $('.engine-pane .error')
       status.classList.remove('pending')
-      status.textContent = err.message
+      status.textContent =
+        err.message + (id !== 'compatible' ? '（未自动重试或切换引擎，请排查后点击「重试连接」）' : '')
       for (const button of $$('.engine-pane button[data-waiting]')) {
         button.disabled = false
         delete button.dataset.waiting
       }
-    } else flash(names[id] + ' 连接失败，' + err.message)
+    } else flash(names[id] + ' 连接失败，' + err.message + '（请打开连接面板手动重试）')
   } finally {
     clearInterval(tick)
     verifying = null

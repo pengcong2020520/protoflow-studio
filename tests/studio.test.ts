@@ -376,3 +376,50 @@ if (text.startsWith('slow')) {
     (e: Error) => e.name === 'AbortError',
   )
 })
+test('agy 连接分类脱敏，失败不隐式重试，取消优先', async (t) => {
+  if (process.platform === 'win32') return t.skip()
+  const dir = mkdtempSync(join(tmpdir(), 'protoflow-agy-failure-'))
+  const old = process.env.PATH
+  t.after(() => {
+    if (old === undefined) delete process.env.PATH
+    else process.env.PATH = old
+    rmSync(dir, { recursive: true, force: true })
+  })
+  process.env.PATH = dir + delimiter + old
+  const cli = new Cli('agy')
+  const request = {
+    agentId: 'architect-diverger',
+    schema: 'probe',
+    instructions: 'probe',
+    prompt: 'ready',
+    images: [],
+    settings,
+    step: () => {},
+  } as const
+  const call = (signal?: AbortSignal) => cli.run({ ...request, images: [], signal })
+  for (const [text, pattern] of [
+    ['401 unauthenticated', /登录|授权|agy login/],
+    ['403 forbidden', /403|无权/],
+    ['429 too many requests', /429|限流/],
+    ['503 server overloaded', /过载|繁忙|稍后|暂时/],
+    ['deadline exceeded', /超时/],
+    ['connect ECONNREFUSED', /网络|代理/],
+    ['unknown flag --test', /更新|版本|agy update/],
+  ] as const) {
+    writeFileSync(
+      join(dir, 'agy'),
+      "#!/bin/sh\nprintf '%s\\n' '" + text + " private-value https://example.invalid/path' 1>&2\nexit 1\n",
+      { mode: 0o700 },
+    )
+    await assert.rejects(call(), (err: Error) => {
+      assert.match(err.message, pattern)
+      assert.doesNotMatch(err.message, /private-value|example\.invalid|--test/)
+      return true
+    })
+  }
+  writeFileSync(join(dir, 'agy'), '#!/bin/sh\nexec sleep 30\n', { mode: 0o700 })
+  const ac = new AbortController()
+  const cancelled = call(ac.signal)
+  ac.abort()
+  await assert.rejects(cancelled, (e: Error) => e.name === 'AbortError')
+})
