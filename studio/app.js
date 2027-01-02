@@ -1,6 +1,7 @@
 'use strict'
 const $ = (s, el = document) => el.querySelector(s),
   $$ = (s, el = document) => Array.from(el.querySelectorAll(s))
+import { paintLayer, solidHex } from './paint'
 import { select } from 'd3-selection'
 import { zoom as d3Zoom, zoomIdentity } from 'd3-zoom'
 import interact from 'interactjs'
@@ -1830,14 +1831,24 @@ function mountInspector(b, doc, surface, locked, draft) {
       text = direct(current)
     const number = (id, label, v, min = 0, max = 706) =>
       `<label>${label}<input type="number" id="${id}" aria-label="${label}" min="${min}" max="${max}" value="${Math.round(v)}"></label>`
-    const color = (id, label, c) =>
-      `<label class="cprop"><input type="color" id="${id}" value="${hex(c)}">${label}<span>${hex(c).toUpperCase()}</span></label>`
+    const color = (id, label, c) => {
+      const blank =
+        id === 'backgroundColor' && st.backgroundImage !== 'none'
+          ? '渐变或图片'
+          : c === 'rgba(0, 0, 0, 0)'
+            ? '透明'
+            : c.startsWith('rgba(')
+              ? '半透明'
+              : ''
+      const value = hex(c).toUpperCase()
+      return `<div class="cprop"><input type="color" id="${id}" value="${value}"><label for="${id}">${label}</label><input type="text" data-paint="${id}" aria-label="${label}色值" title="输入六位十六进制色值，替换为纯色" placeholder="${blank}" spellcheck="false" value="${blank ? '' : value}"></div>`
+    }
     $('#props').innerHTML =
       `<div class="type-title">${i(types[idx][0], 16)}${types[idx][1]}<span class="grow"></span>${items.includes(current.parentElement) ? btn('layer:' + items.indexOf(current.parentElement), '选父级', 'soft') : ''}</div><fieldset ${locked ? 'disabled' : ''}>
     ${text.map((n, j) => '<label class="text-field">文字内容<textarea data-text="' + j + '" aria-label="文字内容" maxlength="160">' + esc(n.nodeValue.trim()) + '</textarea></label>').join('')}
     <h4>位置</h4><div class="pair">${number('x', 'X', 0)}${number('y', 'Y', 0)}</div>
     <h4>外观</h4><div class="pair">${number('fontSize', '字号', parseFloat(st.fontSize) || 14, 0, 400)}${number('borderRadius', '圆角', parseFloat(st.borderRadius) || 0, 0, 9999)}</div>
-    ${color('color', '文字', st.color)}${color('backgroundColor', '填充', st.backgroundColor === 'rgba(0, 0, 0, 0)' ? 'rgb(255,255,255)' : st.backgroundColor)}
+    ${color('color', '文字', st.color)}${color('backgroundColor', '填充', st.backgroundColor)}
    </fieldset>`
     const texts = direct(current)
     for (const el of $$('#props input,#props textarea')) {
@@ -1845,6 +1856,11 @@ function mountInspector(b, doc, surface, locked, draft) {
       el.onblur = () => (started = false)
       el.oninput = () => {
         if (locked) return
+        const paintId = el.dataset.paint || (el.type === 'color' && el.id)
+        if (paintId) {
+          el.setCustomValidity(solidHex(el.value) ? '' : '请输入六位十六进制色值，例如 #2277BA')
+          if (!el.validity.valid) return
+        }
         if (!started) {
           push()
           started = true
@@ -1863,9 +1879,14 @@ function mountInspector(b, doc, surface, locked, draft) {
               el.id === 'x' ? +el.value - tip(current).x : 0,
               el.id === 'y' ? +el.value - tip(current).y : 0,
             )
-        } else if (el.type === 'color') {
-          current.style[el.id] = el.value
-          el.nextElementSibling.textContent = el.value.toUpperCase()
+        } else if (paintId) {
+          const value = solidHex(el.value)
+          if (!value) return
+          paintLayer(current.style, paintId, value)
+          const field = $('#props [data-paint="' + paintId + '"]')
+          field.setCustomValidity('')
+          if (el !== field) field.value = value
+          else $('#' + paintId).value = value
         } else if (el.value !== '')
           current.style[el.id] = Math.max(+el.min, Math.min(+el.max, +el.value)) + 'px'
         paint()
@@ -1927,7 +1948,7 @@ function mountInspector(b, doc, surface, locked, draft) {
     if (action === 'edit-redo') rollback(redo, undo)
     if (action === 'save-edit' && !locked) {
       if ($('#props :invalid')) {
-        flash('请输入有效文字或数值')
+        flash($('#props [data-paint]:invalid')?.validationMessage || '请输入有效文字或数值')
         return
       }
       snapshot('修改「' + b.title + '」')
