@@ -19,7 +19,7 @@ function sample(r: Round, key: Key) {
     [v.canvas, v.surface, v.ink, v.primary, v.accent].every(
       (c) => typeof c === 'string' && /^#[\da-f]{6}$/i.test(c),
     )
-      ? palette(v)
+      ? palette(v, boxes)
       : undefined
   return { boxes, layout: composition(boxes), colors }
 }
@@ -85,6 +85,16 @@ export function conflicts(review: VisualReview) {
     unique.set(pair + ':' + hit.evidence, { ...hit, pair })
   }
   return [...model, ...unique.values()]
+}
+
+// A workspace peer is never visible to the model. Local matching can
+// confirm a conflict but cannot clear the other axis. Keep the model's
+// narrower repair instruction only for pairs it could actually compare.
+export function redesignScope(hits: VisualReview['checks'] = []) {
+  if (hits.some((h) => h.pair.endsWith('/LOCAL'))) return 'both'
+  const layout = hits.some((h) => h.similarLayout)
+  const style = hits.some((h) => h.similarStyle)
+  return layout === style ? 'both' : layout ? 'layout' : 'style'
 }
 
 // A second replacement can solve the latest conflict by reintroducing an
