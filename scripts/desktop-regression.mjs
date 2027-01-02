@@ -6,14 +6,17 @@ import { withAgy } from './desktop-agy.mjs'
 const brief =
   '请设计「出行手账」手机应用。旅程 07 为青岚湖半日徒步，天气晴 26°C。09:20 从南门经杉林桥到观景台，3.6 公里约 75 分钟。首屏只提供「路线详情」和「我的收藏」两个独立入口，用「未收藏」或「已收藏」显示当前状态。在路线详情用内联静态 SVG 配合文字呈现真实可读的路迹和站点，显示当日时间、天气、里程、时长和「收藏路线」按钮。最初未收藏，收藏后返回首屏，状态同步，再进我的收藏能看到此路线，在这里可点「取消收藏」，返回后两页同步。子页均可返回首屏，不增加更多页面。保持清晰主次与精致排版，避免框套框。只用上述演示数据，不定位，不发请求。'
 const timeout = 40 * 60000
+// A single board can require multiple scripted journeys, fresh image
+// reviews and a repair. Application errors still stop the run immediately.
+const boardTimeout = 80 * 60000
 
 await withAgy('regression', async ({ page, act, click, note, shot, check }) => {
-  const until = async (selector) => {
+  const until = async (selector, budget = timeout) => {
     const err = '.empty-stage .problem,.stream-bar.problem,dialog[open] .problem'
     await page
       .locator(selector + ',' + err)
       .first()
-      .waitFor({ timeout })
+      .waitFor({ timeout: budget })
     const failed = page.locator(err).first()
     if (await failed.isVisible()) throw Error((await failed.innerText()).slice(0, 300))
     await check()
@@ -123,11 +126,11 @@ await withAgy('regression', async ({ page, act, click, note, shot, check }) => {
   assert.ok(await page.isChecked('#link-actions'))
   await shot('06-choices')
   await click('compose')
-  await until('[data-act="approve-board"],#root.board .paper')
+  await until('[data-act="approve-board"],#root.board .paper', boardTimeout)
   if (await act('approve-board').isVisible()) {
     await shot('07-proposals')
     await click('approve-board')
-    await until('#root.board .paper')
+    await until('#root.board .paper', boardTimeout)
   }
   await click('fitall')
   await shot('08-flow')

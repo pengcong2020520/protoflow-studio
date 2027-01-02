@@ -5,6 +5,8 @@ import { mkdtempSync, readdirSync, readFileSync, writeFileSync, rmSync } from 'n
 import { createServer } from 'node:http'
 import { join, dirname, resolve, basename } from 'node:path'
 import { tmpdir } from 'node:os'
+import { pathToFileURL } from 'node:url'
+import { launchRenderer } from '../server/harness/renderer.ts'
 import { _electron } from 'playwright'
 import { schemas } from '../shared/contracts.ts'
 import { mock } from '../server/harness/mock.adapter.ts'
@@ -978,6 +980,28 @@ async function checkRequests() {
   }
 }
 
+async function checkOfflineRounds() {
+  // The last "next" opens saved rounds only when the file runs without the desktop service.
+  const browser = await launchRenderer()
+  try {
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 }, offline: true })
+    await page.goto(pathToFileURL(resolve('.local/desktop/ProtoFlow-Studio.html')).href)
+    const button = (act) => page.locator('[data-act="' + act + '"]:visible').first()
+    await button('side').click()
+    await button('open:habit').click()
+    await button('switch:2').click()
+    await button('next').click()
+    const dialog = page.locator('dialog[open]')
+    assert.match(await dialog.locator('.modal-head').innerText(), /回看/)
+    await button('round:0').click()
+    await button('pick:0').waitFor()
+    assert.equal(await dialog.count(), 0)
+    assert.equal(await page.locator('.flash.visible').count(), 0)
+  } finally {
+    await browser.close()
+  }
+}
+
 async function checkSample() {
   for (const index of [0, 1, 2]) {
     const name = 'sample-' + index
@@ -1125,6 +1149,7 @@ async function checkSettings() {
 }
 
 try {
+  if (!executablePath) await checkOfflineRounds()
   await checkSample()
   await checkSettings()
   await checkRequests()

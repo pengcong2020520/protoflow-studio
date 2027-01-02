@@ -1,6 +1,6 @@
 import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { session, progressRatio, type Behavior } from '../studio/behavior'
@@ -9,6 +9,7 @@ import { initialSteps, setBranches } from '../studio/flow'
 import { mock } from '../server/harness/mock.adapter'
 import { chromium } from 'playwright'
 import { build } from 'esbuild'
+import { W, H } from '../shared/layout'
 import { grouping } from '../shared/grouping'
 
 const dir = mkdtempSync(join(tmpdir(), 'protoflow-behavior-'))
@@ -249,6 +250,7 @@ test('反馈修复复核跳转前的页面，即使终点正确也会修复局�
   if (!chromePath) return t.skip()
   const changing = structuredClone(plan)
   changing.bindings.push({ target: 'p2t2', property: 'text', value: '已确认', when: 'stage=已借阅' })
+  const sheets: { width: number; height: number; tasks: number }[] = []
   let reviews = 0
   const offline = mock.run.bind(mock)
   const issue = '重复点击确认只扣一次'
@@ -256,6 +258,8 @@ test('反馈修复复核跳转前的页面，即使终点正确也会修复局�
     if (req.schema === 'interaction-review') {
       const { imageCode } = (await offline(req)) as { imageCode: string }
       const rows = JSON.parse(req.prompt.split('素材 JSON\n').at(-1)!)
+      const png = readFileSync(req.images[0])
+      sheets.push({ width: png.readUInt32BE(16), height: png.readUInt32BE(20), tasks: rows.length })
       const prior = rows.find((row: { phase: string }) => row.phase === '离开前')
       assert.equal(prior.page, '图书')
       assert.match(prior.actual, /已借阅/)
@@ -276,6 +280,12 @@ test('反馈修复复核跳转前的页面，即使终点正确也会修复局�
   const result = await interactions(library(), '#166554', '图书馆', true, { plan: changing, issue })
   assert.equal(result?.repairs, 1)
   assert.equal(reviews, 2)
+  // Each task has two panels on the same row, including when multiple tasks share a sheet.
+  assert.ok(sheets.some(({ tasks }) => tasks > 1))
+  for (const { width, height, tasks } of sheets) {
+    assert.equal(width, 2 * W + 48)
+    assert.equal(height, 80 + tasks * (H + 58))
+  }
 })
 
 test('首次进入时对比绑定前后的主体，避免仅核对终点而漏掉没有对象的操作', async (t) => {
@@ -500,6 +510,82 @@ test('选中时复用同组单边线，不重画外框，不改变独立主操�
   }
 })
 
+test('选项切换后内层文字的背景与单边线同步还原，同一个按钮的色值绑定不能画出第二个选中块', async (t) => {
+  if (!chromePath) return t.skip()
+  const code = await build({
+    entryPoints: ['studio/behavior.ts'],
+    bundle: true,
+    write: false,
+    format: 'iife',
+    globalName: 'actions',
+  })
+  const browser = await chromium.launch({ executablePath: chromePath })
+  try {
+    const page = await browser.newPage()
+    await page.setContent(
+      ['短篇', '中篇', '长篇']
+        .map(
+          (name, i) =>
+            '<button data-part="option" data-action="story' +
+            i +
+            '" style="background:transparent;border:none">' +
+            '<span style="' +
+            (i
+              ? 'background:rgba(255,255,255,.9);border-bottom:1px solid black;color:black'
+              : 'background:#fcf3e5;border:1px solid gray;border-left:3px solid green;color:green') +
+            '">' +
+            name +
+            '</span>' +
+            '<i data-part="sample" style="display:block;width:12px;height:12px;background:' +
+            ['purple', 'orange', 'teal'][i] +
+            '"></i></button>',
+        )
+        .join(''),
+    )
+    await page.addScriptTag({ content: code.outputFiles[0].text })
+    const states = await page.evaluate(() => {
+      const { session, bindPage } = (window as any).actions
+      const plan = {
+        initial: [{ key: 'choice', value: '0' }],
+        events: [],
+        bindings: [
+          ...[0, 1, 2].map((i) => ({ target: 'p1b' + (i + 1), property: 'active', value: 'choice=' + i })),
+          { target: 'p1s1', property: 'tint', value: '#353535', when: 'choice!=0' },
+          { target: 'p1s2', property: 'tint', value: '#276cd9', when: 'choice=1' },
+        ],
+      }
+      const runtime = session(plan)
+      const draw = bindPage(document.body, 0, ['story0', 'story1', 'story2'], plan, runtime)
+      return [0, 1, 2, 0].map((i, index) => {
+        if (index) runtime.fire({ feedback: '', steps: [{ op: 'set', key: 'choice', value: String(i) }] })
+        draw()
+        return [...document.querySelectorAll('button')].map((button) => {
+          const label = getComputedStyle(button.querySelector('span')!)
+          return {
+            on: button.getAttribute('aria-pressed'),
+            surface: getComputedStyle(button).backgroundColor,
+            decoration: [label.backgroundColor, label.borderLeft, label.borderBottom, label.color],
+            chip: getComputedStyle(button.querySelector('i')!).backgroundColor,
+          }
+        })
+      })
+    })
+    assert.notDeepEqual(states[0][0].decoration, states[0][1].decoration)
+    for (const [i, rows] of states.entries()) {
+      for (const [j, row] of rows.entries()) {
+        const active = i % 3 === j
+        assert.equal(row.on, String(active))
+        assert.equal(row.surface, 'rgba(0, 0, 0, 0)')
+        assert.deepEqual(row.decoration, states[0][active ? 0 : 1].decoration)
+        assert.equal(row.chip, i === 1 && j === 0 ? 'rgb(39, 108, 217)' : states[0][j].chip)
+      }
+    }
+    assert.deepEqual(states.at(-1), states[0])
+  } finally {
+    await browser.close()
+  }
+})
+
 test('独立开关保留设计的文字、图标和底色，同一行的不同状态不能互换外观', async (t) => {
   if (!chromePath) return t.skip()
   const code = await build({
@@ -642,4 +728,17 @@ test('预览恢复操作路径和未提交输入，关闭、重置与独立导�
   } finally {
     await browser.close()
   }
+})
+
+test('联动验收的引擎超时不会当成设计问题重复规划', async (t) => {
+  if (!chromePath) return t.skip()
+  const { providerFailure } = await import('../server/errors')
+  const calls: string[] = []
+  t.mock.method(mock, 'run', async (req: import('../server/harness/types').Request) => {
+    calls.push(req.schema)
+    if (req.schema === 'interaction-review') throw providerFailure('联动看图验收超时')
+    return plan
+  })
+  await assert.rejects(interactions(library(), '#166554', '图书馆自助借阅', true), /联动看图验收超时/)
+  assert.deepEqual(calls, ['interactions', 'interaction-review'])
 })

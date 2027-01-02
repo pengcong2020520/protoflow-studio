@@ -1,10 +1,46 @@
 import type { Output } from '../shared/contracts'
 import { fitDetails } from './detail'
+import { optionFrame, optionOutline } from './selection'
+import { tracksFor } from './track'
 import { refineContrast } from '../shared/contrast'
 
 export type Behavior = Output<'interactions'>
 export type EventRule = Behavior['events'][number]
-const indexes = new WeakMap<HTMLElement, { texts: Map<string, Text>; parts: Map<string, HTMLElement> }>()
+const indexes = new WeakMap<
+  HTMLElement,
+  {
+    texts: Map<string, Text>
+    parts: Map<string, HTMLElement>
+    layers: Map<string, string[]>
+    tracks: ReturnType<typeof tracksFor>
+  }
+>()
+
+// A named panel may start collapsed. Only a standalone graphic may also
+// opt back into visibility/opacity. Never change an ancestor's styles.
+function layerMask(el: HTMLElement) {
+  if (!el.hasAttribute('data-part') || el.closest('svg')) return
+  const hidden: string[] = []
+  if (el.style.display === 'none') hidden.push('display')
+  if (
+    el.matches('button') ||
+    el.textContent?.trim() ||
+    (el.childElementCount && !el.querySelector(':scope > svg[role="img"]:only-child'))
+  )
+    return hidden.length ? hidden : undefined
+  if (['hidden', 'collapse'].includes(el.style.visibility)) hidden.push('visibility')
+  if (parseFloat(el.style.opacity) === 0) hidden.push('opacity')
+  return hidden
+}
+
+function expandPanel(style: CSSStyleDeclaration) {
+  // A collapsed panel has no computed layout. Use its explicit container
+  // properties, never child properties like flex:1 or grid-column.
+  if (style.gridTemplateColumns || style.gridTemplateRows || style.gridAutoFlow) style.display = 'grid'
+  else if (style.flexDirection || style.flexWrap || style.alignItems || style.justifyContent)
+    style.display = 'flex'
+  else style.removeProperty('display')
+}
 
 // Map inert text nodes and graphic layers. Both the planner
 // and player use this walk on the rendered, final (post-review) document.
@@ -29,7 +65,12 @@ export function slots(body: HTMLElement, prefix: string) {
     )
       parts.set(prefix + 's' + (parts.size + 1), el)
   }
-  const index = { texts, parts }
+  const layers = new Map<string, string[]>()
+  for (const [id, el] of parts) {
+    const mask = layerMask(el)
+    if (mask) layers.set(id, mask)
+  }
+  const index = { texts, parts, layers, tracks: tracksFor(parts) }
   indexes.set(body, index)
   return index
 }
@@ -167,18 +208,25 @@ function optionStyles(
   remember: (el: HTMLElement) => void,
 ) {
   const initial = session(plan)
-  const options = plan.bindings.flatMap((r) => {
-    if (r.property !== 'active' || r.when) return []
+  const rules = plan.bindings.filter((r) => r.property === 'active' && controls.has(r.target))
+  const byTarget = Map.groupBy(rules, (r) => r.target)
+  const options = rules.flatMap((r) => {
+    // A collapsed panel can guard all its choices with the same condition.
+    // Do not evaluate a guarded template early or combine alternate bindings.
+    if (byTarget.get(r.target)!.length !== 1 || (r.when && /[{}]/.test(r.value))) return []
     const el = controls.get(r.target)
     const test = comparison.exec(r.value)
     if (!el || !test || test[2] === '!=') return []
-    return [{ el, key: test[1].trim(), value: test[3].trim(), selected: initial.matches(r.value) }]
+    const key = JSON.stringify([test[1].trim(), r.when?.trim() || ''])
+    return [{ el, key, value: test[3].trim(), selected: initial.matches(r.value) }]
   })
   const unique = (rows: typeof options) => new Set(rows.map((r) => r.value)).size === rows.length
   const groups = [...Map.groupBy(options, (r) => r.key).values()].flatMap((rows) =>
     unique(rows) ? [rows] : [...Map.groupBy(rows, (r) => r.el.parentElement).values()].filter(unique),
   )
   const treatments = new Map<HTMLElement, (on: boolean) => void>()
+  const labels = new Set<HTMLElement>()
+  const frames: (() => void)[] = []
   for (const group of groups) {
     const selected = group.filter((o) => o.selected)
     const normal = group.find((o) => !o.selected)
@@ -186,7 +234,16 @@ function optionStyles(
     const props = [
       'color',
       'fontWeight',
+      'fontSize',
       'backgroundColor',
+      'borderTopStyle',
+      'borderRightStyle',
+      'borderBottomStyle',
+      'borderLeftStyle',
+      'borderTopWidth',
+      'borderRightWidth',
+      'borderBottomWidth',
+      'borderLeftWidth',
       'borderTopColor',
       'borderRightColor',
       'borderBottomColor',
@@ -209,18 +266,43 @@ function optionStyles(
     const changes = before.flatMap((node, i) => {
       if (i && rows.some((r) => r.nodes.length !== before.length)) return []
       return props.flatMap((prop) => {
-        if (i && prop !== 'color' && prop !== 'fontWeight') return []
-        const read = (el: HTMLElement) => el.style[prop] || (i ? getComputedStyle(el)[prop] : '')
+        // A label can carry its own fill and rule. Transfer explicit edge
+        // style, width and color together, including the absence of an edge.
+        // Computed defaults would draw borders where the designer used none.
+        const inherited = i && (prop === 'color' || prop === 'fontWeight')
+        const read = (el: HTMLElement) => el.style[prop] || (inherited ? getComputedStyle(el)[prop] : '')
         const a = read(node),
           b = read(after[i])
+        // Only a small, repeated label emphasis can follow selection.
+        // Different-length titles may have their own fitted sizes.
+        if (prop === 'fontSize') {
+          const rise = parseFloat(b) - parseFloat(a)
+          if (!i || rows.length < 3 || !a.endsWith('px') || !b.endsWith('px') || !(rise > 0 && rise <= 2))
+            return []
+        }
         // Different colors across unselected options describe content, not
         // a shared active treatment. Never transfer illustration or swatch paint.
         if (a === b || rows.some((r) => !r.selected && read(r.nodes[i]) !== a)) return []
         return [{ i, prop, a, b }]
       })
     })
-    if (!changes.length) continue
+    const outline = optionOutline(group, remember)
+    if (outline) frames.push(outline)
+    const frame = optionFrame(group, remember)
+    if (frame) {
+      frames.push(frame.render)
+      for (const box of frame.boxes) labels.add(box)
+    }
+    if (!changes.length && !frame && !outline) continue
     for (const { el, nodes, selected } of rows) {
+      for (const node of nodes) {
+        if (
+          node.textContent?.trim() &&
+          (!node.style.backgroundImage || node.style.backgroundImage === 'none') &&
+          !node.querySelector(':scope > svg[role="img"]')
+        )
+          labels.add(node)
+      }
       treatments.set(el, (on) => {
         if (on === selected) return
         for (const { i, prop, a, b } of changes) {
@@ -230,7 +312,7 @@ function optionStyles(
       })
     }
   }
-  return treatments
+  return { treatments, labels, frames }
 }
 
 export function bindPage(
@@ -241,7 +323,7 @@ export function bindPage(
   runtime: Runtime,
 ) {
   const prefix = 'p' + (page + 1)
-  const { texts, parts } = slots(body, prefix)
+  const { texts, parts, layers, tracks } = slots(body, prefix)
   const controls = new Map<string, HTMLElement>()
   for (const b of body.querySelectorAll<HTMLElement>('button[data-action]')) {
     const i = actionIds.indexOf(b.dataset.action!)
@@ -258,6 +340,7 @@ export function bindPage(
     changed.add(el)
   }
   const options = optionStyles(plan, controls, remember)
+  const paths = new Set(rules.flatMap((r) => (r.property === 'pathPoint' ? [r.target] : [])))
   return () => {
     for (const [key, t] of texts) t.data = original.get(key)!
     for (const el of changed) {
@@ -266,9 +349,17 @@ export function bindPage(
       if (el.tagName === 'BUTTON') (el as HTMLButtonElement).disabled = false
     }
     const { format, matches } = runtime
+    for (const id of paths) tracks.get(id)?.reset()
+    const visibility = new Map<HTMLElement, { mask?: string[]; show: boolean }>()
     let checkInk = false
     for (const r of rules) {
       if (r.when && !matches(r.when)) continue
+      if (r.property === 'pathPoint') {
+        const track = tracks.get(r.target)
+        if (!track) throw Error('找不到图形路径 ' + r.target)
+        track.select(format(r.value))
+        continue
+      }
       const t = texts.get(r.target)
       if (r.property === 'fraction' && t) {
         t.data = Math.round(progressRatio(format(r.value)) * 100) + '%'
@@ -285,7 +376,7 @@ export function bindPage(
       if (r.property === 'active') {
         const on = matches(r.value)
         el.setAttribute('aria-pressed', String(on))
-        const apply = options.get(el)
+        const apply = options.treatments.get(el)
         if (apply) {
           apply(on)
           continue
@@ -302,14 +393,23 @@ export function bindPage(
         ;(el as HTMLButtonElement).disabled = disabled
         if (disabled) el.style.cursor = 'default'
       } else if (r.property === 'visible') {
-        if (!matches(r.value)) el.style.display = 'none'
+        const mask =
+          controls.has(r.target) && el.style.display === 'none' ? ['display'] : layers.get(r.target)
+        visibility.set(el, { mask, show: matches(r.value) })
       } else if (r.property === 'tint') {
         const c = format(r.value)
         if (!c) continue
         if (!/^#[a-f\d]{6}$/i.test(c)) throw Error('无效色值 ' + r.target)
+        // A data-part alias can point to the option itself, not a swatch.
+        // Let the group own its approved label paint regardless of rule order.
+        if (options.labels.has(el)) continue
         // A text-only status is an ink change. A container or illustration
         // keeps its lettering and changes the underlying surface instead.
-        if (el.querySelector(':scope > svg[role="img"]')) {
+        if (
+          el.querySelector(':scope > svg[role="img"]') ||
+          el.matches('i[data-icon]') ||
+          (!el.textContent?.trim() && el.querySelector(':scope > i[data-icon]:only-child'))
+        ) {
           // An illustration's currentColor belongs to its painted object,
           // not to the rectangular background of the component.
           el.style.color = c
@@ -351,6 +451,17 @@ export function bindPage(
         el.style.scale = Math.min(1.6, Math.max(0.35, scale)) + ' 1'
       }
     }
+    // Use the last applicable rule. A transparent marker keeps its original
+    // layout footprint when deselected, just as it did before the first click.
+    for (const [el, { mask, show }] of visibility) {
+      if (show) {
+        for (const property of mask ?? []) {
+          if (property === 'display') expandPanel(el.style)
+          else el.style.removeProperty(property)
+        }
+      } else if (!mask?.length) el.style.display = 'none'
+    }
+    for (const render of options.frames) render()
     fitDetails(body)
     if (checkInk) refineContrast(body)
   }

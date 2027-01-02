@@ -6,7 +6,7 @@
 
 - `shared/contracts.ts` 定义数据类型，`npm run schemas` 生成 14 份 JSON Schema。启动时检查契约是否同步。模型的输出由 Ajv 校验。
 - `server/config/loader.ts` 装配 3 个角色（`architect-diverger`、`panorama-composer`、`quality-linter`）和 3 个 Skill（`diverge-3-layouts`、`mobile-ui-html-spec`、`cleverless-prototype-design`），计算内容摘要。重载失败保留原配置。
-- `server/harness/` 负责执行。agy 1.6.1 使用 `--print=` 和双向 stream-json，提示词通过 stdin 的 user 消息传入。CLI 在独立临时目录运行，仅复制所需图片，调用结束后清理。本机 CLI 连接不加载 Pi SDK；仅当用户填写 LLM API Key 连接自定义兼容 API 时，才按需懒加载 `@earendil-works/pi-ai` / `@earendil-works/pi-agent-core`，密钥仅驻留进程内存，Agent 不挂载文件工具。
+- `server/harness/` 负责执行。agy 1.6.1 使用 `--print=` 和双向 stream-json，提示词通过 stdin 的 user 消息传入。agy 连接验证限时 60 秒，跨页联动规划和联动看图验收每次限时 600 秒，其他生成每次 300 秒。验收引擎中断、限流或超时会直接提示重试，保留已有设计，不触发重新规划。CLI 在独立临时目录运行，仅复制所需图片，调用结束后清理。本机 CLI 连接不加载 Pi SDK；仅当用户填写 LLM API Key 连接自定义兼容 API 时，才按需懒加载 `@earendil-works/pi-ai` / `@earendil-works/pi-agent-core`，密钥仅驻留进程内存，Agent 不挂载文件工具。
 - [回环服务](../../server/index.ts)将连接、代选、校对与联动分配给 `/api/studio/*`。`/api/projects` 支持列表和新建，`/:id` 读取项目，`/:id/explore/generate` 按轮生成，`/:id/explore/redraw` 单卡重画，`/:id/jobs/:jobId/cancel` 停止指定任务。`/api/system/*` 显式返回 `404`。
 
 ## 桌面工作区
@@ -17,6 +17,10 @@ Electron 主进程使用当前用户数据目录下的 `workspace`。仅工作�
 - `desktop/workspace.cjs` 将项目检查点写入 `projects/<id>/studio.json`，将工作区顺序、视图和首页草稿写入 `.local/desktop-index.json`。文件带版本和校验和，用临时文件原子替换，上一份有效副本保留为 `.previous`。
 - `studio/behavior.ts` 和 `studio/player.js` 按项目恢复演示数据和导航历史。导出的原型仅携带初始联动方案。
 - [联动实测](../../server/workflow/interactions.ts)通过同一个播放器逐步点击，核对终点文字和初始值。开启看图校对时，提交离开前与终点的对照图，以及每次点击前控件实际显示的文字。若初始绑定隐藏了面积达到一屏五分之一的部件，还会对比绑定前和首次进入的画面，检查剩余操作是否失去了对象。留白本身不会触发重画。
+- [互斥选项](../../studio/behavior.ts)根据同一个状态键同步按钮及文字标签的选中样式。若选中标志画在[同级外框](../../studio/selection.ts)，播放器识别单侧色线或唯一带对勾的展开说明。切换时沿用原有样式和节点，保留固定选项的名称、顺序与操作编号。独立图形和色样仍可单独变色。
+- [联动验收](../../server/workflow/interactions.ts)向生成器提供按钮内的文字编号。实机点击后记录选项文字、坐标与选中状态，看图复核时把同一任务的前后两图排在一行，检查摘要、原选项与新选项是否一致。风格探索保留三列。
+- [细线取样](../../server/workflow/choice-evidence.ts)记录按钮、单按钮外框或标签上的单侧实线中点。复核时从本次提交的 PNG 取该点的实际色值，忽略画面外的位置。采样帮助核对缩图中难辨的线条，对勾、内容、图层和整体观感仍需看图。
+- 位置变化可通过 [pathPoint](../../studio/track.ts) 绑定已有路径的点序号。底图与叠层需要位置、尺寸和 viewBox 一致。底图由绝对 M 起笔，以 L、Q、C 连续绘制，叠层包含其中一段和端点标记。仅在路径匹配唯一时提供序号，点击复用图中已有几何数据。其他形态切换可预绘多个独立 SVG 图层，用 `visible` 切换显隐。独立的无文字标记或单个插图层可按选中状态解除自身的透明、隐藏样式，取消选中后还原。父容器、文字和控件原有的隐藏样式不受影响。如果一组选项各有一个同形空心标记，初始透明度逐项对应唯一选中项，播放器会让外框跟随按钮选中状态并保留占位。旧项目没有这些绑定时保留原方案。
 - 原始任务按目录分别校验版本与结构，保存时保留上一份有效的 `project.json.previous`。工作区写入前会核对项目和目录的一一对应关系。重复身份与不可读记录会隔离，恢复方法见[桌面指南](../guides/desktop.md)。
 
 ## 项目与任务

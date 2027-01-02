@@ -121,7 +121,8 @@
               "tint",
               "scale",
               "disabled",
-              "fraction"
+              "fraction",
+              "pathPoint"
             ]
           },
           "value": {
