@@ -300,7 +300,6 @@ export function bindPage(
       } else if (r.property === 'disabled') {
         const disabled = matches(r.value)
         ;(el as HTMLButtonElement).disabled = disabled
-        if (disabled) el.style.cursor = 'default'
       } else if (r.property === 'visible') {
         if (!matches(r.value)) el.style.display = 'none'
       } else if (r.property === 'tint') {
@@ -350,6 +349,16 @@ export function bindPage(
         if (!Number.isFinite(scale)) throw Error('无效尺寸 ' + r.target)
         el.style.scale = Math.min(1.6, Math.max(0.35, scale)) + ' 1'
       }
+    }
+    // Render the final native disabled state once. Restore the approved inline
+    // styles on the next draw, including any original filter or cursor.
+    for (const el of controls.values()) {
+      if (!(el as HTMLButtonElement).disabled || !changed.has(el)) continue
+      const originalFilter = el.style.filter
+      el.style.filter =
+        (originalFilter && originalFilter !== 'none' ? originalFilter + ' ' : '') +
+        'grayscale(1) contrast(0.78)'
+      el.style.cursor = 'not-allowed'
     }
     fitDetails(body)
     if (checkInk) refineContrast(body)

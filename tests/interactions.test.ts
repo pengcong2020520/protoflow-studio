@@ -643,3 +643,59 @@ test('预览恢复操作路径和未提交输入，关闭、重置与独立导�
     await browser.close()
   }
 })
+
+test('禁用后的主操作消色且保留文字，重新启用还原原样，重复渲染不会叠加滤镜', async (t) => {
+  if (!chromePath) return t.skip()
+  const code = await build({
+    entryPoints: ['studio/behavior.ts'],
+    bundle: true,
+    write: false,
+    format: 'iife',
+    globalName: 'actions',
+  })
+  const browser = await chromium.launch({ executablePath: chromePath })
+  try {
+    const page = await browser.newPage()
+    await page.setContent(
+      '<button data-action="submit" style="cursor:pointer;background:#1848ce;color:white;filter:brightness(1.05)">确认</button><button data-action="back">返回</button>',
+    )
+    await page.addScriptTag({ content: code.outputFiles[0].text })
+    const series = await page.evaluate(() => {
+      const { session, bindPage } = (window as any).actions
+      const plan = {
+        initial: [{ key: 'done', value: '0' }],
+        events: [],
+        bindings: [{ target: 'p1b1', property: 'disabled', value: 'done=1' }],
+      }
+      const runtime = session(plan)
+      const draw = bindPage(document.body, 0, ['submit', 'back'], plan, runtime)
+      const [first, next] = document.querySelectorAll('button')
+      return ['0', '1', '1', '0'].map((value) => {
+        runtime.fire({ feedback: '', steps: [{ op: 'set', key: 'done', value }] })
+        draw()
+        return {
+          disabled: first.disabled,
+          filter: first.style.filter,
+          cursor: first.style.cursor,
+          text: first.textContent,
+          width: first.offsetWidth,
+          other: next.style.filter,
+        }
+      })
+    })
+    assert.deepEqual(series[1], {
+      disabled: true,
+      filter: 'brightness(1.05) grayscale(1) contrast(0.78)',
+      cursor: 'not-allowed',
+      text: '确认',
+      width: series[0].width,
+      other: '',
+    })
+    assert.deepEqual(series[2], series[1])
+    assert.deepEqual(series[3], series[0])
+    assert.equal(series[0].cursor, 'pointer')
+    assert.equal(series[0].filter, 'brightness(1.05)')
+  } finally {
+    await browser.close()
+  }
+})
