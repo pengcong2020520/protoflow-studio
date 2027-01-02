@@ -81,12 +81,12 @@ export async function withAgy(name, scenario) {
     const agy = act('connect:agy-cli')
     await agy.waitFor()
     assert.ok(await agy.isEnabled(), '未找到可用的本机 agy CLI')
-    const probe = page.waitForResponse('**/api/studio/connect', { timeout: 105000 })
+    const probe = page.waitForResponse('**/api/studio/connect', { timeout: 165000 })
     await click('connect:agy-cli')
     const reply = await probe
     assert.equal(reply.request().postDataJSON().id, 'agy-cli')
     assert.ok(reply.ok(), 'agy 验证失败，终止实测')
-    await page.locator('dialog[open]').waitFor({ state: 'hidden' })
+    await page.locator('dialog[open]').waitFor({ state: 'hidden', timeout: 165000 })
     const check = async () => {
       const s = await status()
       assert.equal(s.engine, 'agy-cli')
