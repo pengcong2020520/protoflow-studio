@@ -744,6 +744,155 @@ function dots(v) {
 }
 const caption = (c) => c.v.name.replace(/风$/, '')
 const actionLabel = (t) => (t.id === 'style' ? '选用并设计首屏' : t.id === 'first' ? '选为首屏' : '选用此版')
+// Read the actual inert preview after layout, including local sample pages.
+// Do not infer button position from markup order or CSS declarations.
+document.addEventListener(
+  'load',
+  (event) => {
+    const iframe = event.target
+    if (
+      !(iframe instanceof HTMLIFrameElement) ||
+      !iframe.matches('article.variant .mini-phone iframe.screen-doc')
+    )
+      return
+    const article = iframe.closest('article.variant')
+    const row = article?.querySelector('[data-action-place]')
+    const doc = iframe.contentDocument
+    if (!row || !doc?.body) return
+    const entries = Array.from(doc.querySelectorAll('button[data-action]')).flatMap((button) => {
+      const rect = button.getBoundingClientRect()
+      const label = (button.getAttribute('aria-label') || button.textContent || '')
+        .trim()
+        .replace(/\s+/g, ' ')
+      if (!label || !rect.height || !rect.width || /^(返回|后退|返回上一页|返回上一级|关闭)$/.test(label))
+        return []
+      const hint = row.getAttribute('title') || ''
+      const rank = hint.includes(label) ? 1 : 0
+      return [{ label, rect, rank }]
+    })
+    const best = entries.sort(
+      (a, b) => b.rank - a.rank || b.rect.width * b.rect.height - a.rect.width * a.rect.height,
+    )[0]
+    if (!best || !doc.documentElement.clientHeight) return
+    const { rect, label } = best
+    const y = (rect.top + rect.height / 2) / doc.documentElement.clientHeight
+    const location = y < 1 / 3 ? '上部' : y < 2 / 3 ? '中部' : '下部'
+    const value = location + ' · ' + label
+    row.textContent = value
+    row.setAttribute('title', value)
+  },
+  true,
+)
+
+const trimLine = (s = '', max = 44) => {
+  const clean = String(s)
+    .replace(/\s+/g, ' ')
+    .replace(/[。；]+$/, '')
+    .trim()
+  return clean.length > max ? clean.slice(0, max - 1) + '…' : clean
+}
+function cardComparison(c, t) {
+  const v = c.v || {}
+  const b = bundle()
+  const round = Math.floor(c.index / 3)
+  const screen = c.screen
+  const visualFocus = trimLine(
+    screen?.focus || c.styleSummary || v.treatment || (/[一-鿿]/.test(v.motif) ? v.motif : '') || c.title,
+    48,
+  )
+  const nonBackActions = (c.actions || []).filter(
+    (a) =>
+      a.kind !== 'back' &&
+      a.actionId !== 'pf-back' &&
+      !/^(?:返回|后退|返回上一页|返回上一级|关闭|取消)$/.test((a.label || '').trim()),
+  )
+  const actionNames = nonBackActions
+    .map((a) => (a.label || a.suggestedTargetTitle || '').trim())
+    .filter(Boolean)
+    .slice(0, 2)
+  const mainAction = trimLine(
+    [screen?.action || (actionNames.length ? '「' + actionNames.join('」「') + '」' : '')]
+      .filter(Boolean)
+      .join(' · '),
+    38,
+  )
+  const routeTargets = [
+    ...new Set(
+      nonBackActions
+        .filter((a) => a.kind !== 'inline-state')
+        .map((a) => (a.suggestedTargetTitle || a.label || '').trim())
+        .filter(Boolean),
+    ),
+  ]
+  const inlineTargets = nonBackActions
+    .filter((a) => a.kind === 'inline-state')
+    .map((a) => (a.label || a.stateDesc || '').trim())
+    .filter(Boolean)
+  const layoutText = /[\u4e00-\u9fff]/.test(c.layout || '')
+    ? trimLine(c.layout, 24)
+    : /[\u4e00-\u9fff]/.test(c.recipe?.layoutSkeleton || '')
+      ? trimLine(c.recipe.layoutSkeleton, 20)
+      : ''
+  const routeSummary = routeTargets.length
+    ? '通往 ' + routeTargets.slice(0, 2).join(' / ') + (routeTargets.length > 2 ? ' 等' : '')
+    : inlineTargets.length
+      ? '页内 ' + trimLine(inlineTargets[0], 14)
+      : ''
+  const pathLine = trimLine([routeSummary, layoutText].filter(Boolean).join(' · '), 40)
+  const latestReview = b.reviews?.[round]?.at(-1)
+  const pairHit =
+    c.key && latestReview?.checks?.find((chk) => chk.pair?.split('/').includes(c.key) && chk.evidence?.trim())
+  const peers = b.variants.slice(round * 3, round * 3 + 3).filter((x) => x && x.id !== c.id)
+  const fontMap = { serif: '衬线标题', sans: '无衬线', mono: '等宽数字', rounded: '圆体标题' }
+  const cornerMap = { square: '直角', small: '小圆角', large: '大圆角', pill: '胶囊圆角' }
+  let diff = ''
+  if (pairHit && !c.why && !v.treatment) {
+    diff = trimLine(pairHit.evidence.replaceAll('；', '，').replaceAll('：', '，'), 40)
+  } else if (t.id === 'style' && v.display) {
+    const uniqueFont = peers.every((p) => p.v?.display !== v.display) ? fontMap[v.display] : ''
+    const uniqueCorner = peers.every((p) => p.v?.corners !== v.corners) ? cornerMap[v.corners] : ''
+    diff = trimLine(
+      [uniqueFont, uniqueCorner, trimLine(v.treatment || c.why || '', 26)].filter(Boolean).join(' · '),
+      40,
+    )
+  } else {
+    diff = trimLine(
+      c.why && c.why !== c.layout
+        ? c.why
+        : /[\u4e00-\u9fff]/.test(c.recipe?.interactionModel || '')
+          ? c.recipe.interactionModel
+          : screen?.evidence || '',
+      40,
+    )
+  }
+  const summaryRows = [
+    ['主视觉', visualFocus],
+    ['主操作', mainAction],
+    ['布局/路径', pathLine],
+    ['本版差异', diff],
+  ].filter(([, val]) => val)
+  if (!summaryRows.length) return ''
+  const extra = []
+  if (screen?.focus) extra.push(['画面重点', screen.focus])
+  if (screen?.action) extra.push(['操作说明', screen.action])
+  if (pairHit) extra.push(['两版对比', pairHit.evidence])
+  if (layoutText && c.layout !== c.why) extra.push(['布局', c.layout || layoutText])
+  if (c.why && trimLine(c.why, 40) !== diff) extra.push(['设计思路', c.why])
+  if (t.id === 'style' && v.treatment && !diff.includes(trimLine(v.treatment, 18)))
+    extra.push(['视觉处理', v.treatment])
+  if (screen?.evidence && trimLine(screen.evidence, 40) !== diff) extra.push(['实图验收', screen.evidence])
+  if (routeTargets.length) extra.push(['全部去向', routeTargets.join('、')])
+  const listHtml = `<dl class="v-compare" aria-label="方案对比要点">${summaryRows
+    .map(
+      ([k, val]) =>
+        `<div class="vc-row"><dt>${esc(k)}</dt><dd ${k === '主操作' ? 'data-action-place' : ''} title="${esc(val)}">${esc(val)}</dd></div>`,
+    )
+    .join('')}</dl>`
+  if (!extra.length) return `<div class="v-brief">${listHtml}</div>`
+  return `<details class="v-brief"><summary class="v-brief-toggle">${listHtml}<span class="vc-more"><span>展开细节</span>${i('ChevronDown', 13)}</span></summary><div class="vc-detail">${extra
+    .map(([k, val]) => `<p><b>${esc(k)}</b> ${esc(val)}</p>`)
+    .join('')}</div></details>`
+}
 function studyCard(c) {
   const v = c.v,
     j = c.index % 3,
@@ -761,6 +910,7 @@ function studyCard(c) {
   return `<article class="variant ${(t.mobileChoice || 0) === j ? 'phone-visible ' : ''}${on ? 'picked' : ''}">
   <div class="v-name"><span class="varnum">${letters[j]}</span><h3 title="${esc(c.title)}">${esc(t.id === 'style' ? caption(c) : c.title)}</h3><span class="grow"></span>${network && eligible && c.ref ? tool('redraw:' + c.index, 'RefreshCw', '只换 ' + letters[j] + ' 版', 'redraw-btn', 15, workFor().redraw || isStreamingHere(t) ? 'disabled' : '') : ''}${tool('enlarge:' + c.index, 'Maximize2', '放大' + letters[j] + '版', '', 16)}</div>
   ${btn('palette:' + c.index, dots(v) + '<span>' + (t.id === 'first' ? esc(caption(c)) : { serif: '衬线标题', sans: '无衬线', mono: '等宽数字', rounded: '圆体标题' }[v.display] + ' · ' + { square: '直角', small: '小圆角', large: '大圆角', pill: '胶囊' }[v.corners]) + '</span>' + i('ChevronRight', 12), 'colors', 'aria-label="查看' + letters[j] + '版视觉规范"')}
+  ${cardComparison(c, t)}
   ${btn('enlarge:' + c.index, picture(c.id, c.title), 'mini-phone', 'aria-label="查看' + letters[j] + '版 ' + esc(c.title) + '"')}
   <div class="v-actions">${btn('pick:' + c.index, (on ? i('Check', 16) + '已选用，继续' : actionLabel(t)) + i('ArrowRight', 15), on ? 'primary choose' : 'outline choose', eligible && !workFor().redraw ? '' : 'disabled')}</div>
  </article>`
@@ -774,6 +924,7 @@ function streamSlot(key, j, t) {
     return `<article class="variant streamed ${(t.mobileChoice || 0) === j ? 'phone-visible ' : ''}" data-slot="${key}" data-sig="${esc(sig)}">
   <div class="v-name"><span class="varnum">${letters[j]}</span><h3 title="${esc(ready.card.title)}">${esc(t.id === 'style' ? (v?.name || '').replace(/风$/, '') || ready.card.title : ready.card.title)}</h3><span class="grow"></span><span class="ready-tag">已就绪</span>${tool('enlarge-stream:' + key, 'Maximize2', '放大' + letters[j] + '版', '', 16)}</div>
   ${v ? `<div class="colors">${dots(v)}<span>${esc(t.id === 'style' ? v.name : { serif: '衬线标题', sans: '无衬线', mono: '等宽数字', rounded: '圆体标题' }[v.display] + ' · ' + { square: '直角', small: '小圆角', large: '大圆角', pill: '胶囊' }[v.corners])}</span></div>` : ''}
+  ${cardComparison({ ...ready.card, index: j, key, v: v || {}, why: ready.card.designRationale }, t)}
   ${btn('enlarge-stream:' + key, screenHtml, 'mini-phone', 'aria-label="放大查看 ' + key + ' 版"')}
   <div class="v-actions"><span class="skel-btn done">等待其余方案就绪…</span></div>
  </article>`

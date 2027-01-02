@@ -3141,3 +3141,138 @@ dialog.large-modal {
     padding: 0 6px;
   }
 }
+
+.variant:has(.v-brief) .colors {
+  margin-bottom: 6px;
+}
+.v-brief {
+  position: relative;
+  margin: 0 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--faint);
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--soft);
+}
+div.v-brief {
+  padding: 7px 9px;
+}
+details.v-brief > summary.v-brief-toggle {
+  list-style: none;
+  cursor: pointer;
+  padding: 7px 9px 5px;
+  border-radius: 9px;
+  user-select: none;
+}
+details.v-brief > summary.v-brief-toggle::-webkit-details-marker {
+  display: none;
+}
+details.v-brief > summary.v-brief-toggle:hover {
+  background: var(--hover);
+}
+.v-compare {
+  margin: 0;
+  display: grid;
+  gap: 3px;
+}
+.vc-row {
+  display: grid;
+  grid-template-columns: 4.5em minmax(0, 1fr);
+  gap: 6px;
+  align-items: baseline;
+}
+.vc-row dt {
+  color: var(--second);
+  font-weight: 550;
+  white-space: nowrap;
+}
+.vc-row dd {
+  margin: 0;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.vc-more {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-top: 3px;
+  font-size: 11px;
+  font-weight: 540;
+  color: var(--accent);
+}
+details.v-brief[open] .vc-more > span {
+  font-size: 0;
+}
+details.v-brief[open] .vc-more > span::after {
+  content: '收起细节';
+  font-size: 11px;
+}
+details.v-brief[open] .vc-more .ico {
+  transform: rotate(180deg);
+}
+.vc-detail {
+  position: absolute;
+  left: -1px;
+  right: -1px;
+  top: calc(100% + 4px);
+  z-index: 4;
+  padding: 9px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--line2);
+  background: var(--bg);
+  box-shadow: var(--shadow);
+  display: grid;
+  gap: 5px;
+  max-height: 220px;
+  overflow: auto;
+}
+.vc-detail p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--soft);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.vc-detail b {
+  color: var(--ink);
+  font-weight: 570;
+}
+@media (max-width: 1140px) {
+  .v-brief {
+    font-size: 11px;
+  }
+  .vc-row {
+    grid-template-columns: 4.3em minmax(0, 1fr);
+    gap: 4px;
+  }
+}
+@media (max-width: 780px) {
+  .variant.phone-visible:has(.v-brief) {
+    grid-template-rows: minmax(44px, auto) auto 1fr auto;
+  }
+  .variant .v-brief {
+    grid-column: 1 / -1;
+    margin: 2px 0 8px;
+  }
+  details.v-brief > summary.v-brief-toggle {
+    min-height: 44px;
+    padding: 8px 10px 6px;
+  }
+  .vc-more {
+    min-height: 24px;
+  }
+}
+@media (min-width: 981px) {
+  .variant:has(.v-brief) .mini-phone {
+    width: min(100%, max(204px, calc((100dvh - 432px) * 0.53116)));
+  }
+}
+@media (max-width: 780px) {
+  .variant.phone-visible:has(.v-brief) .mini-phone {
+    width: min(100%, max(194px, calc((100dvh - 456px) * 0.53116)));
+  }
+}
